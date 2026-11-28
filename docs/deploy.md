@@ -1225,7 +1225,7 @@ unit 在 `[Service]` 段設三個資源上限。它們是**保護整台主機**�
 `llmgwctl check` 的 `rolesync` 項：
 
 - **ok**：「角色表同步正常」；或「此版本無角色表功能（不適用）」——current 指向的 release 沒有 `ops-scripts/role-sync`（回滾到舊版後）。後者不看表與狀態，不需要處置。
-- **todo**：「尚未同步，使用 tag 保底」或「尚未成功同步，使用 tag 保底」。**首次升級**到有 role-sync 的版本後，timer 第一次成功前都是 todo；這不是失敗。處置：等一個 timer 週期（預設 10 分鐘）後再跑 check；仍是 todo 就看 `.rolesync.status` 的 `reason`。
+- **todo**：「尚未同步，使用 tag 保底」或「尚未成功同步，使用 tag 保底」。**首次升級**到有 role-sync 的版本後，timer 第一次成功前都是 todo；這不是失敗。處置：等一個 timer 週期（預設 10 分鐘）後再跑 check；仍是 todo 就看 `.rolesync.status` 的 `reason`。遷移（`cutover`／`finalize-migration`）把這個 todo 視為可接受、不停損（#357）；fail 照舊停損。
 - **fail**：「角色表不可用」（正式表與保底表都不合法，或正式表壞了）、「狀態檔讀不懂」、「角色表同步失敗或過期」（上次 `ok=false`、超過 30 分鐘沒有成功更新，或正式表不存在）。處置：
   - 看 `.rolesync.status` 的 `reason`：`gh_missing`（找不到 gh）、`gh_auth`（gh 沒登入或 token 失效，由本人處理憑證，不在這裡重新登入）、`gh_failed`、`validation_failed`（同步到的表不合法）、`timeout`、`exit_<n>`／`signal_<n>`（role-sync 非零退出或被訊號殺，由 lgwd 補寫）、`spawn_failed`、`unexpected`。
   - 同步失敗時不會動已落地的表，lgwd 繼續用最後一份好表；所以 fail 先修同步原因，不需要手動改角色表。

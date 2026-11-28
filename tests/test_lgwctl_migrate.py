@@ -1207,6 +1207,58 @@ class CutoverTests(MigrationTestCase):
         self.assertTrue(self.box.active(CHECK_TIMER))
         self.assertEqual(self.box.cutover_state()["phase"], "pending-confirm")
 
+    # -- rolesync 的 todo（#357；契約 REPORT-N13a-arch.md §1.2）---------------
+
+    def test_first_rolesync_todo_does_not_stop_loss(self):
+        """#357 (1)：新環境第一次 check 只有 rolesync todo（從未成功同步，ever_ok=false），
+        cutover 不停損。"""
+        os.unlink(self.box.state(".rolesync.status"))
+        rc, out, err = self.inner()
+        self.assertEqual(rc, 0, out + err)
+        self.assertTrue(has_line(out, "rolesync", "todo"), out)
+        self.assertFalse(has_line(out, "rolesync", "fail"), out)
+        self.assertNotIn("停損成立", out)
+        self.assertEqual(self.box.cutover_state()["phase"], "pending-confirm")
+
+    def test_rolesync_fail_after_a_good_sync_still_stops_loss(self):
+        """#357 (2)：曾成功後 ok:false → fail，仍停損。"""
+        self.box.write(self.box.state(".rolesync.status"), json.dumps(
+            {"ts": time.time(), "ok": False, "ever_ok": True, "reason": "gh_auth"}) + "\n")
+        rc, out, err = self.inner()
+        self.assertEqual(rc, 1, out + err)
+        self.assertTrue(has_line(out, "rolesync", "fail"), out)
+        self.assertIn("停損成立", out)
+        self.assertEqual(self.box.cutover_state()["phase"], "reverted")
+
+    def test_rolesync_table_gone_after_a_good_sync_still_stops_loss(self):
+        """#357 (2)：曾成功後正式表不見了（ok:true 的狀態還在）→ fail，仍停損。
+        （壞掉的表會先被 prepare／cutover 的 policy dry-run 擋下，走不到 check。）"""
+        os.unlink(self.box.state("role-rotation.json"))
+        rc, out, err = self.inner()
+        self.assertEqual(rc, 1, out + err)
+        self.assertTrue(has_line(out, "rolesync", "fail"), out)
+        self.assertIn("角色表同步失敗或過期", out)
+        self.assertIn("停損成立", out)
+        self.assertEqual(self.box.cutover_state()["phase"], "reverted")
+
+    def test_rolesync_todo_with_another_todo_still_stops_loss(self):
+        """#357 (3)：rolesync todo ＋ 非 benign 的 keysync todo → 仍停損。"""
+        os.unlink(self.box.state(".rolesync.status"))
+        os.unlink(self.box.state(".keysync.status"))
+        rc, out, err = self.inner()
+        self.assertEqual(rc, 1, out + err)
+        self.assertTrue(has_line(out, "rolesync", "todo"), out)
+        self.assertTrue(has_line(out, "keysync", "todo"), out)
+        self.assertIn("停損成立", out)
+        self.assertEqual(self.box.cutover_state()["phase"], "reverted")
+
+    def test_check_notify_todo_still_does_not_stop_loss_with_rolesync_ok(self):
+        """#357 (4)：check-notify 的 todo 行為不變（rolesync 正常時，沙箱沒設通知照樣不停損）。"""
+        rc, out, err = self.inner()
+        self.assertEqual(rc, 0, out + err)
+        self.assertTrue(has_line(out, "rolesync", "ok"), out)
+        self.assertNotIn("停損成立", out)
+
     def test_local_list_not_200_rolls_back_immediately(self):
         self.box.curl_codes(["500"])
         rc, out, err = self.inner()
