@@ -367,3 +367,51 @@ class OverflowIntegerTest(unittest.TestCase):
                 self.assertFalse(got.ok)
                 self.assertEqual(got.reason, "parse_error")
                 self.assertEqual(got.weekly_usd, (1.25, NOW))
+
+
+class IndependentPipeParseTest(unittest.TestCase):
+    """#213：daily requests（session）與 credits 各自獨立解析；一邊無效只丟那一邊。"""
+
+    VALID_CREDITS = '"limit": 100, "limit_remaining": 50'
+    BAD_FMDR = [
+        '"free_model_daily_requests": {"used": 10, "limit": 50, "remaining": "40"}',
+        '"free_model_daily_requests": {"used": 10, "limit": 50, "remaining": ' + BIG + '}',
+        '"free_model_daily_requests": {"used": 10, "limit": 0, "remaining": 0}',
+        '"free_model_daily_requests": 1',
+    ]
+    BAD_CREDITS = ['"limit": 100, "limit_remaining": -5', '"limit": 100, "limit_remaining": "50"']
+
+    def test_daily無效_credits有效_credits照出(self):
+        for fmdr in self.BAD_FMDR:
+            with self.subTest(fmdr=fmdr[:50]):
+                body = ('{"data": {' + fmdr + ', "usage_weekly": 1.25, '
+                        + self.VALID_CREDITS + "}}").encode()
+                got = fetch_raw(body)
+                self.assertTrue(got.ok)
+                self.assertIsNone(got.windows["session"])
+                self.assertEqual(got.windows["credits"], (50.0, None))
+                self.assertEqual(got.weekly_usd, (1.25, NOW))
+
+    def test_credits無效_daily有效_daily照出(self):
+        for extra in self.BAD_CREDITS:
+            with self.subTest(extra=extra):
+                body = ('{"data": {' + FMDR_OK + ", " + extra + "}}").encode()
+                got = fetch_raw(body)
+                self.assertTrue(got.ok)
+                self.assertEqual(got.windows["session"][0], 80.0)
+                self.assertNotIn("credits", got.windows)
+
+    def test_兩邊都無效_parse_error(self):
+        for fmdr in self.BAD_FMDR:
+            for extra in self.BAD_CREDITS:
+                with self.subTest(fmdr=fmdr[:40], extra=extra):
+                    body = ('{"data": {' + fmdr + ", " + extra + "}}").encode()
+                    got = fetch_raw(body)
+                    self.assertFalse(got.ok)
+                    self.assertEqual(got.reason, "parse_error")
+
+    def test_daily缺_credits無效_no_windows(self):
+        body = ('{"data": {' + self.BAD_CREDITS[0] + "}}").encode()
+        got = fetch_raw(body)
+        self.assertFalse(got.ok)
+        self.assertEqual(got.reason, "no_windows")

@@ -98,6 +98,33 @@ def _weekly_usd(payload: dict) -> float | None:
     return value
 
 
+def _session_window(fmdr, now: datetime):
+    """free_model_daily_requests → session 窗口（#213）。回 (窗口或 None, 是否給了無效值)。
+
+    沒給欄位是 (None, False)；給了但無效是 (None, True)。無效只丟這個窗口，不影響 credits。
+    """
+    if fmdr is None:
+        # 沒給這個欄位：該窗口讀不到，不算 parse_error
+        return None, False
+    if not isinstance(fmdr, dict):
+        return None, True
+    used = fmdr.get("used")
+    limit = fmdr.get("limit")
+    remaining = fmdr.get("remaining")
+    if isinstance(used, bool) or isinstance(limit, bool) or isinstance(remaining, bool):
+        return None, True
+    if not isinstance(limit, (int, float)) or not isinstance(remaining, (int, float)):
+        return None, True
+    if not _finite(limit) or not _finite(remaining):   # 超大整數或非有限：該欄位無效
+        return None, True
+    if limit <= 0:
+        return None, True
+    percent = remaining / limit * 100
+    if not (0 <= percent <= 100):
+        return None, True
+    return (percent, _next_utc_midnight(now)), False
+
+
 def _parse(body: bytes, now: datetime | None = None) -> FetchResult:
     if now is None:
         now = datetime.now(timezone.utc)
@@ -113,30 +140,9 @@ def _parse(body: bytes, now: datetime | None = None) -> FetchResult:
     amount = _weekly_usd(payload)
     weekly_usd = None if amount is None else (amount, now)
 
+    # session 與 credits 各自獨立解析（#213）：session 無效只讓 session 為 null，credits 照常產出。
     windows = {name: None for name in WINDOWS}
-    fmdr = payload.get("free_model_daily_requests")
-    if fmdr is None:
-        # 沒給這個欄位：該窗口讀不到，不算 parse_error
-        pass
-    elif not isinstance(fmdr, dict):
-        return failure(PARSE_ERROR, weekly_usd=weekly_usd)
-    else:
-        used = fmdr.get("used")
-        limit = fmdr.get("limit")
-        remaining = fmdr.get("remaining")
-        if isinstance(used, bool) or isinstance(limit, bool) or isinstance(remaining, bool):
-            return failure(PARSE_ERROR, weekly_usd=weekly_usd)
-        if not isinstance(limit, (int, float)) or not isinstance(remaining, (int, float)):
-            return failure(PARSE_ERROR, weekly_usd=weekly_usd)
-        if not _finite(limit) or not _finite(remaining):   # 超大整數或非有限：該欄位無效
-            return failure(PARSE_ERROR, weekly_usd=weekly_usd)
-        if limit <= 0:
-            return failure(PARSE_ERROR, weekly_usd=weekly_usd)
-        percent = remaining / limit * 100
-        if not (0 <= percent <= 100):
-            return failure(PARSE_ERROR, weekly_usd=weekly_usd)
-        resets = _next_utc_midnight(now)
-        windows["session"] = (percent, resets)
+    windows["session"], session_bad = _session_window(payload.get("free_model_daily_requests"), now)
 
     # credits 解析（C-5, C-11, C-12；design §5）：
     # 僅當 limit 為正數且 limit_remaining 在 0～limit 範圍時才產生 credits 管子；
@@ -158,7 +164,8 @@ def _parse(body: bytes, now: datetime | None = None) -> FetchResult:
         windows["credits"] = (percent, None)
 
     if all(value is None for value in windows.values()):
-        return failure(NO_WINDOWS, weekly_usd=weekly_usd)
+        # 兩邊都沒產出：給了無效的 session 值是 parse_error；都沒給則是 no_windows
+        return failure(PARSE_ERROR if session_bad else NO_WINDOWS, weekly_usd=weekly_usd)
     return FetchResult(windows=windows, weekly_usd=weekly_usd)
 
 
