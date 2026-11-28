@@ -147,7 +147,9 @@ STATE_UNIT_NAMES = (REVERT_TIMER_UNIT, REVERT_UNIT + ".service")
 # #296：check 的 todo 裡只是「還沒設定」的那幾項。cutover／finalize 的 check
 # 門檻只看服務本身；通知的設定（/etc/llmgateway/check-notify.env）是本人的動作，
 # prepare 之後一定還沒放，不能讓它被當成新服務壞了而停損。
-BENIGN_CHECK_TODOS = frozenset({"check-notify"})
+# #357：rolesync 的 todo 只有「首次還沒成功同步（ever_ok=false）」一種情況，
+# 新環境第一次 check 一定是這個；fail（表不可用、曾成功後 ok:false 或過期）仍停損。
+BENIGN_CHECK_TODOS = frozenset({"check-notify", "rolesync"})
 
 # 環境變數（測試用的假指令與可調的等待）。
 ENV_SYSTEMD_RUN = "LLMGW_SYSTEMD_RUN"
