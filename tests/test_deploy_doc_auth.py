@@ -613,12 +613,23 @@ class V05TransientServiceTests(unittest.TestCase):
         self.assertIn("不用 pkill", self.section)
 
     def test_assertion1_separates_cut_errors_by_stop_time(self):
-        # 中-2：切斷類錯誤只能出現在停止之後；errors 原樣進紀錄。
-        line = self._step("1. **期間無 503")
+        # 中-2：切斷類錯誤只能出現在停止之後；errors 原樣進紀錄。#352：時間改用奈秒整數，邊界寫死。
+        self._step("1. **停止前確實有成功請求")
         for needle in ("`errors`", "`connection_reset`", "`bad_status_line`", "`error_window`",
-                       "`STOP_EPOCH`", "不得早於", "停止之前出現任一項即未達"):
-            self.assertIn(needle, line, needle)
+                       "`first_ns`", "`stop_ns`", "不得早於", "`refused_first_ns`",
+                       "時間戳**等於**停止時刻算**停止後**", "`--judge`"):
+            self.assertIn(needle, self.section, needle)
         self.assertIn("STOP_EPOCH=$(date +%s.%N)", self.section)
+        self.assertIn("--stop-file /var/lib/llmgateway-v0/load.stop", self.section)
+        self.assertIn("printf '%s\\n' \"$STOP_EPOCH\" > /var/lib/llmgateway-v0/load.stop", self.section)
+
+    def test_assertion1_has_success_floor_and_signature_stop(self):
+        # #352：成功數下限（50/s × 60 秒＝3000，寫明算法）；簽章類錯誤 > 0 不能判通過（停損）。
+        for needle in ("`success_before_stop`", "≥ 3000", "設計持續率 50/s", "不打折",
+                       "`signature_errors`", "`sign:*`", "停損"):
+            self.assertIn(needle, self.section, needle)
+        self.assertIn("PASS", self.section)
+        self.assertIn("tests.v0_load_client --judge /var/lib/llmgateway-v0/load.json", self.section)
 
     def test_assertion2_is_the_20_second_sentence_with_monotonic_method(self):
         # 低-2：「20 秒內結束」鎖在斷言 2 那一句，判準是單調時間差。

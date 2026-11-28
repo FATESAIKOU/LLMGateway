@@ -766,7 +766,7 @@ class ConcurrencyTests(ReplayTestBase):
         self._observe_paced(TIME_RATE_PER_SECOND, "paced30")
 
     def test_c305_paced_100_observation_not_gating(self) -> None:
-        """C-305 固定到達率 100 筆/秒觀察（#311；**不 gating**）：設計操作點的 4 倍。
+        """C-305 固定到達率 100 筆/秒觀察（#311；**不 gating**）：設計持續率 50/s 的 2 倍。
 
         同一套 `_paced_accepts`、15 秒、正式預設 5 秒期限；只印統計與警示，**不斷言**。
         由誰、何時跑：同 `test_c305_paced_30_observation_not_gating`（目前沒有排程或人被指派；需要時

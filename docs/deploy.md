@@ -1282,7 +1282,7 @@ unit 在 `[Service]` 段設三個資源上限。它們是**保護整台主機**�
 | V-0.2 | lgwd 以 warn 啟動時自測通過 | 日誌沒有 self-test 失敗，也沒有 `auth event=degraded` |
 | V-0.3 | `prlimit` 存在，且以 llmgw 身分能對子行程設限 | — |
 | V-0.4 | `systemd --version` ≥ 251（失敗通知的 `MONITOR_*` 需要；< 251 時腳本改用 `systemctl show` 的 `InvocationID`，要實測 fallback 有拿到那一次 check 的行）；確認 systemd 版本支援 `OOMPolicy`（243 以上）；`systemd-analyze verify` 乾淨 | `Type=exec` 與 unit 都有效 |
-| V-0.5 | 壓測中執行 `systemctl stop` | 503 為 0；停止後 cgroup 沒有殘留行程 |
+| V-0.5 | 壓測中執行 `systemctl stop` | 停止前成功數 ≥ 3000、簽章錯誤 0、503 為 0；切斷類錯誤與連線被拒只在停止後；主行程 20 秒內結束；停止後 cgroup 沒有殘留行程 |
 | V-0.6 | C-612 在正式主機重跑，量**兩組、分開標示**，判準用兩組的和。**A＝scope 組（主法，含客戶端的上界）**：用 `sudo systemd-run --scope` 包住整個 C-612（含 unittest 客戶端；所以是上界，不是 lgwd 本身），量該 scope 的 `pids.peak`／`memory.peak`；scope 在結束前取樣（cgroup 行程全部結束後就被移除，所以取樣與最後那次讀取都在 scope 之內）；scope 的 cgroup 路徑用 `systemctl show -p ControlGroup --value <scope>` 取得；lgwd 的 fd 高峰每秒取樣 lgwd 行程的 `/proc/<pid>/fd`。`pids.peak` 或 `memory.peak` 任一不存在（kernel < 5.19 時 `memory.peak` 沒有）就用取樣上界：每秒取樣該 scope 的 `memory.current`、`pids.current`，寫最大值（記取樣行程的 pid，結束時只 kill 那個 pid）；兩者不存在就都用取樣。**B＝服務 cgroup 基線**：讀 `/sys/fs/cgroup/system.slice/llmgateway.service/` 的 `pids.peak`／`memory.peak`（含它平常起的 `claude` CLI、keysync 子行程；任一不存在就每秒取樣 `memory.current`、`pids.current` 寫最大值）；期間實際觸發一次 keysync 與一次用量抓取（本人確認過才觸發）後讀取。這兩個 peak 是自服務啟動以來的累計最大值，紀錄要寫服務的啟動時間。為什麼 A 不是服務 cgroup：`tests/test_main_auth_rate_263.py:44` 的 `subprocess.Popen` 讓 C-612 的 lgwd 繼承 unittest 行程的 cgroup，**推論**是它不在服務 cgroup 裡（成立條件是 unittest 行程本身不在服務 cgroup 裡）；scope 方法不依賴這個推論。步驟與指令範本見下方「V-0.6 量測步驟」 | 判準不變，用 A＋B 的和比較（保守上界，不放寬）：`pids.peak` ≤ 256、`memory.peak` ≤ 768M、lgwd 的 fd 高峰 ≤ 2048；超過任何一項就開 d 單調高，不放寬到 `infinity` |
 | V-0.6b | 認證庫 IO 前提（見 8.17.2；與 V-0.6 的 cgroup 量測並列，不取代）。在正式主機以 `LGW_SLOW_TESTS=1` 跑 C-612 的 10 分鐘版（`tests/test_main_auth_rate_263.py`，`stop.wait(600)`；repo 內的 C-611 只有 30 秒版，不算 10 分鐘版）。**跑之前**先把 `TMPDIR` 指到與認證庫（`/var/lib/llmgateway`）同一個檔案系統的目錄：C-612 把自己的庫建在 `tempfile.TemporaryDirectory()`，也就是 `$TMPDIR`（預設 `/tmp`），不是正式庫的目錄；`/tmp` 與認證庫可能不同檔案系統，也可能是 tmpfs（不 fsync 到磁碟，測出來漂亮但無意義）；出貨 unit 另有 `PrivateTmp=true`（第 7.2 節「出貨 unit 的加固」），服務行程看到的 /tmp 不是主機共用的那個，所以不能拿它的 /tmp 當代表。用 `findmnt -T /var/lib/llmgateway -no SOURCE,TARGET` 與 `findmnt -T <TMPDIR> -no SOURCE,TARGET` 比對，對不上就換目錄重跑；兩邊的結果都記入部署紀錄。期間記錄：認證庫所在檔案系統的 FSTYPE 與 OPTIONS（同一支 findmnt 加 `-no FSTYPE,OPTIONS`）；磁碟是否旋轉用 `lsblk -s -no NAME,ROTA <SOURCE>` 追到底層實體裝置（SOURCE 是 overlay 時不是區塊裝置，改用 upperdir 所在的掛載點重做 findmnt；LVM／dm 用 `lsblk -s` 追到底）。貼 OPTIONS 之前自己看一眼：overlay 的 OPTIONS 會帶 lowerdir／upperdir 的長路徑，不要原樣貼進紀錄。每秒取樣一次 `/proc/pressure/io` 的 `some`／`full` 的 `avg10`，記最大值；取樣行程要記下 pid，結束時只 kill 那個 pid（不用 pkill）。C-612 印出的 `statuses`（503 數）、`wait_count`、等鎖 `p50`／`p99`、`rate`，原樣記入部署紀錄。503 數是 StoreBusy＋號誌 `REASON_BUSY`＋驗章不可用的**總和，是上界**，不是 StoreBusy 數（#312 起 lgwd 另記 StoreBusy 計數，寫在 `.auth-busy.status`，見 8.22）。跑的期間每分鐘讀暫存 state dir 的 `.auth-busy.status`，結束前讀（暫存目錄結束即刪）。V-0.6 與 V-0.6b 可以共用同一次 C-612 執行、同一個 scope 同時取兩組量測（V-0.6b 的 IO 量測照常），授權以單次計；但兩組量的東西不同（V-0.6 量 C-612 的 scope，V-0.6b 量認證庫的 IO），部署紀錄要分開標示；scope 方法不依賴該推論（見 V-0.6） | 判準不變：接受率 ≥ 50 筆/秒、零假 503（零非 200）、等鎖 p99 < 1 秒（與 C-612 的三條斷言相同）；未達就先不開 enforce，或先調號誌／期限並把量測寫進部署紀錄；**不得只調大 `busy_timeout` 來過判準**；上界的 503 數不得當成 StoreBusy 數寫進紀錄 |
 | V-0.7 | `ProtectSystem=strict` 下的檔案存取 | lgwd 讀得到 `/etc/llmgateway/auth-registry.json`、寫得了 `/var/lib/llmgateway/` |
@@ -1332,18 +1332,24 @@ systemd-run --unit=lgw-v0 --service-type=exec --working-directory=/var/lib/llmga
 
    ```bash
    cd /var/lib/llmgateway-v0/src
-   LGW_V0_DIR=/var/lib/llmgateway-v0/run LGW_V0_PORT=<埠> PYTHONDONTWRITEBYTECODE=1 python3 -m tests.v0_load_client --duration 120 --concurrency 32 > /var/lib/llmgateway-v0/load.json 2> /var/lib/llmgateway-v0/load.err &
+   LGW_V0_DIR=/var/lib/llmgateway-v0/run LGW_V0_PORT=<埠> PYTHONDONTWRITEBYTECODE=1 python3 -m tests.v0_load_client --duration 120 --concurrency 32 --stop-file /var/lib/llmgateway-v0/load.stop > /var/lib/llmgateway-v0/load.json 2> /var/lib/llmgateway-v0/load.err &
    LOAD_PID=$!
    ps -p "$LOAD_PID" -o cmd=
    ```
 
    `ps` 的輸出必須是 `python3 -m tests.v0_load_client …`；如果是 `bash`／`sh` 或別的東西，就停下、不 kill 任何東西，回報。停的時候只 kill 這個 `LOAD_PID`（不用 pkill）。（推論：單一簡單指令前面加環境變數時，`$!` 是 python 本身；未在真機驗，所以用 `ps` 確認。）
-5. 負載跑約 60 秒後，先記下停止開始的時刻 `STOP_EPOCH=$(date +%s.%N)` 與 `T0=$(cut -d' ' -f1 /proc/uptime)`，再執行 `systemctl stop lgw-v0`。
-6. 等客戶端自己結束（它在 120 秒時結束，或收到 SIGTERM 時乾淨結束並印出 JSON）。讀 `load.json`。
+5. 負載跑約 60 秒後，先記下停止開始的時刻 `STOP_EPOCH=$(date +%s.%N)` 與 `T0=$(cut -d' ' -f1 /proc/uptime)`，把 `STOP_EPOCH` 原樣寫進停止時刻檔（**必須在 `systemctl stop` 之前寫**）：`printf '%s\n' "$STOP_EPOCH" > /var/lib/llmgateway-v0/load.stop`；然後再執行 `systemctl stop lgw-v0`。停止時刻檔只給客戶端算「停止前成功數」用，`--stop-file` 指向它。
+6. 等客戶端自己結束（它在 120 秒時結束，或收到 SIGTERM 時乾淨結束並印出 JSON）。讀 `load.json`，再在 `src` 目錄下執行 `PYTHONDONTWRITEBYTECODE=1 python3 -m tests.v0_load_client --judge /var/lib/llmgateway-v0/load.json`：印出 `PASS` 且 exit 0 才算斷言 1 的程式判定通過；印出 `FAIL:` 的項目原樣寫進部署紀錄（判定的規則見下面斷言 1）。
 
 **三項斷言（全部成立才算 V-0.5 通過）：**
 
-1. **期間無 503，切斷類錯誤只能出現在停止之後**：`load.json` 的 `statuses` 沒有 `"503"` 鍵；`connection_refused` 單獨計，停止後的新連線被拒**不算** 503。`load.json` 的 `errors` 原樣寫進部署紀錄（整個物件，不只挑幾項）。另看 `connection_reset`（`ConnectionResetError`）與 `bad_status_line`：它們在 `error_window` 裡的 `first`（epoch 秒）**不得早於** `STOP_EPOCH`；之後出現的才算停止過程中的正常現象。停止之前出現任一項即未達。
+1. **停止前確實有成功請求，且期間無 503、無簽章錯誤，切斷類錯誤只能出現在停止之後**：
+   - **成功數下限**：`load.json` 的 `success_before_stop`（完成時刻嚴格早於停止時刻的 200 筆數）必須 **≥ 3000**。下限的算法：設計持續率 50/s（`tests/test_auth_replay.py`）× 停止前至少 60 秒（步驟 5 的時程）＝3000；不打折，因為低於設計率就不是 V-0.5 要量的負載。零成功、或少於 3000 筆都不算通過。`success_before_stop` 是 `null` 表示沒有停止時刻檔，同樣不通過。
+   - **簽章類錯誤停損**：`load.json` 的 `signature_errors`（`errors` 裡 `sign:*` 的總數）必須是 **0**；只要 > 0 就不能判排乾通過，停止、回報，不往下判。
+   - **503**：`load.json` 的 `statuses` 沒有 `"503"` 鍵；`connection_refused` 單獨計，停止後的新連線被拒**不算** 503。
+   - **切斷類與連線被拒**：`load.json` 的 `errors` 原樣寫進部署紀錄（整個物件，不只挑幾項）。`connection_reset`（`ConnectionResetError`）、`bad_status_line` 與其他錯誤種類在 `error_window` 裡的 `first_ns`（epoch **奈秒**，整數，不取整）**不得早於** `stop_ns`（停止時刻檔的值）；`refused_first_ns`（連線被拒的首次時間）同樣不得早於 `stop_ns`。之後出現的才算停止過程中的正常現象。
+   - **邊界（寫死）**：時間戳**等於**停止時刻算**停止後**；成功只計 `完成時刻 < stop_ns`，錯誤與連線被拒只認 `首次時間 < stop_ns` 為停止前。`first`／`last`（epoch 秒）只是同一值的浮點數，判定一律用 `*_ns`。
+   - 以上全部由 `--judge` 判定（步驟 6）；任一項不成立即未達。
 2. **主行程 20 秒內結束**：用單調時間差算。`(systemctl show lgw-v0 -p ExecMainExitTimestampMonotonic --value 的值 ÷ 1000000) − T0 ≤ 20` 才算過（微秒值，自開機起算；`T0` 是步驟 5 停止前讀的 `/proc/uptime` 第一欄，也是自開機起算的秒數）。值為 `0` 表示主行程沒有結束過，視為未達。`TimeoutStopSec=30` 是上限，超過就是停損。（推論：`/proc/uptime` 與 systemd 的單調時間同一個起點；未在真機驗。若真機差距明顯，改用 `InactiveEnterTimestampMonotonic` 同樣取法，並把差異記入紀錄。）
 3. **cgroup 沒有殘留**：`cat /sys/fs/cgroup/system.slice/lgw-v0.service/cgroup.procs` 為空；**檔案不存在**（unit 已 inactive、cgroup 已移除）也算空；或 `systemctl is-active lgw-v0` 是 `inactive`。檔案存在且有 pid 即未達。
 
