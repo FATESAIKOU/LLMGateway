@@ -442,6 +442,11 @@ class IoPrerequisiteTests(unittest.TestCase):
             ("lgwd/auth_db.py", 188): "int(row[0]) != 2",
             ("lgwd/auth_db.py", 220): "deadline = time.monotonic() + self.busy_timeout",
             ("lgwd/auth_db.py", 255): "BEGIN IMMEDIATE",
+            ("lgwd/auth_db.py", 273): "def open_rw(",
+            ("lgwd/auth_db.py", 304): "def open_ro(",
+            ("lgwd/auth_db.py", 319): "不改 `journal_mode`",
+            ("lgwd/auth.py", 749): "except StoreBusy:",
+            ("lgwd/auth.py", 753): "return unavailable(REASON_STORE_BUSY)",
             ("lgwd/auth.py", 754): "except (StoreError, OSError):",
             ("lgwd/auth.py", 755): "return unavailable(REASON_STORE_UNAVAILABLE)",
             ("lgwd/http.py", 106): "_FRAMING_PERMITS = 32",
@@ -791,6 +796,97 @@ class V06MeasurementTests(unittest.TestCase):
         self.assertIn("A＋B", line)
         self.assertIn("不放寬", line)
         self.assertNotIn("整個 cgroup 的", line)
+
+
+class Audit353WordingTests(unittest.TestCase):
+    """#353 補審：取樣最大值不是上界（高）；StoreBusy 路徑、唯讀連線、journal 篩選、off 模式不載入名冊（低）。
+
+    只鎖文件的字樣與係數；係數 2 是文件寫的安全係數，改它要同時改這裡與 8.18 的判準。
+    """
+
+    SAFETY_FACTOR = 2
+
+    def setUp(self):
+        self.doc = read_doc()
+        self.rollout = (REPO_ROOT / "docs" / "auth-rollout.md").read_text(encoding="utf-8")
+        self.table_section = between(self.doc, "### 8.18 上線前清單", "### 8.19 ")
+        self.procedure = between(self.doc, "#### V-0.6 量測步驟", "### 8.19 ")
+        self.section = between(self.doc, "### 8.17.2 ", "### 8.18 上線前清單")
+
+    def v06_row(self):
+        rows = [l for l in self.table_section.splitlines() if l.startswith("| V-0.6 |")]
+        self.assertEqual(len(rows), 1)
+        return rows[0]
+
+    def test_sampled_max_is_never_called_upper_bound(self):
+        # 高：逐秒取樣的最大值是觀察到的下界，文件任何地方都不得再叫「上界」。
+        for text in (self.doc, self.rollout):
+            self.assertNotIn("取樣上界", text)
+        self.assertNotIn("A 組上界", self.doc)
+        self.assertNotIn("B 組上界", self.doc)
+        self.assertNotIn("（每秒一次的上界", self.doc)
+        # 「含客戶端的上界」指的是 kernel peak，這句保留。
+        self.assertIn("含客戶端的上界", self.v06_row())
+
+    def test_v06_row_states_sample_is_not_upper_bound_and_factor_two(self):
+        row = self.v06_row()
+        self.assertEqual(self.SAFETY_FACTOR, 2)
+        for needle in ("取樣最大值（**非上界**，判準見下）", "取樣值不是上界", "安全係數 2",
+                       "（取樣最大值 × 2）≤ 2048", "kernel 的 `pids.peak`／`memory.peak` 本身不乘",
+                       "用 A＋B 的和比較"):
+            self.assertIn(needle, row, needle)
+
+    def test_sampler_echo_and_fallback_lines_say_not_upper(self):
+        code = "\n".join(line for block in code_blocks(self.procedure) for line in block)
+        self.assertEqual(code.count("取樣最大值，非上界"), 2, "A 的 echo 與 B 的 trap 各一")
+        self.assertIn("A 組取樣最大值（非上界，判準乘安全係數 2）", self.procedure)
+        self.assertIn("（取樣最大值，非上界）", code)
+
+    def test_record_fields_use_sample_max_wording(self):
+        record = [l for l in self.procedure.splitlines() if l.startswith("8. **紀錄要寫的值**")]
+        self.assertEqual(len(record), 1)
+        for needle in ("取樣最大值（非上界，判準乘安全係數 2）", "B 組取樣最大值（非上界）"):
+            self.assertIn(needle, record[0], needle)
+
+    def test_rollout_history_keeps_verdict_and_names_fd_74_as_sample_max(self):
+        # 歷史結論改寫：fd 74 是取樣最大值（非上界）；乘係數 2 後 148 ≤ 2048，判定 PASS 不變。
+        line = next(l for l in self.rollout.splitlines() if l.startswith("| V-0.6 |"))
+        self.assertLessEqual(74 * self.SAFETY_FACTOR, 2048)
+        for needle in ("取樣最大值 fd 74（非上界）", "取樣值皆非上界", "kernel 的 `pids.peak`／`memory.peak`",
+                       "換算為 148", "判定結論不變（PASS）"):
+            self.assertIn(needle, line, needle)
+        self.assertIn("取樣最大值 fd 74（非上界）", line)
+
+    def test_storebusy_path_matches_auth_py(self):
+        # 低：StoreBusy 先被 `except StoreBusy:` 接住，回 REASON_STORE_BUSY；不是 `except (StoreError, OSError)`。
+        source = (REPO_ROOT / "lgwd" / "auth.py").read_text(encoding="utf-8").splitlines()
+        self.assertIn("except StoreBusy:", source[748])
+        self.assertIn("REASON_STORE_BUSY", source[752])
+        self.assertIn("`except StoreBusy:`", self.section)
+        self.assertIn("REASON_STORE_BUSY", self.section)
+        self.assertNotIn("StoreBusy 被 `except (StoreError, OSError)`", self.section)
+
+    def test_read_only_connection_exception_is_stated(self):
+        # 低：每次開啟都設 PRAGMA 只對 open_rw；open_ro 不改設定。
+        for needle in ("讀寫開啟（`open_rw`", "唯讀開啟（`open_ro`", "**不改**這兩個設定",
+                       "唯讀連線不能寫 PRAGMA"):
+            self.assertIn(needle, self.section, needle)
+        self.assertNotIn("每次開啟都設", self.section)
+
+    def test_journal_check_is_limited_to_this_invocation(self):
+        # 啟動步驟在 V-0.5 的 transient service 段（8.18.1），不在 V-0.6 量測段。
+        step = between(self.doc, "3. 啟動：", "4. 負載（分三行")
+        for needle in ("只看**本次啟動**的 journal",
+                       "_SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value lgw-v0)",
+                       "不把更早的紀錄算進來"):
+            self.assertIn(needle, step, needle)
+
+    def test_off_mode_does_not_load_registry_is_consistent(self):
+        # 低：off 模式不載入名冊；warn 與 enforce 都載入。兩份文件說法一致。
+        self.assertIn("off 模式不載入名冊；warn 與 enforce 都會載入", self.doc)
+        self.assertIn("off 模式不載入名冊**（warn 與 enforce 都載入）", self.rollout)
+        self.assertNotIn("lgwd 不載入 warn 以外的名冊", self.doc)
+        self.assertNotIn("名冊只有 warn／enforce 才會被 lgwd 載入", self.rollout)
 
 
 class RolloutV0ResultTests(unittest.TestCase):

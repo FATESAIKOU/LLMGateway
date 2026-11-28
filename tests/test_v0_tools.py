@@ -82,6 +82,22 @@ class PrepareTest(unittest.TestCase):
             for name in _fetcher_providers():
                 self.assertEqual(policy["usage"][name], {"enabled": False}, name)
 
+    def test_owner_note_quotes_a_path_with_spaces_and_metacharacters(self):
+        # #353：提醒的 chown 指令路徑要 shell quoting（同檔 lgwd-args 用 shlex.join）；
+        # 含空白或 $ 的目錄，貼上去才不會被 shell 拆開或展開。
+        with tempfile.TemporaryDirectory() as base:
+            d = str(Path(base) / "run dir $HOME")
+            Path(d).mkdir()
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                rc = v0_prepare.main(["--dir", d, "--mode", "warn", "--port", str(_free_port())])
+            self.assertEqual(rc, 0)
+            registry = str(Path(d) / "registry.json")
+            expected = (f"note: registry.json must be owned by root (sudo chown root:root "
+                        f"{shlex.quote(registry)}) before starting lgwd")
+            self.assertIn(expected, err.getvalue().splitlines(), err.getvalue())
+            self.assertNotIn(f" {registry}) before", err.getvalue())
+
     def test_stdout_stays_three_lines_and_owner_note_goes_to_stderr(self):
         # #329：提醒只走 stderr；stdout 仍恰三行、順序不變。
         with tempfile.TemporaryDirectory() as d:

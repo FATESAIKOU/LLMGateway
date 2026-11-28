@@ -111,7 +111,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"client-env: {ENV_DIR} {ENV_PORT}")
     print(f"client-key-id: {V0_KEY_ID}")
     registry = lgwd_args[lgwd_args.index("--auth-registry") + 1]
-    print(f"note: registry.json must be owned by root (sudo chown root:root {registry}) "
+    print(f"note: registry.json must be owned by root (sudo chown root:root {shlex.quote(registry)}) "
           "before starting lgwd", file=sys.stderr)
     return 0
 
