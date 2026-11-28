@@ -984,7 +984,7 @@ sudo llmgwctl check
 ```
 `warn` 下 `auth-local` 會報 `todo`、`check` 結束碼為 2，屬正常；切到 `enforce` 之後才會全綠。
 
-首次啟用的名冊若是 **seed 名冊**（`generation 1`、只含 `local-admin` principal），步驟 3 的候選檔就是它；seed 只能在 warn 開了之後 install（lgwd 不載入 warn 以外的名冊），開 warn 的順序與授權見 `docs/auth-rollout.md` §5 第 1～3 步。之後加入 MLP 的 worker 名冊，改走 8.20 的首次使用。
+首次啟用的名冊若是 **seed 名冊**（`generation 1`、只含 `local-admin` principal），步驟 3 的候選檔就是它；seed 要等 warn 開了之後才 install（off 模式不載入名冊；warn 與 enforce 都會載入），開 warn 的順序與授權見 `docs/auth-rollout.md` §5 第 1～3 步。之後加入 MLP 的 worker 名冊，改走 8.20 的首次使用。
 
 `auth-store init` 建庫時把鎖檔與兩個庫設成 `llmgw` 擁有、0600；lgwd 在 warn／enforce 啟動時以 `llmgw` 身分開鎖檔（`O_RDWR|O_CREAT`，0600）並取獨佔 `flock`，所以 init 之後 lgwd 拿得到鎖。lgwd **在任何模式都不建庫**：任一庫缺檔或識別不一致，enforce 拒絕啟動、warn 告警並以驗證不可判定照舊處理。
 
@@ -1243,13 +1243,13 @@ unit 在 `[Service]` 段設三個資源上限。它們是**保護整台主機**�
 
 **root：** 不用（這一節是部署前提與量測，不改設定）。**lgwd 停止：** 不用。
 
-認證庫（信任庫與防重放庫）是**單寫者**：每次開啟都設 `journal_mode=WAL`、`synchronous=FULL` 並讀回驗證（`lgwd/auth_db.py:183`、`lgwd/auth_db.py:186`、`lgwd/auth_db.py:188`），交易一律明確 `BEGIN IMMEDIATE`（`lgwd/auth_db.py:255`），一庫一條連線、一把行程內 `threading.Lock`（`lgwd/auth_db.py:169`）。`threading.Lock` 不保證先到先得，排在後面的請求可能一直拿不到鎖。
+認證庫（信任庫與防重放庫）是**單寫者**：讀寫開啟（`open_rw`，`lgwd/auth_db.py:273`）每次都設 `journal_mode=WAL`、`synchronous=FULL` 並讀回驗證（`lgwd/auth_db.py:183`、`lgwd/auth_db.py:186`、`lgwd/auth_db.py:188`）；唯讀開啟（`open_ro`，`lgwd/auth_db.py:304`）**不改**這兩個設定（`lgwd/auth_db.py:319`：唯讀連線不能寫 PRAGMA），交易一律明確 `BEGIN IMMEDIATE`（`lgwd/auth_db.py:255`），一庫一條連線、一把行程內 `threading.Lock`（`lgwd/auth_db.py:169`）。`threading.Lock` 不保證先到先得，排在後面的請求可能一直拿不到鎖。
 
 等待期限：`busy_timeout` 預設 **5.0 秒**（`lgwd/auth_db.py:32`）。它是**共用的總期限**：行程內鎖的等待與 SQLite 的 busy 重試排在同一個期限裡（`lgwd/auth_db.py:220`）。
 
 會變成 503 的有兩條路徑：
 
-- **認證庫路徑**：排在單寫者鎖上的請求等滿 `busy_timeout`，StoreBusy 被 `except (StoreError, OSError)` 轉成 `unavailable`（`lgwd/auth.py:754`、`lgwd/auth.py:755`），enforce 回 **503 `auth_unavailable`**。
+- **認證庫路徑**：排在單寫者鎖上的請求等滿 `busy_timeout`，StoreBusy 由 `except StoreBusy:` 接住（`lgwd/auth.py:749`），回 `unavailable(REASON_STORE_BUSY)`（`lgwd/auth.py:753`，並記 busy 計數）；其他 `StoreError`／`OSError` 走 `except (StoreError, OSError):`（`lgwd/auth.py:754`），回 `REASON_STORE_UNAVAILABLE`（`lgwd/auth.py:755`）。兩者 enforce 都回 **503 `auth_unavailable`**（回應相同，只有日誌的 `reason` 不同）。
 - **號誌路徑**：預驗章 framing 的號誌是 **32**（`lgwd/http.py:106`），取號誌最多等 **1 秒**（`lgwd/http.py:107`，`lgwd/http.py:416`）；等不到就以 `REASON_BUSY` 回 **503 `auth_unavailable`**（`lgwd/http.py:420`）。這一條與 `busy_timeout` 無關。驗章子行程的號誌是 **16**（`lgwd/sshsig.py:84`）。
 
 兩條都是 **fail-closed**：不放行、不重放，客戶端可以重試。warn 模式只記錄、照舊處理。
@@ -1283,7 +1283,7 @@ unit 在 `[Service]` 段設三個資源上限。它們是**保護整台主機**�
 | V-0.3 | `prlimit` 存在，且以 llmgw 身分能對子行程設限 | — |
 | V-0.4 | `systemd --version` ≥ 251（失敗通知的 `MONITOR_*` 需要；< 251 時腳本改用 `systemctl show` 的 `InvocationID`，要實測 fallback 有拿到那一次 check 的行）；確認 systemd 版本支援 `OOMPolicy`（243 以上）；`systemd-analyze verify` 乾淨 | `Type=exec` 與 unit 都有效 |
 | V-0.5 | 壓測中執行 `systemctl stop` | 停止前成功數 ≥ 3000、簽章錯誤 0、503 為 0；切斷類錯誤與連線被拒只在停止後；主行程 20 秒內結束；停止後 cgroup 沒有殘留行程 |
-| V-0.6 | C-612 在正式主機重跑，量**兩組、分開標示**，判準用兩組的和。**A＝scope 組（主法，含客戶端的上界）**：用 `sudo systemd-run --scope` 包住整個 C-612（含 unittest 客戶端；所以是上界，不是 lgwd 本身），量該 scope 的 `pids.peak`／`memory.peak`；scope 在結束前取樣（cgroup 行程全部結束後就被移除，所以取樣與最後那次讀取都在 scope 之內）；scope 的 cgroup 路徑用 `systemctl show -p ControlGroup --value <scope>` 取得；lgwd 的 fd 高峰每秒取樣 lgwd 行程的 `/proc/<pid>/fd`。`pids.peak` 或 `memory.peak` 任一不存在（kernel < 5.19 時 `memory.peak` 沒有）就用取樣上界：每秒取樣該 scope 的 `memory.current`、`pids.current`，寫最大值（記取樣行程的 pid，結束時只 kill 那個 pid）；兩者不存在就都用取樣。**B＝服務 cgroup 基線**：讀 `/sys/fs/cgroup/system.slice/llmgateway.service/` 的 `pids.peak`／`memory.peak`（含它平常起的 `claude` CLI、keysync 子行程；任一不存在就每秒取樣 `memory.current`、`pids.current` 寫最大值）；期間實際觸發一次 keysync 與一次用量抓取（本人確認過才觸發）後讀取。這兩個 peak 是自服務啟動以來的累計最大值，紀錄要寫服務的啟動時間。為什麼 A 不是服務 cgroup：`tests/test_main_auth_rate_263.py:44` 的 `subprocess.Popen` 讓 C-612 的 lgwd 繼承 unittest 行程的 cgroup，**推論**是它不在服務 cgroup 裡（成立條件是 unittest 行程本身不在服務 cgroup 裡）；scope 方法不依賴這個推論。步驟與指令範本見下方「V-0.6 量測步驟」 | 判準不變，用 A＋B 的和比較（保守上界，不放寬）：`pids.peak` ≤ 256、`memory.peak` ≤ 768M、lgwd 的 fd 高峰 ≤ 2048；超過任何一項就開 d 單調高，不放寬到 `infinity` |
+| V-0.6 | C-612 在正式主機重跑，量**兩組、分開標示**，判準用兩組的和。**A＝scope 組（主法，含客戶端的上界）**：用 `sudo systemd-run --scope` 包住整個 C-612（含 unittest 客戶端；所以是上界，不是 lgwd 本身），量該 scope 的 `pids.peak`／`memory.peak`；scope 在結束前取樣（cgroup 行程全部結束後就被移除，所以取樣與最後那次讀取都在 scope 之內）；scope 的 cgroup 路徑用 `systemctl show -p ControlGroup --value <scope>` 取得；lgwd 的 fd 高峰每秒取樣 lgwd 行程的 `/proc/<pid>/fd`。`pids.peak` 或 `memory.peak` 任一不存在（kernel < 5.19 時 `memory.peak` 沒有）就用取樣最大值（**非上界**，判準見下）：每秒取樣該 scope 的 `memory.current`、`pids.current`，寫最大值（記取樣行程的 pid，結束時只 kill 那個 pid）；兩者不存在就都用取樣。**B＝服務 cgroup 基線**：讀 `/sys/fs/cgroup/system.slice/llmgateway.service/` 的 `pids.peak`／`memory.peak`（含它平常起的 `claude` CLI、keysync 子行程；任一不存在就每秒取樣 `memory.current`、`pids.current` 寫最大值）；期間實際觸發一次 keysync 與一次用量抓取（本人確認過才觸發）後讀取。這兩個 peak 是自服務啟動以來的累計最大值，紀錄要寫服務的啟動時間。為什麼 A 不是服務 cgroup：`tests/test_main_auth_rate_263.py:44` 的 `subprocess.Popen` 讓 C-612 的 lgwd 繼承 unittest 行程的 cgroup，**推論**是它不在服務 cgroup 裡（成立條件是 unittest 行程本身不在服務 cgroup 裡）；scope 方法不依賴這個推論。步驟與指令範本見下方「V-0.6 量測步驟」 | 判準不變，用 A＋B 的和比較（保守上界，不放寬）：`pids.peak` ≤ 256、`memory.peak` ≤ 768M、lgwd 的 fd 高峰 ≤ 2048；超過任何一項就開 d 單調高，不放寬到 `infinity`。**取樣值不是上界**：它只是每秒觀察到的最大值，兩次取樣之間的尖峰會漏掉，所以不能拿來當峰值上界直接判。凡是取樣值（peak 檔缺時的 `pids`／`memory`，以及 fd 高峰，fd 永遠是取樣），和入判準前先乘**安全係數 2**（取樣最大值 × 2）；kernel 的 `pids.peak`／`memory.peak` 本身不乘。`pids`、`memory` 欄的和 ≤ 256／768M 才算過，fd 的（取樣最大值 × 2）≤ 2048 才算過 |
 | V-0.6b | 認證庫 IO 前提（見 8.17.2；與 V-0.6 的 cgroup 量測並列，不取代）。在正式主機以 `LGW_SLOW_TESTS=1` 跑 C-612 的 10 分鐘版（`tests/test_main_auth_rate_263.py`，`stop.wait(600)`；repo 內的 C-611 只有 30 秒版，不算 10 分鐘版）。**跑之前**先把 `TMPDIR` 指到與認證庫（`/var/lib/llmgateway`）同一個檔案系統的目錄：C-612 把自己的庫建在 `tempfile.TemporaryDirectory()`，也就是 `$TMPDIR`（預設 `/tmp`），不是正式庫的目錄；`/tmp` 與認證庫可能不同檔案系統，也可能是 tmpfs（不 fsync 到磁碟，測出來漂亮但無意義）；出貨 unit 另有 `PrivateTmp=true`（第 7.2 節「出貨 unit 的加固」），服務行程看到的 /tmp 不是主機共用的那個，所以不能拿它的 /tmp 當代表。用 `findmnt -T /var/lib/llmgateway -no SOURCE,TARGET` 與 `findmnt -T <TMPDIR> -no SOURCE,TARGET` 比對，對不上就換目錄重跑；兩邊的結果都記入部署紀錄。期間記錄：認證庫所在檔案系統的 FSTYPE 與 OPTIONS（同一支 findmnt 加 `-no FSTYPE,OPTIONS`）；磁碟是否旋轉用 `lsblk -s -no NAME,ROTA <SOURCE>` 追到底層實體裝置（SOURCE 是 overlay 時不是區塊裝置，改用 upperdir 所在的掛載點重做 findmnt；LVM／dm 用 `lsblk -s` 追到底）。貼 OPTIONS 之前自己看一眼：overlay 的 OPTIONS 會帶 lowerdir／upperdir 的長路徑，不要原樣貼進紀錄。每秒取樣一次 `/proc/pressure/io` 的 `some`／`full` 的 `avg10`，記最大值；取樣行程要記下 pid，結束時只 kill 那個 pid（不用 pkill）。C-612 印出的 `statuses`（503 數）、`wait_count`、等鎖 `p50`／`p99`、`rate`，原樣記入部署紀錄。503 數是 StoreBusy＋號誌 `REASON_BUSY`＋驗章不可用的**總和，是上界**，不是 StoreBusy 數（#312 起 lgwd 另記 StoreBusy 計數，寫在 `.auth-busy.status`，見 8.22）。跑的期間每分鐘讀暫存 state dir 的 `.auth-busy.status`，結束前讀（暫存目錄結束即刪）。V-0.6 與 V-0.6b 可以共用同一次 C-612 執行、同一個 scope 同時取兩組量測（V-0.6b 的 IO 量測照常），授權以單次計；但兩組量的東西不同（V-0.6 量 C-612 的 scope，V-0.6b 量認證庫的 IO），部署紀錄要分開標示；scope 方法不依賴該推論（見 V-0.6） | 判準不變：接受率 ≥ 50 筆/秒、零假 503（零非 200）、等鎖 p99 < 1 秒（與 C-612 的三條斷言相同）；未達就先不開 enforce，或先調號誌／期限並把量測寫進部署紀錄；**不得只調大 `busy_timeout` 來過判準**；上界的 503 數不得當成 StoreBusy 數寫進紀錄 |
 | V-0.7 | `ProtectSystem=strict` 下的檔案存取 | lgwd 讀得到 `/etc/llmgateway/auth-registry.json`、寫得了 `/var/lib/llmgateway/` |
 | P-D4 | Mac 與 worker 映像的 `ssh -V`、`-Y sign` 的 180 bytes、ssh-agent、有密語時不卡住 | 由本人或 PMO 做 |
@@ -1327,7 +1327,7 @@ systemd-run --unit=lgw-v0 --service-type=exec --working-directory=/var/lib/llmga
 1. 建空目錄 `/var/lib/llmgateway-v0/run`（用 `mkdir` 新建，不重用舊的）。
 2. 準備：在 `/var/lib/llmgateway-v0/src` 下執行 `PYTHONDONTWRITEBYTECODE=1 python3 -m tests.v0_prepare --dir /var/lib/llmgateway-v0/run --mode enforce --port <埠>`。它印出三行：`lgwd-args:`（貼進上面的 `systemd-run`）、`client-env:`（客戶端要的環境變數名，只有名字沒有值）與 `client-key-id:`（簽章金鑰的 ID，記進部署紀錄；客戶端不靠它給參數，它寫死在 `tests/v0_prepare.py`）。埠要是 127.0.0.1 上沒有別人在用的埠。輸出不含金鑰內容；`keys.env` 與私鑰是 0600。`v0_prepare` 會多給 `--auth-per-key-max 1000000`（與 C-612 同值）：出廠 600 是 65 秒視窗（約 9 筆／秒），負載會被 429 擋掉，量到的就不是 V-0.5 要的東西。stderr 另會印一行 `note: registry.json must be owned by root …` 提醒，它不是 stdout 的一部分，stdout 仍是三行。
    - **名冊擁有者（啟動前必做）**：執行 `sudo chown root:root /var/lib/llmgateway-v0/run/registry.json`。lgwd 要求名冊由 root 擁有；`v0_prepare` 產生的檔屬於執行者（llmgw），不改的話 warn 會降級，enforce 會因 `insecure_file` 以 exit 78 結束。**檔案**不得 group／world 可寫（0644 即可）；lgwd 只檢查名冊檔（擁有者、權限、一般檔、非 symlink），不檢查所在目錄。目錄權限另是安全建議（能寫目錄的人可以換掉檔案，建議目錄也不給 group／world 寫），不是 lgwd 的判準。若 lgwd 仍報 `insecure_file`，先看檔案的擁有者與權限。
-3. 啟動：貼上面的 `systemd-run`；等 `127.0.0.1:<埠>` 的 `/healthz` 回 200 之後才開負載（這一步只確認服務起來，不拿它當驗收）。起來後看 journal（`journalctl -u lgw-v0 --no-pager`）：**不得出現 `auth event=degraded`**（warn 降級，area=registry）。**停損**：出現 `auth event=degraded`，或 exit 78（`cannot start authentication`），就停：取 journal 原樣回報，不開負載、不改權限硬過。
+3. 啟動：貼上面的 `systemd-run`；等 `127.0.0.1:<埠>` 的 `/healthz` 回 200 之後才開負載（這一步只確認服務起來，不拿它當驗收）。起來後只看**本次啟動**的 journal（`journalctl -u lgw-v0 --no-pager _SYSTEMD_INVOCATION_ID=$(systemctl show -p InvocationID --value lgw-v0)`，不把更早的紀錄算進來；`_SYSTEMD_INVOCATION_ID` 是推論用的 journal 欄位，未在真機驗）：**不得出現 `auth event=degraded`**（warn 降級，area=registry）。**停損**：出現 `auth event=degraded`，或 exit 78（`cannot start authentication`），就停：取 journal 原樣回報，不開負載、不改權限硬過。
 4. 負載（分三行。不寫成 `cd … && … &`：那樣 `$!` 會是子 shell，不是客戶端）：
 
    ```bash
@@ -1378,7 +1378,7 @@ git -C <repo> rev-parse HEAD
 
 1. **TMPDIR**：照 V-0.6b，`findmnt -T /var/lib/llmgateway -no SOURCE,TARGET` 與 `findmnt -T <TMPDIR> -no SOURCE,TARGET` 對得上才用；建好並讓 llmgw 可寫：`sudo install -d -o llmgw -g llmgw <TMPDIR>`。先 `sudo -v` 把 sudo 憑證快取起來，後面的背景 `sudo` 才不會卡在密碼。
 
-2. **A 組取樣**（在 scope 之前，背景）。整段在 `sudo sh` 裡跑，取樣檔也由它寫，所以不靠呼叫者的寫入權限。等 scope 出現最多 `A_WAIT` 秒（預設 60；要留更久就先 `export A_WAIT=300`）；起不來就寫一行錯誤並結束。每秒記 `memory.current`、`pids.current`，以及每個 lgwd 行程的 fd 數；結束時寫 fd、memory、pids 的最大值（取樣上界）。scope 不見了就自己結束。`echo "A: pid=$$"` 會把取樣行程的 pid 寫進檔，收尾時只 kill 那個 pid。
+2. **A 組取樣**（在 scope 之前，背景）。整段在 `sudo sh` 裡跑，取樣檔也由它寫，所以不靠呼叫者的寫入權限。等 scope 出現最多 `A_WAIT` 秒（預設 60；要留更久就先 `export A_WAIT=300`）；起不來就寫一行錯誤並結束。每秒記 `memory.current`、`pids.current`，以及每個 lgwd 行程的 fd 數；結束時寫 fd、memory、pids 的最大值（取樣最大值，非上界）。scope 不見了就自己結束。`echo "A: pid=$$"` 會把取樣行程的 pid 寫進檔，收尾時只 kill 那個 pid。
 
 ```bash
 SCOPE=lgw-v06-c612-$(date +%s).scope
@@ -1400,7 +1400,7 @@ sudo sh -c '
     echo "$(date +%T) A mem=$m pids=$q" >> "$2"
     sleep 1
   done
-  echo "A: max fd=$fdmax mem.current=$memmax pids.current=$pidsmax（取樣上界）" >> "$2"' sampler "$SCOPE" "$OUT" "${A_WAIT:-60}" &
+  echo "A: max fd=$fdmax mem.current=$memmax pids.current=$pidsmax（取樣最大值，非上界）" >> "$2"' sampler "$SCOPE" "$OUT" "${A_WAIT:-60}" &
 ```
 
 3. **B 組：服務 cgroup 基線取樣，與「前一次讀 peak」**（在步驟 4 之前，背景）。取樣在 `sudo sh` 裡，每秒記 `memory.current`、`pids.current`；收到 TERM 時寫最大值，然後結束。它跑到被 kill 為止，pid 寫在檔裡。`pids.peak`／`memory.peak` 任一不存在，該欄就用這組的最大值。起來之後先讀一次服務 cgroup 的 peak（前一次），這一行是步驟 6 的對照基準。
@@ -1409,7 +1409,7 @@ sudo sh -c '
 SVC=/sys/fs/cgroup/system.slice/llmgateway.service
 sudo sh -c '
   memmax=0; pidsmax=0
-  trap "echo \"B: max mem.current=\$memmax pids.current=\$pidsmax（取樣上界）\" >> \"\$2\"; exit 0" TERM
+  trap "echo \"B: max mem.current=\$memmax pids.current=\$pidsmax（取樣最大值，非上界）\" >> \"\$2\"; exit 0" TERM
   echo "B: pid=$$ svc=$1" >> "$2"
   while [ -d "$1" ]; do
     m=$(cat "$1/memory.current" 2>/dev/null || echo 0); [ "$m" -gt "$memmax" ] && memmax=$m
@@ -1428,7 +1428,7 @@ sudo systemd-run --scope --unit="$SCOPE" \
   sh -c 'cd <repo> && runuser -u llmgw -- env TMPDIR=<TMPDIR> LGW_SLOW_TESTS=1 PYTHONDONTWRITEBYTECODE=1 python3 -m unittest -v tests.test_main_auth_rate_263 >> <TMPDIR>/c612-unittest.txt 2>&1; rc=$?
   echo "ControlGroup=$(systemctl show -p ControlGroup --value "$1")"
   CG=/sys/fs/cgroup$(cut -d: -f3 /proc/self/cgroup); echo "scope=$CG"
-  cat $CG/pids.peak $CG/memory.peak 2>/dev/null || echo "peak 檔有缺：該欄改用 A 組取樣上界"
+  cat $CG/pids.peak $CG/memory.peak 2>/dev/null || echo "peak 檔有缺：該欄改用 A 組取樣最大值（非上界，判準乘安全係數 2）"
   exit $rc' sh "$SCOPE"
 echo "systemd-run exit=$?"
 ```
@@ -1450,7 +1450,7 @@ cat $SVC/pids.peak $SVC/memory.peak 2>/dev/null
 - A 組：`systemctl is-active "$SCOPE"` 應該是 inactive，A 組取樣行程應已自行結束；還在跑的話，`sudo kill <A 的 pid>`（從 `A: pid=` 行取）。
 - 讀 `OUT` 與 `c612-unittest.txt` 原樣記入部署紀錄。
 
-8. **紀錄要寫的值**：repo tag 與 sha（步驟 0）；`ControlGroup=` 與 `scope=` 原樣（步驟 4）；A 的 `pids.peak`、`memory.peak`，缺的欄用 A 組上界；lgwd 的 fd 高峰用 A 組 log 的 `max fd`（每秒一次的上界，取所有 lgwd pid 的最大值）；B 的步驟 3 與步驟 6 兩次 peak、B 組上界、服務啟動時間，以及步驟 5 的觸發時間。兩組分表列，不加總顯示；判準用 A＋B 的和（見上表）。
+8. **紀錄要寫的值**：repo tag 與 sha（步驟 0）；`ControlGroup=` 與 `scope=` 原樣（步驟 4）；A 的 `pids.peak`、`memory.peak`，缺的欄用 A 組取樣最大值（非上界，判準乘安全係數 2）；lgwd 的 fd 高峰用 A 組 log 的 `max fd`（每秒一次取樣的最大值，非上界，取所有 lgwd pid 的最大值，判準乘安全係數 2）；B 的步驟 3 與步驟 6 兩次 peak、B 組取樣最大值（非上界）、服務啟動時間，以及步驟 5 的觸發時間。兩組分表列，不加總顯示；判準用 A＋B 的和（見上表）。
 
 ### 8.19 定時檢查（timer）（r）
 
