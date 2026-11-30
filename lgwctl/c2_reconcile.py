@@ -64,7 +64,10 @@ from .c2_metrics import (
     _TIER_RATIO_KEYS,  # 既有測試用；不是 facade 介面。
 )
 
-#: audit 列需要的最小欄位（C-1057／C-1058）；缺任一欄 → 該日 ``audit_missing_columns``。
+#: ``WHERE``／``ORDER BY`` 依賴的欄位；缺任一 → 不查詢、回 ``([], missing)``。
+AUDIT_QUERY_COLUMNS = ("ts", "action", "seq")
+
+#: audit 列的配對資料欄（C-1057／C-1058）；缺 → 照舊查詢、補 ``None``、列 missing。
 AUDIT_COLUMNS = ("role", "ref", "explicit_model", "tier",
                  "agent", "subscription", "model", "effort")
 
@@ -79,14 +82,19 @@ def load_audit_rows(conn, since, until):
 
     回傳 ``(rows, missing_columns)``：``rows`` 每筆都有 ``AUDIT_COLUMNS`` 的鍵
     （缺欄補 ``None``）與正規化後的 ``ts``；``missing_columns`` 依
-    ``AUDIT_COLUMNS`` 的順序列出實際缺的欄位（呼叫端據此讓該日標
-    ``audit_missing_columns``）。讀整個日界的原因是 ①② 的配對窗是
-    ``[D, D+1)``（契約 §4.1），半日窗的最後一天仍有整日的 audit 可配對。
+    ``AUDIT_QUERY_COLUMNS + AUDIT_COLUMNS`` 的順序列出實際缺的欄位（呼叫端據此
+    讓每一天標 ``audit_missing_columns``）。缺 ``AUDIT_QUERY_COLUMNS`` 任一欄時
+    不查詢、直接回 ``([], missing)``（缺 ``action`` 會讀到非 resolve 列，缺
+    ``ts``／``seq`` 會讓 WHERE／ORDER BY 失敗）。讀整個日界的原因是 ①② 的配對窗
+    是 ``[D, D+1)``（契約 §4.1），半日窗的最後一天仍有整日的 audit 可配對。
     連線由呼叫端以唯讀開好。
     """
     columns = {row[1] for row in conn.execute("PRAGMA table_info(audit)")}
-    missing = [name for name in AUDIT_COLUMNS if name not in columns]
+    missing = [name for name in AUDIT_QUERY_COLUMNS + AUDIT_COLUMNS
+               if name not in columns]
     if not columns:
+        return [], missing
+    if any(name not in columns for name in AUDIT_QUERY_COLUMNS):
         return [], missing
     try:
         days = day_window(since, until)
@@ -95,7 +103,8 @@ def load_audit_rows(conn, since, until):
             day_start(days[-1]) + _dt.timedelta(days=1))
     except (ValueError, IndexError):
         cover_since, cover_until = since, until
-    selected = [name for name in ("ts", "action") + AUDIT_COLUMNS if name in columns]
+    selected = [name for name in AUDIT_QUERY_COLUMNS + AUDIT_COLUMNS
+                if name in columns]
     cursor = conn.execute(
         "SELECT {0} FROM audit WHERE action = 'resolve' AND ts >= ? AND ts < ?"
         " ORDER BY seq".format(", ".join(selected)), (cover_since, cover_until))
@@ -148,6 +157,7 @@ def build_report(events, meta, audit_rows, missing_columns, read_diag,
         if follow["unmatched"] > 0:
             day_reasons.append("unmatched")
         # ``incomplete_ratio`` 的分母含 ④ 分母，與 reject 段一起在 4c 加入。
+        # 缺欄是整張表的屬性，對這份匯出涵蓋的每一天都標記。
         if missing:
             day_reasons.append("audit_missing_columns")
         result = insufficient(export_level, day_reasons)

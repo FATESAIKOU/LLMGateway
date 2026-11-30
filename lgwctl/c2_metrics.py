@@ -48,9 +48,9 @@ INCOMPLETE_RATIO_LIMIT = 0.05
 # ---------------------------------------------------------------------------
 
 
-def ratio(numerator, denominator, insufficient=False):
-    """比率：分母 0 或當日 ``data_insufficient`` → ``None``（不是 0）。"""
-    if insufficient or not denominator:
+def ratio(numerator, denominator):
+    """比率：分母 0 → ``None``（不是 0）。``data_insufficient`` 的 null 由 ``null_ratios`` 處理。"""
+    if not denominator:
         return None
     return numerator / denominator
 
@@ -197,7 +197,7 @@ def _launch_mismatch(life):
     return bool((life.open_ok or {}).get("launch_mismatch"))
 
 
-def follow_metrics(segments, index, day, insufficient=False):
+def follow_metrics(segments, index, day):
     """① 照表選遵循率與手動指定（契約 §4.1、C-1057）。
 
     - 分母：``open_ok`` 在 ``day``、角色可選、所屬意圖非 ``incomplete`` 的段
@@ -247,7 +247,7 @@ def follow_metrics(segments, index, day, insufficient=False):
     return {
         "denominator": denominator,
         "followed": followed,
-        "follow_rate": ratio(followed, denominator, insufficient),
+        "follow_rate": ratio(followed, denominator),
         "manual_override_segments": manual_override,
         "unmatched": unmatched,
         "unverified_launches": unverified,
@@ -262,7 +262,7 @@ def _empty_tier_buckets():
     return {tier: 0 for tier in OPENED_TIERS}
 
 
-def tier_metrics(segments, index, day, insufficient=False):
+def tier_metrics(segments, index, day):
     """② 開工三級與比例（契約 §4.2、C-1058）。
 
     母體 ``N``＝① 分母中 ``path=="role"`` 的段。找不到 audit → ``unknown`` 並計
@@ -327,19 +327,19 @@ def tier_metrics(segments, index, day, insufficient=False):
         "opened_by_tier": opened,
         "opened_by_data_tier": by_data,
         "opened_unknown_count": unknown,
-        "opened_unknown_ratio": ratio(unknown, population, insufficient),
+        "opened_unknown_ratio": ratio(unknown, population),
         "opened_free_low_ratio": ratio(
-            opened["free"] + opened["low"], population, insufficient),
+            opened["free"] + opened["low"], population),
         "opened_free_low_ratio_known": ratio(
-            opened["free"] + opened["low"], population - unknown, insufficient),
+            opened["free"] + opened["low"], population - unknown),
         "opened_public_free_low_ratio": ratio(
-            public["free"] + public["low"], public_total, insufficient),
+            public["free"] + public["low"], public_total),
         "opened_public_unknown_ratio": ratio(
-            public_unknown, public_total, insufficient),
+            public_unknown, public_total),
         "opened_public_free_low_ratio_known": ratio(
-            public["free"] + public["low"], public_total - public_unknown, insufficient),
+            public["free"] + public["low"], public_total - public_unknown),
         "opened_unverified_count": unverified,
-        "opened_unverified_ratio": ratio(unverified, population, insufficient),
+        "opened_unverified_ratio": ratio(unverified, population),
         "sample_sufficient": population >= 5,
     }
 

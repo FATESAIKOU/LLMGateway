@@ -262,7 +262,12 @@ class DedupeAndExportTests(_Base):
     def test_ratio_policy(self):
         self.assertEqual(c2.ratio(1, 2), 0.5)
         self.assertIsNone(c2.ratio(1, 0))
-        self.assertIsNone(c2.ratio(1, 2, insufficient=True))
+        follow = {"follow_rate": 0.5}
+        tier = {key: 0.5 for key in c2._TIER_RATIO_KEYS}
+        c2.null_ratios(follow, tier)
+        self.assertIsNone(follow["follow_rate"])
+        for key in c2._TIER_RATIO_KEYS:
+            self.assertIsNone(tier[key])
 
     def test_c1048_9d_seq_order_violation_incomplete(self):
         events = [
@@ -950,6 +955,18 @@ class TierRuleTests(_ReportBase):
         self.assertEqual(day["follow"]["follow_rate"], 0.0)
         self.assertFalse(day["data_insufficient"])
 
+    def test_c1048_5_launched_cell_differs_not_followed(self):
+        # launched 四欄與 audit 列不同（只有 effort 差）：不是 mismatch 旗標擋的，
+        # 四欄比對是 followed 不增加的唯一原因。
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal", effort="high")
+        day = self.report(report_life())["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        self.assertEqual(day["follow"]["unverified_launches"], 0)
+        self.assertEqual(day["follow"]["launch_mismatch_segments"], 0)
+        self.assertEqual(day["tier"]["opened_by_tier"]["unknown"], 1)
+
     def test_c1048_5_reported_model_differs_unknown(self):
         self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
         day = self.report(report_life(
@@ -1115,6 +1132,19 @@ class LegacyAndRoleTests(_ReportBase):
         self.assertEqual(day["tier"]["population"], 0)
         self.assertFalse(day["data_insufficient"])
 
+    def test_d2_role_path_manual_override_not_followed(self):
+        # 手工指定不限 legacy：role 路徑且 manual_override==true 也算。
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        day = self.report(report_life(
+            path="role", manual_override=True))["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["manual_override_segments"], 1)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        # 手動指定只擋 ① 的分子，不把 role 段踢出 ②。
+        self.assertEqual(day["tier"]["population"], 1)
+        self.assertEqual(day["tier"]["opened_by_tier"]["normal"], 1)
+
     def test_legacy_model_placeholder_unknown_not_matched(self):
         events = report_life(
             path="legacy", manual_override=True, resolve_tier=None,
@@ -1138,6 +1168,24 @@ class LegacyAndRoleTests(_ReportBase):
         self.assertEqual(day["insufficient_reasons"], ["invalid_role"])
         self.assertEqual(day["tier"]["population"], 0)
         self.assertIsNone(day["tier"]["opened_unknown_ratio"])
+
+    def test_invalid_role_on_incomplete_segment_still_marks_day(self):
+        # 低-4：legacy／invalid_role 是段的分類診斷，先於 incomplete 計數；
+        # incomplete 只排除 ①② 的分子與分母，不抑制這兩個診斷。
+        events = [
+            event("intent_open", 1, DAY + "T11:58:00Z", role="PMO"),
+            open_ok(2, DAY + "T12:00:00Z", role="PMO"),
+            resolve_ok(3, DAY + "T12:01:00Z", role="PMO", tier="normal",
+                       data_effective="real"),
+            event("first_work", 4, DAY + "T12:05:00Z", life="L1", role="PMO"),
+            event("closed", 5, DAY + "T12:10:00Z", life="L1", role="PMO"),
+        ]
+        day = self.report(events)["days"][DAY]
+        self.assertEqual(day["incomplete"], 1)
+        self.assertEqual(day["follow"]["invalid_role_segments"], 1)
+        self.assertEqual(day["follow"]["denominator"], 0)
+        self.assertTrue(day["data_insufficient"])
+        self.assertEqual(day["insufficient_reasons"], ["invalid_role"])
 
     def test_follow_match_ignores_audit_row_without_role(self):
         self.add_audit(DAY + "T12:01:00Z", "L1.1", role=None)
@@ -1341,6 +1389,82 @@ class ReportShapeTests(_ReportBase):
         self.assertEqual(rows[0]["ts"], DAY + "T12:01:00Z")
         self.assertIsNone(rows[0]["role"])
         self.assertIsNone(rows[0]["ref"])
+
+    def test_c2_audit_missing_query_columns_marks_insufficient(self):
+        # 低-2：WHERE／ORDER BY 依賴的 ts／action／seq 缺任一欄 → 不查詢、回
+        # ([], missing)，不拋 OperationalError；呼叫端仍標 audit_missing_columns。
+        definitions = ["seq INTEGER PRIMARY KEY AUTOINCREMENT",
+                       "ts TEXT NOT NULL", "subscription TEXT NOT NULL",
+                       "action TEXT NOT NULL", "agent TEXT", "tier TEXT",
+                       "effort TEXT", "explicit_model TEXT", "ref TEXT",
+                       "model TEXT"]
+        value = {"seq": 1, "ts": DAY + "T12:01:00Z",
+                 "subscription": "opencode-zen", "action": "resolve",
+                 "agent": "opencode", "tier": "normal", "effort": None,
+                 "explicit_model": "0", "ref": "L1.1", "model": "m-free"}
+        for missing_column in ("ts", "action", "seq"):
+            with self.subTest(column=missing_column):
+                names = [item.split()[0] for item in definitions
+                         if item.split()[0] != missing_column]
+                old_db = os.path.join(
+                    self._tmp.name, "old-without-{0}.db".format(missing_column))
+                conn = sqlite3.connect(old_db)
+                try:
+                    conn.execute("CREATE TABLE audit ({0});".format(
+                        ", ".join(item for item in definitions
+                                  if item.split()[0] != missing_column)))
+                    conn.execute(
+                        "INSERT INTO audit ({0}) VALUES ({1})".format(
+                            ", ".join(names), ", ".join("?" for _ in names)),
+                        [value[name] for name in names])
+                    conn.commit()
+                finally:
+                    conn.close()
+                path = self.export_file(report_life())
+                ro = audit_summary._open_ro(old_db)
+                try:
+                    rows, missing = c2.load_audit_rows(ro, SINCE, UNTIL)
+                    self.assertEqual(rows, [])
+                    self.assertIn(missing_column, missing)
+                    result = c2.summarize_c2(ro, SINCE, UNTIL, path, as_of=AS_OF)
+                finally:
+                    ro.close()
+                day = result["days"][DAY]
+                self.assertTrue(day["data_insufficient"])
+                self.assertIn("audit_missing_columns",
+                              day["insufficient_reasons"])
+                self.assertIsNone(day["follow"]["follow_rate"])
+                for key in c2._TIER_RATIO_KEYS:
+                    self.assertIsNone(day["tier"][key])
+
+    def test_c2_audit_missing_columns_marks_every_day(self):
+        # 低-5：缺欄是整張表的屬性，這份匯出涵蓋的每一天都標。
+        until = "2026-12-06T00:00:00Z"
+        old_db = os.path.join(self._tmp.name, "old-two-days.db")
+        conn = sqlite3.connect(old_db)
+        try:
+            conn.executescript(
+                "CREATE TABLE audit (seq INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " ts TEXT NOT NULL, subscription TEXT NOT NULL,"
+                " action TEXT NOT NULL, agent TEXT, until TEXT, provider TEXT,"
+                " model TEXT, principal TEXT);")
+            conn.commit()
+        finally:
+            conn.close()
+        path = self.export_file(report_life(), meta_row(until=until))
+        ro = audit_summary._open_ro(old_db)
+        try:
+            result = c2.summarize_c2(ro, SINCE, until, path, as_of=AS_OF)
+        finally:
+            ro.close()
+        self.assertEqual(sorted(result["days"]), [DAY, NEXT_DAY])
+        for name in (DAY, NEXT_DAY):
+            with self.subTest(day=name):
+                day = result["days"][name]
+                self.assertTrue(day["data_insufficient"])
+                self.assertIn("audit_missing_columns",
+                              day["insufficient_reasons"])
+        self.assertEqual(result["sample"]["insufficient_days"], [DAY, NEXT_DAY])
 
 
 if __name__ == "__main__":
