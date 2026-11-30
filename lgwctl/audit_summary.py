@@ -280,6 +280,10 @@ def run(layout, *, since: str, until: str, db=None, out=None, err=None,
         if as_of_n < since_n:
             print("llmgwctl audit-summary: --as-of 不得早於 --since", file=err)
             return 2
+    # --as-of 只裁事件側的 c2；沒有事件匯出時它不會有任何效果，不要靜默忽略。
+    if sidecar_events is None and as_of is not None:
+        print("llmgwctl audit-summary: --as-of 需要 --sidecar-events", file=err)
+        return 2
     db_path = layout.db_file if db is None else db
     if not os.path.isfile(db_path):
         print("llmgwctl audit-summary: 找不到資料庫檔", file=err)

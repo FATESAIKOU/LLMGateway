@@ -399,7 +399,10 @@ def classify_409_cooling(event):
     if not skipped or any(not isinstance(item, dict) for item in skipped):
         return "unverifiable"
     reasons = [item.get("reason") for item in skipped]
-    if any(reason not in COOLING_REASONS for reason in reasons):
+    # 非字串（list／dict／數字）不是契約列出的 reason；先擋下來，免得
+    # ``reason not in frozenset`` 對 unhashable 值拋 ``TypeError``。
+    if any(not isinstance(reason, str) or reason not in COOLING_REASONS
+           for reason in reasons):
         return "unverifiable"
     if not any(reason in _COOLING_USAGE for reason in reasons):
         return "unverifiable"
@@ -441,8 +444,12 @@ def reject_metrics(day_intents, all_intents, eff, cutoff, incomplete_by_intent):
     roles_unavailable = 0
 
     # 跨日 supersedes：不要求新意圖落在舊意圖日 D 的日窗，只在整個匯出閉包內找。
-    supersedes = []
+    # 來源只收 ``path=="role"`` 的新意圖；legacy 意圖完全不進 ④ 的任何計數，
+    # 連當 supersede 來源也不行（§4.3／PM 2026-11-30 裁定）。
+    supersedes = {}
     for other in intent_values(all_intents):
+        if other.path != "role":
+            continue
         open_event = other.open_event
         if open_event is None or open_event.get("supersede_reason") != "same_family":
             continue
@@ -451,7 +458,7 @@ def reject_metrics(day_intents, all_intents, eff, cutoff, incomplete_by_intent):
             continue
         key = event_order(open_event)
         if key in eff:
-            supersedes.append((target, eff[key]))
+            supersedes.setdefault(target, []).append(eff[key])
 
     for intent in day_intents:
         if intent.path != "role":
@@ -489,8 +496,8 @@ def reject_metrics(day_intents, all_intents, eff, cutoff, incomplete_by_intent):
         elif classes:
             confirmed += 1
             confirmed_list.append(_confirmed_entry(intent.intent_id, last_cooling))
-        if any(target == intent.intent_id and cutoff.keeps(ts)
-               for target, ts in supersedes):
+        if any(cutoff.keeps(ts)
+               for ts in supersedes.get(intent.intent_id, ())):
             cause.add("same_family_supersede")
         for life in intent.lives:
             for node in life.events:

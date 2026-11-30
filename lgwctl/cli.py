@@ -105,7 +105,7 @@ def build_parser() -> argparse.ArgumentParser:
                          help="sidecar 事件匯出 JSONL（按 ID 閉包；含 export_meta）")
     p_audit.add_argument("--as-of", default=None,
                          help="C2 重算截止（整秒 Z 或 +00:00；預設執行時刻；"
-                              "終算為事件日 D+7 06:00Z）")
+                              "終算為事件日 D+7 06:00Z）；只對 c2 有效，需 --sidecar-events")
 
     # 認證名冊與防重放（#222 D5b；#270）。路徑由 llmgateway.env 的 LGWD_AUTH_* 推導。
     p_auth_reg = sub.add_parser(
