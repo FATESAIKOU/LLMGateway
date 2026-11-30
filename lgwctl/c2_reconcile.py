@@ -1,9 +1,10 @@
-"""C2 ①②④ 的對帳模型：sidecar 事件匯出的讀入、正規化與事件序列。
+"""C2 ①②④ 的對帳模型：sidecar 事件匯出的讀入、正規化、事件序列與報表。
 
 本檔是 ``llmgwctl audit-summary --sidecar-events`` 對帳的唯一實作位置（契約
-C-1050～C-1056）。目前只有 A（檔案轉接）、B（正規化）與 C（事件模型）三個區塊，
-加上資料不足的骨架；指標（①②④）與報表組裝在後續變更加入，因此本檔不讀
-``audit``、不寫檔、不開網路、不取時鐘。
+C-1050～C-1063）。A（檔案轉接）、B（正規化）、C（事件模型）與 D 的 ①②、E 的
+報表殼在本檔；④ 的 ``reject`` 段由後續變更加入，因此目前不輸出 ``reject`` 鍵。
+本檔不寫檔、不開網路、不取時鐘；``build_report`` 是純函式，只有
+``summarize_c2`` / ``load_audit_rows`` 碰傳入的唯讀連線與事件檔。
 
 區塊：
 
@@ -12,6 +13,8 @@ C-1050～C-1056）。目前只有 A（檔案轉接）、B（正規化）與 C（
   ``seal_ts``、``cutoff_for``。
 - C. 事件模型：``build_intents``、``intent_incomplete``、``day_units``、
   ``count_unattributable``、``used_source_ids``。
+- D. 指標：``follow_metrics``（①）、``tier_metrics``（②）、``audit_index``。
+- E. 報表：``load_audit_rows``、``build_report``、``summarize_c2``。
 
 時間一律是 UTC 嚴格格式（``YYYY-MM-DDTHH:MM:SSZ`` 或 ``+00:00``，整秒），
 讀入時把 ``+00:00`` 正規化成 ``Z``；比較只做字串比較（正規化後同構於時間先後）。
@@ -52,6 +55,24 @@ TERMINAL_EVENTS = frozenset({"open_ok", "closed", "open_failed"})
 
 #: ① 分母可用的角色（契約 §4.1）；其他值代表 producer bug。
 SELECTABLE_ROLES = ("impl", "rev", "qa", "arch")
+
+#: audit 列需要的最小欄位（C-1057／C-1058）；缺任一欄 → 該日 ``audit_missing_columns``。
+AUDIT_COLUMNS = ("role", "ref", "explicit_model", "tier",
+                 "agent", "subscription", "model", "effort")
+
+#: 選中格／實際啟動逐欄比對的四欄（契約 §4.1 條件 3）。
+_CELL_FIELDS = ("agent", "subscription", "model", "effort")
+
+#: ② 的 tier 桶（不是 free/low/normal 一律 ``unknown``）。
+OPENED_TIERS = ("free", "low", "normal", "unknown")
+_KNOWN_TIERS = ("free", "low", "normal")
+
+#: ``data_insufficient`` 時要歸為 null 的 tier 比率欄位。
+_TIER_RATIO_KEYS = (
+    "opened_unknown_ratio", "opened_free_low_ratio", "opened_free_low_ratio_known",
+    "opened_public_free_low_ratio", "opened_public_unknown_ratio",
+    "opened_public_free_low_ratio_known", "opened_unverified_ratio",
+)
 
 #: 封帳點：事件日 D 之後第 7 日 06:00Z（契約 §7.2.4）。
 SEAL_DAYS = 7
@@ -653,7 +674,7 @@ def used_source_ids(events):
 
 
 # ---------------------------------------------------------------------------
-# D. 指標（後續變更加入）；共用政策小工具
+# D. 共用政策小工具（指標與報表共用）
 # ---------------------------------------------------------------------------
 
 
@@ -704,3 +725,401 @@ def incomplete_ratio_exceeded(incomplete_role, denominator_excluding_incomplete)
     if total <= 0:
         return False
     return incomplete_role / total > INCOMPLETE_RATIO_LIMIT
+
+
+# ---------------------------------------------------------------------------
+# D. 指標：① 照表選遵循率、② 開工三級（契約 §4.1、§4.2、C-1057、C-1058）
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Segment:
+    """某一日的生命段單位：所屬意圖、生命段本身，與該意圖是否 ``incomplete``。
+
+    ``incomplete`` 用該意圖**自己的歸屬日**截止判定（M5：即使意圖日不是本日，
+    所屬段也不進 ①② 的分母）。
+    """
+
+    intent: Intent
+    life: Life
+    incomplete: bool
+
+
+def intent_incomplete_map(intents, as_of, eff):
+    """每個可歸日意圖在自己歸屬日截止下是否 ``incomplete``（``{intent_id: bool}``）。"""
+    return {
+        intent.intent_id: intent_incomplete(
+            intent, cutoff_for(intent.attribution_day, as_of), eff)
+        for intent in _intent_values(intents)
+        if intent.attribution_day is not None
+    }
+
+
+def day_segments(intents, units, day, incomplete_by_intent):
+    """日 ``day`` 的生命段單位（``open_ok.ts`` 在 ``day`` 且未被當日截止排除）。
+
+    ``open_ok`` 被 ``as_of`` 排除時，該段不算這一天開工（C-1048 (9b)）；因為
+    ``eff_ts`` 是 ``seq`` 前綴，``open_ok`` 留下時同段較早的 ``resolve_ok`` 必留。
+    沒有 ``intent_open`` 的意圖其段已在 ``day_units`` 被排除，不會進來。
+    """
+    kept = {_order(event) for event in units.events}
+    segments = []
+    for intent in _intent_values(intents):
+        if intent.attribution_day is None:
+            continue
+        for life in intent.lives:
+            if life.attribution_day != day or life.open_ok is None:
+                continue
+            if _order(life.open_ok) not in kept:
+                continue
+            segments.append(Segment(
+                intent=intent, life=life,
+                incomplete=incomplete_by_intent.get(intent.intent_id, True)))
+    return tuple(sorted(segments, key=lambda seg: (seg.intent.intent_id, seg.life.life_id)))
+
+
+def audit_index(audit_rows):
+    """``{ref: [audit row, ...]}``；只放成功 resolve 且有 ``ref`` 的列。"""
+    index = {}
+    for row in audit_rows:
+        ref = row.get("ref")
+        if isinstance(ref, str) and ref:
+            index.setdefault(ref, []).append(row)
+    return index
+
+
+def _audit_day(row):
+    return _day_of(row["ts"]) if row.get("ts") else None
+
+
+def _match_audit(segment, index, day):
+    """該段最後一筆 ``resolve_ok.ref`` 在日窗 ``[day, day+1)`` 的合格 audit 列。
+
+    合格＝``role IS NOT NULL``、``explicit_model == "0"``（C-1057 條件 2）。
+    恰一筆才回傳該列；0 筆或多筆回 ``None``（呼叫端計 ``unmatched``）。
+    """
+    ref = segment.life.last_resolve_ok_ref
+    if not isinstance(ref, str) or not ref:
+        return None
+    rows = [row for row in index.get(ref, ())
+            if _audit_day(row) == day
+            and row.get("role") is not None
+            and row.get("explicit_model") == "0"]
+    return rows[0] if len(rows) == 1 else None
+
+
+def _launched_cell(life):
+    launched = (life.open_ok or {}).get("launched")
+    if not isinstance(launched, dict):
+        launched = {}
+    return tuple(launched.get(name) for name in _CELL_FIELDS)
+
+
+def _audit_cell(row):
+    return tuple(row.get(name) for name in _CELL_FIELDS)
+
+
+def _is_launch_verified(life):
+    return (life.open_ok or {}).get("launch_verified") is True
+
+
+def _launch_mismatch(life):
+    return bool((life.open_ok or {}).get("launch_mismatch"))
+
+
+def follow_metrics(segments, index, day, insufficient=False):
+    """① 照表選遵循率與手動指定（契約 §4.1、C-1057）。
+
+    - 分母：``open_ok`` 在 ``day``、角色可選、所屬意圖非 ``incomplete`` 的段
+      （``path`` 不拘）；legacy ``role="none"`` 與非法角色另計、不進分母。
+    - 分子：分母中 ``path=="role"``、非手動、最後一筆 ``resolve_ok.ref`` 在
+      ``[day, day+1)`` 恰一筆合格 audit 列、``launched`` 四欄相同、
+      ``launch_mismatch==false`` 且 ``launch_verified==true``。
+    """
+    denominator = 0
+    followed = 0
+    manual_override = 0
+    unmatched = 0
+    unverified = 0
+    mismatch = 0
+    legacy_unknown = 0
+    invalid_role = 0
+    for segment in segments:
+        intent, life = segment.intent, segment.life
+        role = intent.role
+        if intent.path == "legacy" and role == "none":
+            legacy_unknown += 1
+            continue
+        if role not in SELECTABLE_ROLES:
+            invalid_role += 1
+            continue
+        if segment.incomplete:
+            continue
+        denominator += 1
+        if intent.path == "legacy" or intent.manual_override is True:
+            manual_override += 1
+        is_mismatch = _launch_mismatch(life)
+        is_verified = _is_launch_verified(life)
+        if is_mismatch:
+            mismatch += 1
+        if not is_verified:
+            unverified += 1
+        if intent.path != "role":
+            continue
+        row = _match_audit(segment, index, day)
+        if row is None:
+            unmatched += 1
+            continue
+        if intent.manual_override is True or is_mismatch or not is_verified:
+            continue
+        if _launched_cell(life) == _audit_cell(row):
+            followed += 1
+    return {
+        "denominator": denominator,
+        "followed": followed,
+        "follow_rate": ratio(followed, denominator, insufficient),
+        "manual_override_segments": manual_override,
+        "unmatched": unmatched,
+        "unverified_launches": unverified,
+        "launch_mismatch_segments": mismatch,
+        "legacy_unknown_role_segments": legacy_unknown,
+        "invalid_role_segments": invalid_role,
+        "sample_sufficient": denominator >= 5,
+    }
+
+
+def _empty_tier_buckets():
+    return {tier: 0 for tier in OPENED_TIERS}
+
+
+def tier_metrics(segments, index, day, insufficient=False):
+    """② 開工三級與比例（契約 §4.2、C-1058）。
+
+    母體 ``N``＝① 分母中 ``path=="role"`` 的段。找不到 audit → ``unknown`` 並計
+    ``unmatched``（不從 ``N`` 移除）；``reported_model`` 與 ``launched.model`` 不符、
+    或 ``launched`` 與選中格不同 → ``unknown``。``data`` 取該段最後一筆
+    ``resolve_ok.data_effective``。
+    """
+    population = 0
+    matched = 0
+    unmatched = 0
+    unverified = 0
+    opened = _empty_tier_buckets()
+    by_data = {}
+    for segment in segments:
+        intent, life = segment.intent, segment.life
+        if intent.path != "role":
+            continue
+        if intent.role not in SELECTABLE_ROLES or segment.incomplete:
+            continue
+        population += 1
+        open_ok = life.open_ok or {}
+        resolve = life.last_resolve_ok or {}
+        data_key = resolve.get("data_effective")
+        if data_key is None:
+            data_key = "null"
+        buckets = by_data.setdefault(data_key, _empty_tier_buckets())
+        if not _is_launch_verified(life):
+            unverified += 1
+        row = _match_audit(segment, index, day)
+        if row is None:
+            unmatched += 1
+            tier = "unknown"
+        else:
+            matched += 1
+            launched = open_ok.get("launched")
+            if not isinstance(launched, dict):
+                launched = {}
+            reported = open_ok.get("reported_model")
+            audit_tier = row.get("tier")
+            resolve_tier = resolve.get("tier")
+            if (audit_tier is not None and resolve_tier is not None
+                    and audit_tier != resolve_tier):
+                tier = "unknown"          # 防禦：兩個 tier 來源互相矛盾
+            elif reported is not None and reported != launched.get("model"):
+                tier = "unknown"
+            elif (_launched_cell(life) == _audit_cell(row)
+                  and (reported is None or reported == launched.get("model"))):
+                picked = audit_tier if audit_tier is not None else resolve_tier
+                tier = picked if picked in _KNOWN_TIERS else "unknown"
+            else:
+                tier = "unknown"
+        opened[tier] += 1
+        buckets[tier] += 1
+    unknown = opened["unknown"]
+    public = by_data.get("public", _empty_tier_buckets())
+    public_total = sum(public.values())
+    public_unknown = public["unknown"]
+    return {
+        "population": population,
+        "matched": matched,
+        "unmatched": unmatched,
+        "opened_by_tier": opened,
+        "opened_by_data_tier": by_data,
+        "opened_unknown_count": unknown,
+        "opened_unknown_ratio": ratio(unknown, population, insufficient),
+        "opened_free_low_ratio": ratio(
+            opened["free"] + opened["low"], population, insufficient),
+        "opened_free_low_ratio_known": ratio(
+            opened["free"] + opened["low"], population - unknown, insufficient),
+        "opened_public_free_low_ratio": ratio(
+            public["free"] + public["low"], public_total, insufficient),
+        "opened_public_unknown_ratio": ratio(
+            public_unknown, public_total, insufficient),
+        "opened_public_free_low_ratio_known": ratio(
+            public["free"] + public["low"], public_total - public_unknown, insufficient),
+        "opened_unverified_count": unverified,
+        "opened_unverified_ratio": ratio(unverified, population, insufficient),
+        "sample_sufficient": population >= 5,
+    }
+
+
+def _null_ratios(follow, tier):
+    """``data_insufficient`` 時 ①② 的所有比率欄位為 ``null``（計數保留）。"""
+    follow["follow_rate"] = None
+    for key in _TIER_RATIO_KEYS:
+        tier[key] = None
+
+
+# ---------------------------------------------------------------------------
+# E. 報表：audit 讀取、組 JSON 與唯一對外轉接
+# ---------------------------------------------------------------------------
+
+
+def load_audit_rows(conn, since, until):
+    """讀 ``[since, until)`` 碰到之 UTC 日的成功 resolve 列。
+
+    回傳 ``(rows, missing_columns)``：``rows`` 每筆都有 ``AUDIT_COLUMNS`` 的鍵
+    （缺欄補 ``None``）與正規化後的 ``ts``；``missing_columns`` 依
+    ``AUDIT_COLUMNS`` 的順序列出實際缺的欄位（呼叫端據此讓該日標
+    ``audit_missing_columns``）。讀整個日界的原因是 ①② 的配對窗是
+    ``[D, D+1)``（契約 §4.1），半日窗的最後一天仍有整日的 audit 可配對。
+    連線由呼叫端以唯讀開好。
+    """
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(audit)")}
+    missing = [name for name in AUDIT_COLUMNS if name not in columns]
+    if not columns:
+        return [], missing
+    try:
+        days = day_window(since, until)
+        cover_since = to_rfc3339(_day_start(days[0]))
+        cover_until = to_rfc3339(
+            _day_start(days[-1]) + _dt.timedelta(days=1))
+    except (ValueError, IndexError):
+        cover_since, cover_until = since, until
+    selected = [name for name in ("ts", "action") + AUDIT_COLUMNS if name in columns]
+    cursor = conn.execute(
+        "SELECT {0} FROM audit WHERE action = 'resolve' AND ts >= ? AND ts < ?"
+        " ORDER BY seq".format(", ".join(selected)), (cover_since, cover_until))
+    names = [item[0] for item in cursor.description]
+    rows = []
+    for raw in cursor:
+        row = dict(raw) if hasattr(raw, "keys") else dict(zip(names, raw))
+        for name in AUDIT_COLUMNS:
+            row.setdefault(name, None)
+        try:
+            normalized = normalize_ts(row.get("ts"))
+        except (TypeError, ValueError):
+            normalized = None
+        row["ts"] = normalized
+        if normalized is None or not (cover_since <= normalized < cover_until):
+            continue
+        rows.append(row)
+    return rows, missing
+
+
+def build_report(events, meta, audit_rows, missing_columns, read_diag,
+                 since, until, as_of):
+    """C2 報表的純核心（C-1050）：同樣輸入必得同樣輸出，不讀檔／DB／時鐘。
+
+    輸出 ``schema``／``as_of``／``export``／``days``／``sample``（契約 §5）；
+    ``reject`` 段由 ④ 的變更加入，目前不輸出。``days`` 的比率在分母 0 或當日
+    ``data_insufficient`` 時為 ``null``，計數照常輸出。
+    """
+    unique, duplicate_rows, conflicts = dedupe_events(events)
+    eff = effective_ts(unique)
+    intents = build_intents(unique)
+    used_sources = used_source_ids(unique)
+    unattributable = count_unattributable(intents)
+    export_level = export_reasons(
+        meta, read_diag=read_diag, used_sources=used_sources,
+        unattributable_intents=unattributable, conflicting_duplicates=conflicts)
+    index = audit_index(audit_rows)
+    missing = list(missing_columns or ())
+    incomplete_by_intent = intent_incomplete_map(intents, as_of, eff)
+
+    days = {}
+    for day in day_window(since, until):
+        units = day_units(intents, day, as_of, eff)
+        segments = day_segments(intents, units, day, incomplete_by_intent)
+        follow = follow_metrics(segments, index, day)
+        tier = tier_metrics(segments, index, day)
+        day_reasons = []
+        if follow["invalid_role_segments"] > 0:
+            day_reasons.append("invalid_role")
+        if follow["unmatched"] > 0:
+            day_reasons.append("unmatched")
+        # ``incomplete_ratio`` 的分母含 ④ 分母，與 reject 段一起在 4c 加入。
+        if missing:
+            day_reasons.append("audit_missing_columns")
+        result = insufficient(export_level, day_reasons)
+        if result["data_insufficient"]:
+            _null_ratios(follow, tier)
+        days[day] = {
+            "settlement": units.settlement,
+            "seal_ts": units.seal_ts,
+            "data_insufficient": result["data_insufficient"],
+            "insufficient_reasons": result["insufficient_reasons"],
+            "incomplete": units.incomplete,
+            "incomplete_role": units.incomplete_role,
+            "in_progress_lives": units.in_progress_lives,
+            "late_after_seal": units.late_after_seal,
+            "ts_inversion_events": units.ts_inversion_events,
+            "follow": follow,
+            "tier": tier,
+        }
+
+    follow_sum = sum(entry["follow"]["denominator"] for entry in days.values())
+    insufficient_days = [day for day, entry in days.items()
+                         if entry["data_insufficient"]]
+    sample = {
+        "days": len(days),
+        "follow_denominator_sum": follow_sum,
+        "insufficient_days": insufficient_days,
+        "follow_week_sufficient": (
+            len(days) == 7 and follow_sum >= 20 and not insufficient_days),
+    }
+    return {
+        "schema": 1,
+        "as_of": as_of,
+        "export": {
+            "since": meta["since"],
+            "until": meta["until"],
+            "declared_source_ids": list(meta.get("source_ids") or ()),
+            "used_source_ids": used_sources,
+            "gaps": list(meta.get("gaps") or ()),
+            "corrupt_lines": meta.get("corrupt_lines", 0),
+            "corrupt_files": list(meta.get("corrupt_files") or ()),
+            "rows_read": (read_diag or {}).get("rows_read", 0),
+            "rows_used": len(unique),
+            "duplicate_rows": duplicate_rows,
+            "conflicting_duplicates": conflicts,
+            "invalid_rows": (read_diag or {}).get("invalid_rows", 0),
+            "unattributable_intents": unattributable,
+        },
+        "days": days,
+        "sample": sample,
+    }
+
+
+def summarize_c2(conn, since, until, events_path, *, as_of):
+    """唯一的對外轉接（C-1050）：讀匯出＋audit，呼叫純核心 ``build_report``。
+
+    ``as_of`` 必須是已正規化的時間字串（``now`` 只在 ``audit_summary.run`` 取；
+    本模組不取時鐘）。連線由呼叫端以 ``mode=ro`` 開好，本函式不寫任何檔／DB。
+    """
+    rows, meta, read_diag = read_export(events_path)
+    check_export_window(meta, since, until)
+    audit_rows, missing = load_audit_rows(conn, since, until)
+    return build_report(rows, meta, audit_rows, missing, read_diag,
+                        since, until, as_of)
