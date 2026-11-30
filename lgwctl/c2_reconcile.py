@@ -154,7 +154,8 @@ def _parse_event(record):
     """驗證事件列並把 ``ts`` 正規化；壞列回 ``None``（讀入時計 ``invalid_rows``）。"""
     if not _is_int(record.get("schema")) or record.get("schema") != 1:
         return None
-    if record.get("event") not in EVENT_TYPES:
+    event_type = record.get("event")
+    if not isinstance(event_type, str) or event_type not in EVENT_TYPES:
         return None
     source_id = record.get("source_id")
     if not isinstance(source_id, str) or not source_id:
@@ -177,7 +178,7 @@ def _parse_event(record):
         return None
     if record.get("path") not in ("role", "legacy"):
         return None
-    if record.get("event") == "intent_open" and not isinstance(
+    if event_type == "intent_open" and not isinstance(
             record.get("manual_override"), bool):
         return None
     event = dict(record)
@@ -213,7 +214,7 @@ def read_export(path):
                 continue
             try:
                 record = json.loads(text)
-            except ValueError:
+            except (ValueError, RecursionError):
                 rows_read += 1
                 invalid_rows += 1
                 continue
@@ -510,15 +511,13 @@ def _build_intent(intent_id, events):
     )
 
 
-def build_intents(events, eff):
+def build_intents(events):
     """把去重後的事件分成意圖與生命段（回傳 ``{intent_id: Intent}``）。
 
-    ``eff`` 是 ``effective_ts(events)`` 的結果；這裡不重算。排序與狀態機只看
-    ``(source_id, seq)``。同一個意圖或生命段跨多個 ``source_id`` 時 ``seq`` 不可比，
-    照重建邊界處理：不判順序、不因此判 ``incomplete``（該日本來就
+    排序與狀態機只看 ``(source_id, seq)``。同一個意圖或生命段跨多個 ``source_id``
+    時 ``seq`` 不可比，照重建邊界處理：不判順序、不因此判 ``incomplete``（該日本來就
     ``data_insufficient``）。
     """
-    del eff  # 介面保留給呼叫端成對使用；順序判斷不需要 eff_ts
     groups = collections.OrderedDict()
     for event in sorted(events, key=_order):
         groups.setdefault(event["intent_id"], []).append(event)
@@ -571,7 +570,7 @@ class DayUnits:
 
 
 def _intent_values(intents):
-    return list(intents.values()) if hasattr(intents, "values") else list(intents)
+    return list(intents.values())
 
 
 def day_units(intents, day, as_of, eff):
@@ -579,6 +578,8 @@ def day_units(intents, day, as_of, eff):
 
     - 意圖單位：``intent_open.ts`` 在 ``day`` 的意圖；生命段單位：``open_ok.ts``
       在 ``day`` 的生命段（不用 ``eff_ts``，也不用 ``resolve_ok.ts``，D-3）。
+      沒有 ``intent_open`` 的意圖不進任何日（§3.5）：它既不是意圖單位，其生命段
+      也不進任何日的生命段單位（仍計 ``unattributable_intents``）。
     - 事件集合：上述單位的全部事件，依 ``(source_id, seq)`` 去重後再用該日截止
       過濾；窗外事件可以進來（ID 閉包）。
     - ``late_after_seal`` 只在終算日可能非 0；``ts_inversion_events`` 只數未被
@@ -594,6 +595,7 @@ def day_units(intents, day, as_of, eff):
     day_intents = [intent for intent in values if intent.attribution_day == day]
     day_lives = [(intent, life)
                  for intent in values
+                 if intent.attribution_day is not None
                  for life in intent.lives
                  if life.attribution_day == day]
     keys = set()

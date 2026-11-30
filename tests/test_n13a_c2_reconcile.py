@@ -96,7 +96,7 @@ class _Base(unittest.TestCase):
         rows, parsed_meta, diag = c2.read_export(self.export_file(events, meta))
         unique, duplicates, conflicts = c2.dedupe_events(rows)
         eff = c2.effective_ts(unique)
-        intents = c2.build_intents(unique, eff)
+        intents = c2.build_intents(unique)
         return SimpleNamespace(rows=rows, meta=parsed_meta, diag=diag,
                                unique=unique, duplicates=duplicates,
                                conflicts=conflicts, eff=eff, intents=intents)
@@ -129,6 +129,13 @@ class DedupeAndExportTests(_Base):
         self.assertEqual(model.duplicates, 1)
         self.assertEqual(model.conflicts, 1)
         self.assertEqual(len(model.unique), 5)
+        # §3.2：同鍵重複時保留第一筆，不是後到的那一筆（ts 不同時看保留哪一筆）。
+        key = (SOURCE, events[2]["seq"])
+        kept = [row for row in model.unique
+                if (row["source_id"], row["seq"]) == key]
+        self.assertEqual(len(kept), 1)
+        self.assertEqual(kept[0]["ts"], events[2]["ts"])
+        self.assertNotEqual(kept[0]["ts"], altered["ts"])
         reasons = self.reasons(model)
         self.assertIn("duplicate_conflict", reasons)
         self.assertTrue(c2.insufficient(reasons)["data_insufficient"])
@@ -242,6 +249,36 @@ class DedupeAndExportTests(_Base):
         reasons = c2.export_reasons(meta, read_diag=diag)
         self.assertIn("invalid_events", reasons)
         self.assertTrue(c2.insufficient(reasons)["data_insufficient"])
+
+    def test_c2_invalid_event_type_row_counted_not_crash(self):
+        # H1：event 不是字串（list／dict／數字／null）也是壞列，不讓讀入丟例外。
+        path = os.path.join(self._tmp.name, "bad-event.jsonl")
+        good = full_life()[0]
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps(good) + "\n")
+            for bad_type in ([], {}, 5, None):
+                row = dict(good)
+                row["event"] = bad_type
+                handle.write(json.dumps(row) + "\n")
+            handle.write(json.dumps(meta_row()) + "\n")
+        rows, meta, diag = c2.read_export(path)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(diag["rows_read"], 5)
+        self.assertEqual(diag["invalid_rows"], 4)
+        self.assertIn("invalid_events", c2.export_reasons(meta, read_diag=diag))
+
+    def test_c2_deep_nested_json_line_counted_not_crash(self):
+        # M1：單行深層巢狀 JSON 讓 json.loads 丟 RecursionError，也當壞列計數。
+        path = os.path.join(self._tmp.name, "deep.jsonl")
+        with open(path, "w", encoding="utf-8") as handle:
+            handle.write("[" * 100000 + "]" * 100000 + "\n")
+            handle.write(json.dumps(full_life()[0]) + "\n")
+            handle.write(json.dumps(meta_row()) + "\n")
+        rows, meta, diag = c2.read_export(path)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(diag["rows_read"], 2)
+        self.assertEqual(diag["invalid_rows"], 1)
+        self.assertIn("invalid_events", c2.export_reasons(meta, read_diag=diag))
 
 
 class WaitingQuotaAndRetryTests(_Base):
@@ -381,6 +418,30 @@ class WaitingQuotaAndRetryTests(_Base):
         self.assertEqual(intent.lives[0].last_resolve_ok_ref, "L5.2")
         self.assertEqual(intent.lives[0].last_resolve_ok["attempt"], 2)
 
+    def test_waiting_quota_only_at_seal_is_incomplete(self):
+        # M2：intent_open → resolve_rejected → waiting_quota，封帳點仍無終局 → incomplete。
+        events = [
+            event("intent_open", 1, DAY + "T11:00:00Z"),
+            event("resolve_rejected", 2, DAY + "T11:01:00Z", life="L1",
+                  attempt=1, ref="L1.1", http_status=409, error="cooling",
+                  reject_reason="cooling", skipped=[], skipped_truncated=False),
+            event("waiting_quota", 3, DAY + "T11:02:00Z", life="L1",
+                  until=DAY + "T20:00:00Z"),
+        ]
+        model = self.load(events)
+        intent = model.intents["I1"]
+        self.assertTrue(intent.valid)
+        cutoff = c2.cutoff_for(DAY, AS_OF)
+        self.assertTrue(c2.intent_incomplete(intent, cutoff, model.eff))
+        day = self.day(model)
+        self.assertEqual(day.settlement, "final")
+        self.assertEqual(day.incomplete, 1)
+
+        # 暫算（未到封帳點）不判 incomplete。
+        provisional = self.day(model, as_of=DAY + "T23:00:00Z")
+        self.assertEqual(provisional.settlement, "provisional")
+        self.assertEqual(provisional.incomplete, 0)
+
 
 class AttributionTests(_Base):
     def test_d3_open_ok_delayed_120s_uses_event_ts_and_flag(self):
@@ -453,6 +514,22 @@ class AttributionTests(_Base):
         self.assertIn("unattributable_intent", reasons)
         self.assertTrue(c2.insufficient(reasons)["data_insufficient"])
         self.assertEqual(self.day(model).intents, ())
+
+    def test_unattributable_intent_lives_not_in_any_day(self):
+        # A1（§3.5）：沒有 intent_open 的意圖不進任何日，其生命段與事件也不進任何日。
+        events = [
+            resolve_ok(1, DAY + "T12:01:00Z"),
+            open_ok(2, DAY + "T12:02:00Z"),
+        ]
+        model = self.load(events)
+        self.assertIsNone(next(iter(model.intents.values())).attribution_day)
+        self.assertEqual(c2.count_unattributable(model.intents), 1)
+        for day in (DAY, NEXT_DAY):
+            units = c2.day_units(model.intents, day, AS_OF, model.eff)
+            self.assertEqual(units.intents, ())
+            self.assertEqual(units.lives, ())
+            self.assertEqual(units.events, ())
+        self.assertIn("unattributable_intent", self.reasons(model))
 
 
 class TimeBoundaryTests(_Base):
@@ -632,6 +709,22 @@ class SequenceMachineTests(_Base):
         self.assertEqual(day.incomplete, 2)
         cutoff = c2.cutoff_for(DAY, AS_OF)
         self.assertFalse(c2.intent_incomplete(model.intents["I3"], cutoff, model.eff))
+
+    def test_resolve_ok_then_waiting_quota_is_invalid(self):
+        # L1（§3.6 表）：resolve_ok（尚無 open_ok）→ waiting_quota 不允許。
+        events = [
+            event("intent_open", 1, DAY + "T11:00:00Z"),
+            resolve_ok(2, DAY + "T11:01:00Z", life="L1"),
+            event("waiting_quota", 3, DAY + "T11:02:00Z", life="L1",
+                  until=DAY + "T20:00:00Z"),
+        ]
+        model = self.load(events)
+        intent = model.intents["I1"]
+        self.assertFalse(intent.valid)
+        self.assertIn("life_order:resolve_ok->waiting_quota", intent.errors)
+        self.assertTrue(c2.intent_incomplete(intent, c2.cutoff_for(DAY, AS_OF),
+                                             model.eff))
+        self.assertEqual(self.day(model).incomplete, 1)
 
     def test_incomplete_requires_no_terminal_at_seal(self):
         events = [
