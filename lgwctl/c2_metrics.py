@@ -17,6 +17,7 @@ from .c2_events import (
     event_order,
     intent_incomplete,
     intent_values,
+    open_ok_kept,
 )
 
 #: 選中格／實際啟動逐欄比對的四欄（契約 §4.1 條件 3）。
@@ -158,9 +159,9 @@ def day_segments(intents, units, day, incomplete_by_intent):
         if intent.attribution_day is None:
             continue
         for life in intent.lives:
-            if life.attribution_day != day or life.open_ok is None:
+            if life.attribution_day != day:
                 continue
-            if event_order(life.open_ok) not in kept:
+            if not open_ok_kept(life, kept):
                 continue
             segments.append(Segment(
                 intent=intent, life=life,

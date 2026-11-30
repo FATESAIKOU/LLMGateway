@@ -517,6 +517,15 @@ def _stopped(life, cutoff, eff):
                for event in _kept_events(life.events, cutoff, eff))
 
 
+def open_ok_kept(life, kept_keys):
+    """該生命段的 ``open_ok`` 是否還在當日截止內（① 分母與 ``in_progress_lives`` 共用）。
+
+    ``kept_keys`` 是該日截止後保留的事件 ``(source_id, seq)`` 集合（``day_units``
+    的 ``kept_keys``、``day_segments`` 的 ``units.events`` 都是同一個集合）。
+    """
+    return life.open_ok is not None and event_order(life.open_ok) in kept_keys
+
+
 def intent_incomplete(intent, cutoff, eff):
     """意圖在「它自己的歸屬日截止」下是否 ``incomplete``（契約 §3.6／C-1055）。
 
@@ -567,7 +576,7 @@ def day_units(intents, day, as_of, eff):
       過濾；窗外事件可以進來（ID 閉包）。
     - ``late_after_seal`` 只在終算日可能非 0；``ts_inversion_events`` 只數未被
       截止排除的事件。``in_progress_lives`` 只數 ① 分母內的生命段（角色可選、
-      所屬意圖不是 ``incomplete``、有 ``open_ok``、截止後尚未終局）。
+      所屬意圖不是 ``incomplete``、``open_ok`` 在當日截止內仍可見、截止後尚未終局）。
     """
     cutoff = cutoff_for(day, as_of)
     values = intent_values(intents)
@@ -607,7 +616,7 @@ def day_units(intents, day, as_of, eff):
             continue
         if incomplete_by_intent.get(intent.intent_id, True):
             continue
-        if not life.has_open_ok or _stopped(life, cutoff, eff):
+        if not open_ok_kept(life, kept_keys) or _stopped(life, cutoff, eff):
             continue
         in_progress += 1
     return DayUnits(
@@ -641,6 +650,7 @@ __all__ = [
     "SELECTABLE_ROLES", "SEAL_DAYS", "SEAL_HOUR", "normalize_ts", "read_export",
     "check_export_window", "event_order", "dedupe_events", "effective_ts",
     "day_of", "day_start", "seal_ts", "day_window", "Cutoff", "cutoff_for",
-    "Life", "Intent", "build_intents", "intent_incomplete", "DayUnits",
+    "Life", "Intent", "build_intents", "intent_incomplete", "open_ok_kept",
+    "DayUnits",
     "intent_values", "day_units", "count_unattributable", "used_source_ids",
 ]

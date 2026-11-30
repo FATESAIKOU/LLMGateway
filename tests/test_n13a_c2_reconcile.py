@@ -955,6 +955,38 @@ class CrossDayReportTests(_ReportBase):
         self.assertEqual(day["follow"]["follow_rate"], 1.0)
         self.assertFalse(day["data_insufficient"])
 
+    def test_371_in_progress_lives_only_counts_visible_open_ok(self):
+        # #371：open_ok 在 as_of 之後才算開工；暫算時 in_progress_lives 不看被
+        # 截掉的 open_ok，與 ① 分母（follow.denominator）同一套可見性。
+        events = [
+            event("intent_open", 1, DAY + "T10:00:00Z"),
+            resolve_ok(2, DAY + "T12:30:00Z", tier="normal",
+                       data_effective="real"),
+            open_ok(3, DAY + "T13:00:00Z"),
+        ]
+        before = self.report(events, as_of=DAY + "T12:00:00Z")["days"][DAY]
+        self.assertEqual(before["settlement"], "provisional")
+        self.assertEqual(before["in_progress_lives"], 0)
+        self.assertEqual(before["follow"]["denominator"], 0)
+
+        after = self.report(events, as_of=DAY + "T23:59:00Z")["days"][DAY]
+        self.assertEqual(after["settlement"], "provisional")
+        self.assertEqual(after["in_progress_lives"], 1)
+        self.assertEqual(after["follow"]["denominator"], 1)
+
+    def test_371_in_progress_lives_excludes_terminal_life(self):
+        # #371：open_ok 可見但已終局（closed）時不算進行中。
+        events = [
+            event("intent_open", 1, DAY + "T10:00:00Z"),
+            resolve_ok(2, DAY + "T12:30:00Z", tier="normal",
+                       data_effective="real"),
+            open_ok(3, DAY + "T13:00:00Z"),
+            event("closed", 4, DAY + "T14:00:00Z", life="L1"),
+        ]
+        day = self.report(events, as_of=DAY + "T23:59:00Z")["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["in_progress_lives"], 0)
+
 
 class TierRuleTests(_ReportBase):
     def test_c1048_5_launched_equals_selected_uses_tier(self):
