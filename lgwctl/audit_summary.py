@@ -4,7 +4,8 @@
   先正規化為 ``Z`` 再比較；區間為半開 ``[since, until)``。格式錯或 ``since >= until`` → 結束 2。
 - 以 ``mode=ro`` 開庫；舊 DB 缺欄（``PRAGMA table_info``）時該指標輸出
   ``{"available": false, "reason": "missing_columns", ...}``，不輸出假 0。
-- ``c2`` 固定 ``null``（``--sidecar-events`` 屬 PR4，不在這裡）。
+- ``c2`` 在不帶 ``--sidecar-events`` 時為 ``null``；帶時由 ``c2_reconcile``
+  依事件匯出與唯讀 ``audit`` 補上（PR4；``--as-of`` 只裁事件側的 c2）。
 """
 
 from __future__ import annotations
@@ -19,6 +20,8 @@ import sys
 import urllib.parse
 
 from lgwd.clock import UTC, to_rfc3339
+
+from . import c2_reconcile
 
 #: 嚴格時間格式（C-1042）。這個正規式本身就是閘門：用 [0-9] 不用 \d（\d 會吃全形數字）、
 #: fullmatch 不讓 $ 吞掉結尾換行；通過後才用捕獲的欄位組 datetime（不靠 fromisoformat 的寬鬆）。
@@ -253,7 +256,8 @@ def summarize(conn: sqlite3.Connection, since: str, until: str) -> dict:
     return out
 
 
-def run(layout, *, since: str, until: str, db=None, out=None, err=None) -> int:
+def run(layout, *, since: str, until: str, db=None, out=None, err=None,
+        sidecar_events=None, as_of=None) -> int:
     out = sys.stdout if out is None else out
     err = sys.stderr if err is None else err
     try:
@@ -264,6 +268,18 @@ def run(layout, *, since: str, until: str, db=None, out=None, err=None) -> int:
     except SummaryError as exc:
         print("llmgwctl audit-summary: {0}".format(exc), file=err)
         return 2
+    # c2 的截止：now 只在這裡取；c2_reconcile 只收已正規化的字串（L1）。
+    if as_of is None:
+        as_of_n = to_rfc3339(_dt.datetime.now(UTC))
+    else:
+        try:
+            as_of_n = normalize_time(as_of)
+        except SummaryError as exc:
+            print("llmgwctl audit-summary: --as-of {0}".format(exc), file=err)
+            return 2
+        if as_of_n < since_n:
+            print("llmgwctl audit-summary: --as-of 不得早於 --since", file=err)
+            return 2
     db_path = layout.db_file if db is None else db
     if not os.path.isfile(db_path):
         print("llmgwctl audit-summary: 找不到資料庫檔", file=err)
@@ -275,9 +291,15 @@ def run(layout, *, since: str, until: str, db=None, out=None, err=None) -> int:
         return 1
     try:
         result = summarize(conn, since_n, until_n)
+        if sidecar_events is not None:
+            result["c2"] = c2_reconcile.summarize_c2(
+                conn, since_n, until_n, sidecar_events, as_of=as_of_n)
     except SummaryError as exc:
         print("llmgwctl audit-summary: {0}".format(exc), file=err)
         return 1
+    except c2_reconcile.C2Error as exc:
+        print("llmgwctl audit-summary: {0}".format(exc), file=err)
+        return exc.exit_code
     except sqlite3.Error as exc:
         print("llmgwctl audit-summary: 查詢失敗（{0}）".format(type(exc).__name__), file=err)
         return 1

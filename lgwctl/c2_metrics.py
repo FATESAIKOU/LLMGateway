@@ -1,4 +1,4 @@
-"""C2 指標層：①② 的分母／分子、``audit`` 配對與資料不足政策（D）。
+"""C2 指標層：①②④ 的分母／分子、``audit`` 配對與資料不足政策（D）。
 
 本檔不讀檔／DB／時鐘，也不組報表 JSON；只收已算好的 ``intents``、``segments``、
 ``audit_rows`` 與 ``as_of`` 字串。依賴方向：events → metrics → reconcile；本檔不 import 上層。
@@ -32,6 +32,26 @@ _TIER_RATIO_KEYS = (
     "opened_public_free_low_ratio", "opened_public_unknown_ratio",
     "opened_public_free_low_ratio_known", "opened_unverified_ratio",
 )
+
+#: ④ ``by_cause`` 的五類（可重疊，同一意圖只算一次）。
+REJECT_CAUSES = ("no_candidate_family", "no_candidate_excluded",
+                 "same_family_supersede", "quota_hit_before_first_work",
+                 "rejected_with_available")
+
+#: ``data_insufficient`` 時要歸為 null 的 ④ 比率欄位。
+_REJECT_RATIO_KEYS = ("rejected_redispatch_ratio", "unverifiable_cooling_ratio")
+
+#: 409 ``cooling`` 的已知 ``skipped[].reason``（契約 §7.2.2；C2 規格 ④）。
+COOLING_REASONS = frozenset({
+    "subscription_cooling", "model_cooling", "usage_exhausted", "excluded",
+    "excluded_family", "short_only", "model_mismatch", "privacy_not_allowed",
+    "not_deployed",
+})
+
+#: 其中屬於「冷卻／usage 耗盡」的 reason（至少要有一格才算真耗盡）。
+_COOLING_USAGE = frozenset({
+    "subscription_cooling", "model_cooling", "usage_exhausted",
+})
 
 #: 資料不足理由的固定輸出順序（契約 §4.4）。
 EXPORT_REASONS = ("seq_gaps", "rebuild_boundary", "corrupt_lines",
@@ -344,17 +364,176 @@ def tier_metrics(segments, index, day):
     }
 
 
-def null_ratios(follow, tier):
-    """``data_insufficient`` 時 ①② 的所有比率欄位為 ``null``（計數保留）。"""
+def null_ratios(follow, tier, reject):
+    """``data_insufficient`` 時 ①②④ 的所有比率欄位為 ``null``（計數保留）。"""
     follow["follow_rate"] = None
     for key in _TIER_RATIO_KEYS:
         tier[key] = None
+    for key in _REJECT_RATIO_KEYS:
+        reject[key] = None
+
+
+# ---------------------------------------------------------------------------
+# D. 指標：④ 冷卻／同家族拒派的重派（契約 §4.3、C-1059）
+# ---------------------------------------------------------------------------
+
+
+def classify_409_cooling(event):
+    """把一筆 409 ``cooling`` 的 ``resolve_rejected`` 分成三類（契約 §4.3／C-1059）。
+
+    優先序（PM 2026-11-30 的 M3 裁定）：只要**保留的** ``skipped`` 項目中有任何一格
+    ``reason`` 為 ``None`` 或空字串，就是 ``rejected_with_available``（有可用格卻被
+    409 拒），**與截斷無關**。截斷只丟尾端、不改寫保留項。沒有 null 項時才看
+    ``skipped_truncated``：截斷／空集合／缺 ``skipped``／非 object／未知 reason →
+    ``unverifiable``；全部已知 reason 且至少一格冷卻／usage → ``confirmed_exhausted``。
+    已知但沒有冷卻／usage 的集合契約未列，這裡保守歸 ``unverifiable``。
+    """
+    skipped = event.get("skipped")
+    if not isinstance(skipped, list):
+        return "unverifiable"
+    for item in skipped:
+        if isinstance(item, dict) and item.get("reason") in (None, ""):
+            return "rejected_with_available"
+    if event.get("skipped_truncated") is True:
+        return "unverifiable"
+    if not skipped or any(not isinstance(item, dict) for item in skipped):
+        return "unverifiable"
+    reasons = [item.get("reason") for item in skipped]
+    if any(reason not in COOLING_REASONS for reason in reasons):
+        return "unverifiable"
+    if not any(reason in _COOLING_USAGE for reason in reasons):
+        return "unverifiable"
+    return "confirmed_exhausted"
+
+
+def _confirmed_entry(intent_id, event):
+    """``confirmed_exhausted`` 的摘要：最後一筆 409 的 ``until`` 與 reason 計數。"""
+    counts = {}
+    skipped = (event or {}).get("skipped")
+    if isinstance(skipped, list):
+        for item in skipped:
+            if isinstance(item, dict):
+                reason = item.get("reason")
+                counts[reason] = counts.get(reason, 0) + 1
+    return {"intent_id": intent_id,
+            "until": (event or {}).get("until"),
+            "skip_reason_counts": counts}
+
+
+def reject_metrics(day_intents, all_intents, eff, cutoff, incomplete_by_intent):
+    """④ 冷卻／同家族拒派的重派（契約 §4.3、C-1059）。
+
+    分母：``day`` 的意圖單位中 ``path=="role"``、且所屬意圖不是 ``incomplete`` 的
+    意圖數（沒有 ``open_ok`` 的 ``closed`` 與進行中都留著）。分子：分母中至少命中
+    四類之一的意圖數（意圖去重）：排除後無格、跨日同家族 ``supersedes``（在**整個
+    匯出閉包**內找，截止用該 ``intent_open.eff_ts`` 對舊意圖日 ``cutoff``）、首輪前
+    撞限換位、有可用格卻 409 cooling。``legacy`` 意圖與 ``legacy_no_subscription``
+    **完全不進** ④ 的任何計數。
+    """
+    denominator = 0
+    rejected = 0
+    by_cause = {name: 0 for name in REJECT_CAUSES}
+    confirmed = 0
+    confirmed_list = []
+    unverifiable = 0
+    short_only = 0
+    not_deployed = 0
+    roles_unavailable = 0
+
+    # 跨日 supersedes：不要求新意圖落在舊意圖日 D 的日窗，只在整個匯出閉包內找。
+    supersedes = []
+    for other in intent_values(all_intents):
+        open_event = other.open_event
+        if open_event is None or open_event.get("supersede_reason") != "same_family":
+            continue
+        target = open_event.get("supersedes")
+        if not isinstance(target, str) or not target:
+            continue
+        key = event_order(open_event)
+        if key in eff:
+            supersedes.append((target, eff[key]))
+
+    for intent in day_intents:
+        if intent.path != "role":
+            continue
+        if incomplete_by_intent.get(intent.intent_id, True):
+            continue
+        denominator += 1
+        kept = [event for event in intent.events
+                if cutoff.keeps(eff[event_order(event)])]
+        classes = []
+        last_cooling = None
+        cause = set()
+        is_short = is_not_deployed = is_roles_unavailable = False
+        for event in kept:
+            if event["event"] != "resolve_rejected":
+                continue
+            reject_reason = event.get("reject_reason")
+            if reject_reason == "no_candidate_family":
+                cause.add("no_candidate_family")
+            elif reject_reason == "no_candidate_excluded":
+                cause.add("no_candidate_excluded")
+            elif reject_reason == "no_candidate_short_only":
+                is_short = True
+            elif reject_reason == "not_deployed":
+                is_not_deployed = True
+            elif reject_reason == "roles_unavailable":
+                is_roles_unavailable = True
+            if event.get("http_status") == 409 and event.get("error") == "cooling":
+                classes.append(classify_409_cooling(event))
+                last_cooling = event
+        if "rejected_with_available" in classes:
+            cause.add("rejected_with_available")
+        elif "unverifiable" in classes:
+            unverifiable += 1
+        elif classes:
+            confirmed += 1
+            confirmed_list.append(_confirmed_entry(intent.intent_id, last_cooling))
+        if any(target == intent.intent_id and cutoff.keeps(ts)
+               for target, ts in supersedes):
+            cause.add("same_family_supersede")
+        for life in intent.lives:
+            for node in life.events:
+                if (node["event"] != "swap"
+                        or node.get("cause") != "quota_hit"
+                        or node.get("before_first_work") is not True):
+                    continue
+                key = event_order(node)
+                if key in eff and cutoff.keeps(eff[key]):
+                    cause.add("quota_hit_before_first_work")
+        if cause:
+            rejected += 1
+            for name in cause:
+                by_cause[name] += 1
+        if is_short:
+            short_only += 1
+        if is_not_deployed:
+            not_deployed += 1
+        if is_roles_unavailable:
+            roles_unavailable += 1
+
+    return {
+        "denominator": denominator,
+        "rejected_redispatch_intents": rejected,
+        "rejected_redispatch_ratio": ratio(rejected, denominator),
+        "by_cause": by_cause,
+        "confirmed_exhausted_intents": confirmed,
+        "confirmed_exhausted": confirmed_list,
+        "unverifiable_cooling_intents": unverifiable,
+        "unverifiable_cooling_ratio": ratio(unverifiable, denominator),
+        "short_only_intents": short_only,
+        "not_deployed_intents": not_deployed,
+        "roles_unavailable_intents": roles_unavailable,
+        "sample_sufficient": denominator >= 5,
+    }
 
 
 
 __all__ = [
     "OPENED_TIERS", "EXPORT_REASONS", "DAY_REASONS", "INCOMPLETE_RATIO_LIMIT",
+    "REJECT_CAUSES", "COOLING_REASONS",
     "ratio", "export_reasons", "insufficient", "incomplete_ratio_exceeded",
     "Segment", "intent_incomplete_map", "day_segments", "audit_index",
     "follow_metrics", "tier_metrics", "null_ratios",
+    "classify_409_cooling", "reject_metrics",
 ]

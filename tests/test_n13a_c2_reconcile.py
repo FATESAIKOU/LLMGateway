@@ -12,13 +12,18 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
+import subprocess
+import sys
 import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 
 from lgwctl import audit_summary
 from lgwctl import c2_reconcile as c2
 from lgwd.store import Store
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
 
 SOURCE = "src-a"
 SOURCE_B = "src-b"
@@ -136,6 +141,41 @@ def report_life(*, intent="I1", life="L1", first_seq=1, day=DAY, role="impl",
     if launched is not None:
         events[2]["launched"] = dict(launched)
     return events
+
+
+def rejection(seq, ts, *, intent="R1", life="L1", source=SOURCE,
+              http_status=409, error="cooling", reject_reason="cooling",
+              skipped=(), truncated=False, until=None, **extra):
+    """一筆 ``resolve_rejected``；``skipped=None`` 代表整個鍵不出現。"""
+    kwargs = {"intent": intent, "life": life, "source": source,
+              "http_status": http_status, "error": error,
+              "reject_reason": reject_reason, "skipped_truncated": truncated}
+    if skipped is not None:
+        kwargs["skipped"] = list(skipped)
+    if until is not None:
+        kwargs["until"] = until
+    kwargs.update(extra)
+    return event("resolve_rejected", seq, ts, **kwargs)
+
+
+def reject_events(*, intent="R1", life="L1", first_seq=1, day=DAY,
+                  rejections=(), role="impl", path="role",
+                  manual_override=None, closed=True):
+    """``intent_open`` ＋若干 ``resolve_rejected``（＋ ``closed``）的意圖。"""
+    open_extra = {}
+    if manual_override is not None:
+        open_extra["manual_override"] = manual_override
+    rows = [event("intent_open", first_seq, day + "T10:00:00Z", intent=intent,
+                  role=role, path=path, **open_extra)]
+    seq = first_seq + 1
+    for kwargs in rejections:
+        rows.append(rejection(seq, "{0}T10:{1:02d}:00Z".format(day, seq),
+                              intent=intent, life=life, **kwargs))
+        seq += 1
+    if closed:
+        rows.append(event("closed", seq, "{0}T10:{1:02d}:00Z".format(day, seq),
+                          intent=intent, life=life, role=role, path=path))
+    return rows
 
 
 class _ReportBase(_Base):
@@ -264,10 +304,14 @@ class DedupeAndExportTests(_Base):
         self.assertIsNone(c2.ratio(1, 0))
         follow = {"follow_rate": 0.5}
         tier = {key: 0.5 for key in c2._TIER_RATIO_KEYS}
-        c2.null_ratios(follow, tier)
+        reject = {"rejected_redispatch_ratio": 0.5,
+                  "unverifiable_cooling_ratio": 0.5}
+        c2.null_ratios(follow, tier, reject)
         self.assertIsNone(follow["follow_rate"])
         for key in c2._TIER_RATIO_KEYS:
             self.assertIsNone(tier[key])
+        self.assertIsNone(reject["rejected_redispatch_ratio"])
+        self.assertIsNone(reject["unverifiable_cooling_ratio"])
 
     def test_c1048_9d_seq_order_violation_incomplete(self):
         events = [
@@ -1185,7 +1229,9 @@ class LegacyAndRoleTests(_ReportBase):
         self.assertEqual(day["follow"]["invalid_role_segments"], 1)
         self.assertEqual(day["follow"]["denominator"], 0)
         self.assertTrue(day["data_insufficient"])
-        self.assertEqual(day["insufficient_reasons"], ["invalid_role"])
+        # 4c：incomplete 的 role 意圖讓當日 incomplete_ratio 超過 5%（§4.4／R8）。
+        self.assertEqual(day["insufficient_reasons"],
+                         ["invalid_role", "incomplete_ratio"])
 
     def test_follow_match_ignores_audit_row_without_role(self):
         self.add_audit(DAY + "T12:01:00Z", "L1.1", role=None)
@@ -1465,6 +1511,457 @@ class ReportShapeTests(_ReportBase):
                 self.assertIn("audit_missing_columns",
                               day["insufficient_reasons"])
         self.assertEqual(result["sample"]["insufficient_days"], [DAY, NEXT_DAY])
+
+
+class RejectClassificationUnitTests(unittest.TestCase):
+    def test_classify_409_cooling_m3_priority(self):
+        # M3：保留項的 null／空 reason 先判 rejected_with_available，與截斷無關。
+        self.assertEqual(
+            c2.classify_409_cooling(
+                {"skipped": [{"reason": None}], "skipped_truncated": True}),
+            "rejected_with_available")
+        self.assertEqual(
+            c2.classify_409_cooling(
+                {"skipped": [{"reason": ""}], "skipped_truncated": True}),
+            "rejected_with_available")
+        # 沒有 null 項才看截斷／空集合／缺鍵／非 object／未知 reason → unverifiable。
+        self.assertEqual(
+            c2.classify_409_cooling(
+                {"skipped": [{"reason": "subscription_cooling"}],
+                 "skipped_truncated": True}), "unverifiable")
+        for skipped in ([], None, ["oops"], [{"reason": "unknown-value"}]):
+            with self.subTest(skipped=skipped):
+                self.assertEqual(
+                    c2.classify_409_cooling(
+                        {"skipped": skipped, "skipped_truncated": False}),
+                    "unverifiable")
+        # 全已知且至少一格冷卻／usage → confirmed；已知但全非冷卻 → unverifiable。
+        self.assertEqual(
+            c2.classify_409_cooling(
+                {"skipped": [{"reason": "excluded"},
+                             {"reason": "model_cooling"}],
+                 "skipped_truncated": False}), "confirmed_exhausted")
+        self.assertEqual(
+            c2.classify_409_cooling(
+                {"skipped": [{"reason": "excluded"}],
+                 "skipped_truncated": False}), "unverifiable")
+
+
+class RejectReportTests(_ReportBase):
+    """C-1048 (7)：409 ``cooling`` 三分類與 ④ 分子（契約 §4.3、C-1059）。"""
+
+    def test_c1048_7_rejected_with_available_counts_failure(self):
+        events = reject_events(rejections=[
+            {"skipped": [{"subscription": "s", "model": "m", "reason": None}]}])
+        day = self.report(events)["days"][DAY]
+        reject = day["reject"]
+        self.assertEqual(reject["denominator"], 1)
+        self.assertEqual(reject["rejected_redispatch_intents"], 1)
+        self.assertEqual(reject["rejected_redispatch_ratio"], 1.0)
+        self.assertEqual(reject["by_cause"]["rejected_with_available"], 1)
+        self.assertEqual(reject["confirmed_exhausted_intents"], 0)
+        self.assertEqual(reject["unverifiable_cooling_intents"], 0)
+        self.assertFalse(day["data_insufficient"])
+
+    def test_c1048_7_confirmed_exhausted_not_failure(self):
+        until = DAY + "T20:00:00Z"
+        events = reject_events(rejections=[
+            {"skipped": [{"subscription": "s", "model": "m",
+                          "reason": "excluded"},
+                         {"subscription": "s2", "model": "m2",
+                          "reason": "subscription_cooling"}],
+             "until": until}])
+        day = self.report(events)["days"][DAY]
+        reject = day["reject"]
+        self.assertEqual(reject["denominator"], 1)
+        self.assertEqual(reject["rejected_redispatch_intents"], 0)
+        self.assertEqual(reject["rejected_redispatch_ratio"], 0.0)
+        self.assertEqual(reject["confirmed_exhausted_intents"], 1)
+        self.assertEqual(reject["confirmed_exhausted"], [{
+            "intent_id": "R1", "until": until,
+            "skip_reason_counts": {"excluded": 1, "subscription_cooling": 1},
+        }])
+        self.assertEqual(reject["unverifiable_cooling_intents"], 0)
+
+    def test_c1048_7_unverifiable_truncated_and_empty(self):
+        cases = (
+            {"skipped": [{"reason": "subscription_cooling"}], "truncated": True},
+            {"skipped": []},
+            {"skipped": None},
+        )
+        for case in cases:
+            with self.subTest(case=case):
+                day = self.report(reject_events(rejections=[case]))["days"][DAY]
+                reject = day["reject"]
+                self.assertEqual(reject["denominator"], 1)
+                self.assertEqual(reject["rejected_redispatch_intents"], 0)
+                self.assertEqual(reject["confirmed_exhausted_intents"], 0)
+                self.assertEqual(reject["unverifiable_cooling_intents"], 1)
+                self.assertEqual(reject["unverifiable_cooling_ratio"], 1.0)
+
+    def test_c1048_7_truncated_with_null_is_failure(self):
+        # M3：截斷但保留項有 null → 仍算 rejected_with_available。
+        day = self.report(reject_events(rejections=[
+            {"skipped": [{"reason": None}], "truncated": True}]))["days"][DAY]
+        reject = day["reject"]
+        self.assertEqual(reject["by_cause"]["rejected_with_available"], 1)
+        self.assertEqual(reject["rejected_redispatch_intents"], 1)
+        self.assertEqual(reject["unverifiable_cooling_intents"], 0)
+
+    def test_c1048_7_unknown_reason_unverifiable(self):
+        day = self.report(reject_events(rejections=[
+            {"skipped": [{"reason": "not_a_known_reason"}]}]))["days"][DAY]
+        reject = day["reject"]
+        self.assertEqual(reject["unverifiable_cooling_intents"], 1)
+        self.assertEqual(reject["rejected_redispatch_intents"], 0)
+
+    def test_c1048_7_multiple_rejections_precedence(self):
+        # 同一意圖：任一 rejected_with_available 蓋過 unverifiable。
+        day = self.report(reject_events(rejections=[
+            {"skipped": []},
+            {"skipped": [{"reason": None}]},
+        ]))["days"][DAY]
+        reject = day["reject"]
+        self.assertEqual(reject["denominator"], 1)
+        self.assertEqual(reject["rejected_redispatch_intents"], 1)
+        self.assertEqual(reject["by_cause"]["rejected_with_available"], 1)
+        self.assertEqual(reject["unverifiable_cooling_intents"], 0)
+        self.assertEqual(reject["confirmed_exhausted_intents"], 0)
+
+    def test_c1048_7_no_candidate_family_and_excluded_counted(self):
+        # 同一意圖命中類 1 的兩個值：by_cause 各 1，分子只算 1 個意圖。
+        events = reject_events(rejections=[
+            {"error": "no_candidate", "reject_reason": "no_candidate_family",
+             "skipped": [{"reason": "excluded_family"}]},
+            {"error": "no_candidate", "reject_reason": "no_candidate_excluded",
+             "skipped": [{"reason": "excluded"}]},
+        ])
+        day = self.report(events)["days"][DAY]
+        reject = day["reject"]
+        self.assertEqual(reject["denominator"], 1)
+        self.assertEqual(reject["rejected_redispatch_intents"], 1)
+        self.assertEqual(reject["by_cause"]["no_candidate_family"], 1)
+        self.assertEqual(reject["by_cause"]["no_candidate_excluded"], 1)
+
+    def test_c1048_7_short_only_not_deployed_roles_unavailable_listed(self):
+        events = (
+            reject_events(intent="R1", first_seq=1, rejections=[
+                {"error": "no_candidate",
+                 "reject_reason": "no_candidate_short_only",
+                 "skipped": [{"reason": "short_only"}]}])
+            + reject_events(intent="R2", first_seq=10, rejections=[
+                {"error": "not_deployed", "reject_reason": "not_deployed",
+                 "skipped": [{"reason": "not_deployed"}]}])
+            + reject_events(intent="R3", first_seq=20, rejections=[
+                {"http_status": 503, "error": "roles_unavailable",
+                 "reject_reason": "roles_unavailable", "skipped": []}])
+        )
+        day = self.report(events)["days"][DAY]
+        reject = day["reject"]
+        self.assertEqual(reject["denominator"], 3)
+        self.assertEqual(reject["rejected_redispatch_intents"], 0)
+        self.assertEqual(reject["short_only_intents"], 1)
+        self.assertEqual(reject["not_deployed_intents"], 1)
+        self.assertEqual(reject["roles_unavailable_intents"], 1)
+
+    def test_c1048_11_reject_denominator_confirmed_exhausted(self):
+        # (11)：同 life 被拒 → waiting_quota → 成功；該 409 屬 confirmed，不算失敗。
+        events = [
+            event("intent_open", 1, DAY + "T11:50:00Z", intent="I5"),
+            rejection(2, DAY + "T11:51:00Z", intent="I5", life="L5",
+                      skipped=[{"subscription": "s", "model": "m",
+                                "reason": "subscription_cooling"}],
+                      until=DAY + "T20:00:00Z"),
+            event("waiting_quota", 3, DAY + "T11:52:00Z", intent="I5",
+                  life="L5", until=DAY + "T20:00:00Z"),
+            resolve_ok(4, DAY + "T11:53:00Z", intent="I5", life="L5",
+                       ref="L5.2", attempt=2, tier="normal",
+                       data_effective="real"),
+            open_ok(5, DAY + "T11:53:30Z", intent="I5", life="L5"),
+            event("first_work", 6, DAY + "T11:55:00Z", intent="I5", life="L5"),
+            event("closed", 7, DAY + "T12:00:00Z", intent="I5", life="L5"),
+        ]
+        self.add_audit(DAY + "T11:53:00Z", "L5.2", tier="normal")
+        reject = self.report(events)["days"][DAY]["reject"]
+        self.assertEqual(reject["denominator"], 1)
+        self.assertEqual(reject["rejected_redispatch_intents"], 0)
+        self.assertEqual(reject["confirmed_exhausted_intents"], 1)
+        self.assertEqual(reject["unverifiable_cooling_intents"], 0)
+
+
+class RejectLifecycleTests(_ReportBase):
+    """D-4：沒有 ``open_ok`` 的結束意圖留在 ④ 分母。"""
+
+    def test_d4_reject_denominator_closed_without_open_ok(self):
+        day = self.report(reject_events(rejections=[
+            {"skipped": []}]))["days"][DAY]
+        self.assertEqual(day["incomplete"], 0)
+        self.assertEqual(day["reject"]["denominator"], 1)
+        self.assertEqual(day["reject"]["unverifiable_cooling_intents"], 1)
+        self.assertEqual(day["follow"]["denominator"], 0)
+        self.assertEqual(day["tier"]["population"], 0)
+
+    def test_d4_resolve_ok_closed_terminal_in_reject_denominator(self):
+        events = [
+            event("intent_open", 1, DAY + "T11:00:00Z"),
+            resolve_ok(2, DAY + "T11:01:00Z", tier="normal",
+                       data_effective="real"),
+            event("closed", 3, DAY + "T11:02:00Z", life="L1"),
+        ]
+        day = self.report(events)["days"][DAY]
+        self.assertEqual(day["incomplete"], 0)
+        self.assertEqual(day["reject"]["denominator"], 1)
+        self.assertEqual(day["follow"]["denominator"], 0)
+        self.assertEqual(day["tier"]["population"], 0)
+
+
+class RejectCrossDayTests(_ReportBase):
+    """C-1048 (1) 跨日 supersedes（M4）：在整個匯出閉包內找，截止用舊意圖日 D。"""
+
+    def _events(self, new_open_ts):
+        return [
+            event("intent_open", 1, DAY + "T10:00:00Z", intent="I1"),
+            event("closed", 2, DAY + "T10:01:00Z", intent="I1"),
+            event("intent_open", 3, new_open_ts, intent="I2",
+                  supersedes="I1", supersede_reason="same_family"),
+        ]
+
+    def test_c1048_1_cross_midnight_supersedes_m4(self):
+        prev = "2026-12-03T00:00:00Z"
+        end = "2026-12-06T00:00:00Z"
+        result = self.report(
+            self._events(NEXT_DAY + "T00:30:00Z"),
+            meta=meta_row(since=prev, until=end), since=prev, until=end,
+            as_of="2026-12-06T00:00:00Z")
+        day = result["days"][DAY]
+        self.assertEqual(day["reject"]["denominator"], 1)
+        self.assertEqual(day["reject"]["by_cause"]["same_family_supersede"], 1)
+        self.assertEqual(day["reject"]["rejected_redispatch_intents"], 1)
+        nxt = result["days"][NEXT_DAY]
+        self.assertEqual(nxt["reject"]["denominator"], 1)
+        self.assertEqual(nxt["reject"]["rejected_redispatch_intents"], 0)
+
+        # 新意圖 opening 移到 seal(D) 之後、as_of = seal(D) → D 不計同一類。
+        result = self.report(
+            self._events("2026-12-11T06:30:00Z"),
+            meta=meta_row(since=prev, until=end), since=prev, until=end,
+            as_of=SEAL)
+        day = result["days"][DAY]
+        self.assertEqual(day["reject"]["denominator"], 1)
+        self.assertEqual(day["reject"]["by_cause"]["same_family_supersede"], 0)
+        self.assertEqual(day["reject"]["rejected_redispatch_intents"], 0)
+
+
+class C1048NineTests(_ReportBase):
+    """C-1048 (9a)(9b)(9c)：``ts`` 逆序、``as_of`` 前綴與封帳點。"""
+
+    def test_c1048_9a_ts_inversion_full_input(self):
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        day = self.report(full_life())["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["followed"], 1)
+        self.assertEqual(day["tier"]["population"], 1)
+        self.assertEqual(day["tier"]["opened_by_tier"]["normal"], 1)
+        self.assertEqual(day["reject"]["denominator"], 1)
+        self.assertEqual(day["reject"]["rejected_redispatch_intents"], 0)
+        self.assertEqual(day["incomplete"], 0)
+        self.assertFalse(day["data_insufficient"])
+        self.assertEqual(day["ts_inversion_events"], 1)
+
+    def test_c1048_9b_as_of_prefix_eff_ts(self):
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        day = self.report(full_life(), as_of=DAY + "T12:00:00Z")["days"][DAY]
+        # eff_ts：resolve_ok（12:01）與 open_ok（前綴 12:01）都被排除。
+        self.assertEqual(day["reject"]["denominator"], 1)
+        self.assertEqual(day["reject"]["rejected_redispatch_intents"], 0)
+        self.assertEqual(day["follow"]["denominator"], 0)
+        self.assertEqual(day["tier"]["population"], 0)
+        self.assertEqual(day["incomplete"], 0)
+        self.assertEqual(day["ts_inversion_events"], 0)
+
+        day = self.report(full_life(), as_of=DAY + "T12:01:00Z")["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["followed"], 1)
+        self.assertEqual(day["reject"]["denominator"], 1)
+
+    def test_c1048_9c_seal_boundary_and_equality(self):
+        def events(late_ts):
+            return [
+                event("intent_open", 1, DAY + "T10:00:00Z", intent="I2"),
+                rejection(2, late_ts, intent="I2", skipped=[]),
+                event("closed", 3, "2026-12-11T05:59:00Z", intent="I2"),
+            ]
+
+        day = self.report(events(SEAL[:11] + "06:01:00Z"))["days"][DAY]
+        self.assertEqual(day["settlement"], "final")
+        self.assertEqual(day["late_after_seal"], 2)
+        self.assertEqual(day["incomplete"], 1)
+        self.assertEqual(day["reject"]["denominator"], 0)
+        self.assertEqual(day["reject"]["rejected_redispatch_intents"], 0)
+        self.assertTrue(day["data_insufficient"])
+        self.assertIn("incomplete_ratio", day["insufficient_reasons"])
+
+        # 等號：把 409 的 ts 改成恰為 seal → 結果相同。
+        day = self.report(events(SEAL))["days"][DAY]
+        self.assertEqual(day["late_after_seal"], 2)
+        self.assertEqual(day["incomplete"], 1)
+        self.assertEqual(day["reject"]["rejected_redispatch_intents"], 0)
+
+        # 更晚重算終算：數字不變。
+        day = self.report(events(SEAL),
+                          as_of="2026-12-20T00:00:00Z")["days"][DAY]
+        self.assertEqual(day["late_after_seal"], 2)
+        self.assertEqual(day["incomplete"], 1)
+
+
+class LegacyRejectTests(_ReportBase):
+    def test_c1048_10_legacy_rejections_not_counted(self):
+        events = (
+            reject_events(intent="I3", first_seq=1, path="legacy",
+                          manual_override=True, role="none", rejections=[
+                              {"reject_reason": "legacy_no_subscription",
+                               "skipped": []}])
+            + reject_events(intent="I4", first_seq=10, path="legacy",
+                            manual_override=True, role="none", rejections=[
+                                {"reject_reason": "cooling",
+                                 "skipped": []}])
+        )
+        day = self.report(events)["days"][DAY]
+        self.assertEqual(day["reject"]["denominator"], 0)
+        self.assertEqual(day["reject"]["rejected_redispatch_intents"], 0)
+        self.assertEqual(day["reject"]["confirmed_exhausted_intents"], 0)
+        self.assertEqual(day["reject"]["unverifiable_cooling_intents"], 0)
+        self.assertEqual(day["reject"]["short_only_intents"], 0)
+        self.assertEqual(day["reject"]["not_deployed_intents"], 0)
+        self.assertEqual(day["reject"]["roles_unavailable_intents"], 0)
+        self.assertEqual(day["follow"]["denominator"], 0)
+        self.assertEqual(day["incomplete"], 0)
+        self.assertFalse(day["data_insufficient"])
+
+
+class SevenDayTests(_ReportBase):
+    DAYS = ("2026-12-04", "2026-12-05", "2026-12-06", "2026-12-07",
+            "2026-12-08", "2026-12-09", "2026-12-10")
+
+    def test_c2_seven_day_run_equals_sum_of_daily_runs(self):
+        events = []
+        for index, day in enumerate(self.DAYS):
+            events.extend(report_life(intent="I{0}".format(index),
+                                      life="L{0}".format(index),
+                                      first_seq=index * 10 + 1, day=day))
+            self.add_audit(day + "T12:01:00Z", "L{0}.1".format(index),
+                           tier="normal")
+        as_of = "2026-12-20T00:00:00Z"
+        whole = self.report(
+            events, meta=meta_row(since=self.DAYS[0] + "T00:00:00Z",
+                                  until="2026-12-11T00:00:00Z"),
+            since=self.DAYS[0] + "T00:00:00Z",
+            until="2026-12-11T00:00:00Z", as_of=as_of)
+        self.assertEqual(whole["sample"]["days"], 7)
+        self.assertEqual(whole["sample"]["follow_denominator_sum"], 7)
+        self.assertEqual(whole["sample"]["reject_denominator_sum"], 7)
+        self.assertEqual(whole["sample"]["insufficient_days"], [])
+        for day in self.DAYS:
+            since = day + "T00:00:00Z"
+            next_day = "{0}-{1:02d}-{2:02d}".format(
+                day[:4], int(day[5:7]), int(day[8:10]) + 1)
+            daily = self.report(
+                events, meta=meta_row(since=since, until=next_day + "T00:00:00Z"),
+                since=since, until=next_day + "T00:00:00Z", as_of=as_of)
+            self.assertEqual(whole["days"][day], daily["days"][day])
+            self.assertFalse(daily["days"][day]["data_insufficient"])
+            self.assertEqual(daily["days"][day]["reject"]["denominator"], 1)
+
+
+class CliWiringTests(_ReportBase):
+    def _run(self, *extra):
+        cmd = [sys.executable, "-m", "lgwctl", "audit-summary",
+               "--since", SINCE, "--until", UNTIL, "--db", self.db_path]
+        cmd.extend(extra)
+        return subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True,
+                              text=True, timeout=60)
+
+    def test_cli_help_lists_sidecar_events_and_as_of(self):
+        from lgwctl.cli import build_parser
+        args = build_parser().parse_args([
+            "audit-summary", "--since", SINCE, "--until", UNTIL,
+            "--sidecar-events", "events.jsonl", "--as-of", AS_OF])
+        self.assertEqual(args.sidecar_events, "events.jsonl")
+        self.assertEqual(args.as_of, AS_OF)
+        proc = subprocess.run(
+            [sys.executable, "-m", "lgwctl", "audit-summary", "--help"],
+            cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0)
+        self.assertIn("--sidecar-events", proc.stdout)
+        self.assertIn("--as-of", proc.stdout)
+
+    def test_cli_flag_off_c2_null_unchanged(self):
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        proc = self._run()
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        result = json.loads(proc.stdout)
+        self.assertIsNone(result["c2"])
+        conn = audit_summary._open_ro(self.db_path)
+        try:
+            expected = audit_summary._null_keys(
+                audit_summary.summarize(conn, SINCE, UNTIL))
+        finally:
+            conn.close()
+        self.assertEqual(result, expected)
+
+    def test_cli_end_to_end_c2(self):
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        path = self.export_file(report_life())
+        proc = self._run("--sidecar-events", path, "--as-of", AS_OF)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        c2_doc = json.loads(proc.stdout)["c2"]
+        self.assertEqual(c2_doc["days"][DAY]["follow"]["followed"], 1)
+        self.assertEqual(c2_doc["days"][DAY]["reject"]["denominator"], 1)
+
+    def test_cli_bad_as_of_exit_2(self):
+        for bad in ("2026-12-04T00:00:00.5Z", "2026-12-04T00:00:00z",
+                    "2026-12-03T00:00:00Z"):
+            with self.subTest(as_of=bad):
+                proc = self._run("--as-of", bad)
+                self.assertEqual(proc.returncode, 2, proc.stderr)
+                self.assertTrue(proc.stderr.strip())
+
+    def test_cli_missing_events_file_exit_1(self):
+        proc = self._run("--sidecar-events",
+                         os.path.join(self._tmp.name, "nope.jsonl"),
+                         "--as-of", AS_OF)
+        self.assertEqual(proc.returncode, 1)
+        self.assertTrue(proc.stderr.strip())
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_cli_export_range_mismatch_exit_2(self):
+        path = self.export_file(
+            report_life(), meta_row(since="2026-12-03T00:00:00Z"))
+        proc = self._run("--sidecar-events", path, "--as-of", AS_OF)
+        self.assertEqual(proc.returncode, 2)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_cli_meta_missing_exit_1(self):
+        path = self.export_file(report_life(), meta=False)
+        proc = self._run("--sidecar-events", path, "--as-of", AS_OF)
+        self.assertEqual(proc.returncode, 1)
+        self.assertNotIn("Traceback", proc.stderr)
+
+    def test_c2_read_only_db_and_file(self):
+        path = self.export_file(report_life())
+        before = (os.stat(path).st_mtime_ns, os.path.getsize(path))
+        conn = audit_summary._open_ro(self.db_path)
+        try:
+            with self.assertRaises(sqlite3.OperationalError):
+                conn.execute("CREATE TABLE c2_probe (x INTEGER)")
+            c2.summarize_c2(conn, SINCE, UNTIL, path, as_of=AS_OF)
+            tables = {row[0] for row in
+                      conn.execute("SELECT name FROM sqlite_master")}
+        finally:
+            conn.close()
+        self.assertNotIn("c2_probe", tables)
+        self.assertEqual(before, (os.stat(path).st_mtime_ns,
+                                  os.path.getsize(path)))
 
 
 if __name__ == "__main__":
