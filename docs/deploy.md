@@ -1239,19 +1239,22 @@ unit 在 `[Service]` 段設三個資源上限。它們是**保護整台主機**�
 
 正式名冊 enforce 時，`arch` 角色要補進 principal（M-1）。目前 auth 為 off，這一點只是備註，尚未處理。
 
-### 8.17.1b `llmgwctl audit-summary` 的 C2 對帳（`--sidecar-events`／`--as-of`，#366）
+### 8.17.1b `audit-summary` 的 C2 對帳（`--sidecar-events`／`--as-of`，#366）
 
 **root：** 不用（唯讀）。**lgwd 停止：** 不用。
 
 第一次在主機上實算 C2 就照這一節做。資料庫以 `mode=ro` 開啟、事件檔只讀，兩者都不會被寫入。
 
 ```
-llmgwctl audit-summary --since <T> --until <T> --sidecar-events <匯出.jsonl> [--as-of <T>] [--db <路徑>]
+llmgwctl audit-summary --since <T> --until <T> --sidecar-events <匯出.jsonl>
 ```
+
+上面只列必填旗標；`--as-of`、`--db` 是選用旗標，說明見下面的項目清單。
 
 - `--since`／`--until`：半開區間 `[since, until)`，整秒的 `Z` 或 `+00:00`；`--since` 必須早於 `--until`。
 - `--sidecar-events`：sidecar 事件匯出（JSONL，一行一個 JSON）。不帶時照舊輸出，頂層 `c2` 是 `null`。
-- `--as-of`：C2 的重算截止時刻，格式同上，預設是執行當下。**只能與 `--sidecar-events` 同用**（單獨給會 exit 2），且不得早於 `--since`。它只裁事件側的 C2；`audit` 側讀的是這個窗涵蓋的**整個 UTC 日界**（不是 `[since, until)`：例如 `--since` 在 12-04 中午，12-04 一早的列也會讀進來），配對窗仍是該段的 `[D, D+1)`。所以窗外、但與 D 同一天的 `audit` 列也會參與那一天的 ①② 配對。
+- `--db`（選用）：資料庫檔路徑；不帶時用 layout 的資料庫檔 `llm.db`。
+- `--as-of`（選用）：C2 的重算截止時刻，格式同上，預設是執行當下。**只能與 `--sidecar-events` 同用**（單獨給會 exit 2），且不得早於 `--since`。它只裁事件側的 C2；`audit` 側讀的是這個窗涵蓋的**整個 UTC 日界**（不是 `[since, until)`：例如 `--since` 在 12-04 中午，12-04 一早的列也會讀進來），配對窗仍是該段的 `[D, D+1)`。所以窗外、但與 D 同一天的 `audit` 列也會參與那一天的 ①② 配對。
 
 匯出檔要滿足這些條件，不符就是後面的結束碼：
 
@@ -1342,10 +1345,7 @@ llmgwctl audit-summary --since <T> --until <T> --sidecar-events <匯出.jsonl> [
 **最小範例**（假時間、假檔名）：
 
 ```
-llmgwctl audit-summary \
-  --since 2026-12-04T00:00:00Z --until 2026-12-11T00:00:00Z \
-  --sidecar-events /tmp/sidecar-events-2026-12-04.jsonl \
-  --as-of 2026-12-18T06:00:00Z
+llmgwctl audit-summary --since 2026-12-04T00:00:00Z --until 2026-12-11T00:00:00Z --sidecar-events /tmp/sidecar-events-2026-12-04.jsonl --as-of 2026-12-18T06:00:00Z
 ```
 
 `--as-of` 給在 12-10 的封帳點（12-17 06:00Z）之後，所以這 7 天都是終算。
