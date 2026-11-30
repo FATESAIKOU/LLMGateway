@@ -101,6 +101,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_audit.add_argument("--since", required=True, help="起點，例如 2026-12-04T00:00:00Z")
     p_audit.add_argument("--until", required=True, help="終點（不含），格式同 --since")
     p_audit.add_argument("--db", default=None, help="資料庫路徑（預設 llm.db）")
+    p_audit.add_argument("--sidecar-events", default=None,
+                         help="sidecar 事件匯出 JSONL（按 ID 閉包；含 export_meta）")
+    p_audit.add_argument("--as-of", default=None,
+                         help="C2 重算截止（整秒 Z 或 +00:00；預設執行時刻；"
+                              "終算為事件日 D+7 06:00Z）；只對 c2 有效，需 --sidecar-events")
 
     # 認證名冊與防重放（#222 D5b；#270）。路徑由 llmgateway.env 的 LGWD_AUTH_* 推導。
     p_auth_reg = sub.add_parser(
@@ -251,7 +256,9 @@ def main(argv=None, env=None) -> int:
                                   until=args.until)
     if args.command == "audit-summary":
         from . import audit_summary
-        return audit_summary.run(layout, since=args.since, until=args.until, db=args.db)
+        return audit_summary.run(layout, since=args.since, until=args.until,
+                                 db=args.db, sidecar_events=args.sidecar_events,
+                                 as_of=args.as_of)
     if args.command in ("auth-registry", "auth-replay", "auth-store"):
         from . import auth_cli
         if args.command == "auth-registry":

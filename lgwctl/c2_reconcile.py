@@ -50,8 +50,11 @@ from .c2_metrics import (
     EXPORT_REASONS,
     INCOMPLETE_RATIO_LIMIT,
     OPENED_TIERS,
+    REJECT_CAUSES,
+    COOLING_REASONS,
     Segment,
     audit_index,
+    classify_409_cooling,
     day_segments,
     export_reasons,
     follow_metrics,
@@ -60,6 +63,7 @@ from .c2_metrics import (
     intent_incomplete_map,
     null_ratios,
     ratio,
+    reject_metrics,
     tier_metrics,
     _TIER_RATIO_KEYS,  # 既有測試用；不是 facade 介面。
 )
@@ -130,8 +134,8 @@ def build_report(events, meta, audit_rows, missing_columns, read_diag,
     """C2 報表的純核心（C-1050）：同樣輸入必得同樣輸出，不讀檔／DB／時鐘。
 
     輸出 ``schema``／``as_of``／``export``／``days``／``sample``（契約 §5）；
-    ``reject`` 段由 ④ 的變更加入，目前不輸出。``days`` 的比率在分母 0 或當日
-    ``data_insufficient`` 時為 ``null``，計數照常輸出。
+    ``days[D]`` 的 ``follow``／``tier``／``reject`` 由對應的指標函式算出。``days``
+    的比率在分母 0 或當日 ``data_insufficient`` 時為 ``null``，計數照常輸出。
     """
     unique, duplicate_rows, conflicts = dedupe_events(events)
     eff = effective_ts(unique)
@@ -151,18 +155,22 @@ def build_report(events, meta, audit_rows, missing_columns, read_diag,
         segments = day_segments(intents, units, day, incomplete_by_intent)
         follow = follow_metrics(segments, index, day)
         tier = tier_metrics(segments, index, day)
+        reject = reject_metrics(units.intents, intents, eff,
+                                cutoff_for(day, as_of), incomplete_by_intent)
         day_reasons = []
         if follow["invalid_role_segments"] > 0:
             day_reasons.append("invalid_role")
         if follow["unmatched"] > 0:
             day_reasons.append("unmatched")
-        # ``incomplete_ratio`` 的分母含 ④ 分母，與 reject 段一起在 4c 加入。
+        # ``incomplete_ratio`` 的分母是「④ 分母 + incomplete_role」（§4.4／R8）。
+        if incomplete_ratio_exceeded(units.incomplete_role, reject["denominator"]):
+            day_reasons.append("incomplete_ratio")
         # 缺欄是整張表的屬性，對這份匯出涵蓋的每一天都標記。
         if missing:
             day_reasons.append("audit_missing_columns")
         result = insufficient(export_level, day_reasons)
         if result["data_insufficient"]:
-            null_ratios(follow, tier)
+            null_ratios(follow, tier, reject)
         days[day] = {
             "settlement": units.settlement,
             "seal_ts": units.seal_ts,
@@ -175,17 +183,22 @@ def build_report(events, meta, audit_rows, missing_columns, read_diag,
             "ts_inversion_events": units.ts_inversion_events,
             "follow": follow,
             "tier": tier,
+            "reject": reject,
         }
 
     follow_sum = sum(entry["follow"]["denominator"] for entry in days.values())
+    reject_sum = sum(entry["reject"]["denominator"] for entry in days.values())
     insufficient_days = [day for day, entry in days.items()
                          if entry["data_insufficient"]]
     sample = {
         "days": len(days),
         "follow_denominator_sum": follow_sum,
+        "reject_denominator_sum": reject_sum,
         "insufficient_days": insufficient_days,
         "follow_week_sufficient": (
             len(days) == 7 and follow_sum >= 20 and not insufficient_days),
+        "reject_week_sufficient": (
+            len(days) == 7 and reject_sum >= 20 and not insufficient_days),
     }
     return {
         "schema": 1,
@@ -232,7 +245,9 @@ __all__ = [
     "Life", "Intent", "build_intents", "intent_incomplete", "DayUnits",
     "intent_values", "day_units", "count_unattributable", "used_source_ids",
     "OPENED_TIERS", "EXPORT_REASONS", "DAY_REASONS", "INCOMPLETE_RATIO_LIMIT",
+    "REJECT_CAUSES", "COOLING_REASONS",
     "ratio", "export_reasons", "insufficient", "incomplete_ratio_exceeded",
     "Segment", "intent_incomplete_map", "day_segments", "audit_index",
     "follow_metrics", "tier_metrics", "null_ratios",
+    "classify_409_cooling", "reject_metrics",
 ]
