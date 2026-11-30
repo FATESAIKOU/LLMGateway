@@ -11,11 +11,14 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import tempfile
 import unittest
 from types import SimpleNamespace
 
+from lgwctl import audit_summary
 from lgwctl import c2_reconcile as c2
+from lgwd.store import Store
 
 SOURCE = "src-a"
 SOURCE_B = "src-b"
@@ -113,6 +116,61 @@ class _Base(unittest.TestCase):
         return c2.export_reasons(model.meta, **kwargs)
 
 
+def report_life(*, intent="I1", life="L1", first_seq=1, day=DAY, role="impl",
+                path="role", manual_override=False, data_effective="real",
+                resolve_tier="normal", resolve_model=None,
+                reported_model="m-free", launch_verified=True,
+                launch_mismatch=False, launched=None):
+    """``full_life`` 的報表版：補上 ①② 需要的 tier／data／launch 欄位。"""
+    events = [dict(row) for row in full_life(
+        intent=intent, life=life, first_seq=first_seq, day=day,
+        role=role, path=path)]
+    events[0]["manual_override"] = manual_override
+    events[1]["tier"] = resolve_tier
+    events[1]["data_effective"] = data_effective
+    if resolve_model is not None:
+        events[1]["model"] = resolve_model
+    events[2]["reported_model"] = reported_model
+    events[2]["launch_verified"] = launch_verified
+    events[2]["launch_mismatch"] = launch_mismatch
+    if launched is not None:
+        events[2]["launched"] = dict(launched)
+    return events
+
+
+class _ReportBase(_Base):
+    """真實 ``lgwd.store.Store`` 的 llm.db ＋真實唯讀連線與 JSONL。"""
+
+    def setUp(self):
+        super().setUp()
+        self.db_path = os.path.join(self._tmp.name, "llm.db")
+        Store(self.db_path).close()
+
+    def add_audit(self, ts, ref=None, *, role="impl", explicit_model="0",
+                  tier="normal", agent="opencode",
+                  subscription="opencode-zen", model="m-free", effort=None):
+        conn = sqlite3.connect(self.db_path)
+        try:
+            conn.execute(
+                "INSERT INTO audit"
+                " (ts, subscription, action, agent, model, role, tier, effort,"
+                " explicit_model, ref)"
+                " VALUES (?, ?, 'resolve', ?, ?, ?, ?, ?, ?, ?)",
+                (ts, subscription, agent, model, role, tier, effort,
+                 explicit_model, ref))
+            conn.commit()
+        finally:
+            conn.close()
+
+    def report(self, events, *, meta=None, since=SINCE, until=UNTIL, as_of=AS_OF):
+        path = self.export_file(events, meta)
+        conn = audit_summary._open_ro(self.db_path)
+        try:
+            return c2.summarize_c2(conn, since, until, path, as_of=as_of)
+        finally:
+            conn.close()
+
+
 class DedupeAndExportTests(_Base):
     def test_c1048_4_dedupe_same_source_seq(self):
         events = full_life()
@@ -204,7 +262,12 @@ class DedupeAndExportTests(_Base):
     def test_ratio_policy(self):
         self.assertEqual(c2.ratio(1, 2), 0.5)
         self.assertIsNone(c2.ratio(1, 0))
-        self.assertIsNone(c2.ratio(1, 2, insufficient=True))
+        follow = {"follow_rate": 0.5}
+        tier = {key: 0.5 for key in c2._TIER_RATIO_KEYS}
+        c2.null_ratios(follow, tier)
+        self.assertIsNone(follow["follow_rate"])
+        for key in c2._TIER_RATIO_KEYS:
+            self.assertIsNone(tier[key])
 
     def test_c1048_9d_seq_order_violation_incomplete(self):
         events = [
@@ -799,6 +862,609 @@ class ExportMetaTests(_Base):
         self.assertEqual(rows[0]["ts"], DAY + "T11:58:00Z")
         self.assertEqual(meta["since"], SINCE)
         self.assertEqual(diag["rows_read"], 1)
+
+
+class CrossDayReportTests(_ReportBase):
+    def test_c1048_1_cross_midnight_intent_and_life_attribution(self):
+        prev = "2026-12-03T00:00:00Z"
+        events = [dict(row) for row in full_life()]
+        events[0]["ts"] = "2026-12-03T11:58:00Z"
+        events[1]["ts"] = "2026-12-03T12:01:00Z"
+        events[1]["tier"] = "normal"
+        events[1]["data_effective"] = "real"
+        # audit 列在整段窗內，但不在 D 的日窗 [D, D+1)。
+        self.add_audit("2026-12-03T12:01:00Z", "L1.1", tier="normal")
+        result = self.report(
+            events, meta=meta_row(since=prev, until=UNTIL), since=prev, until=UNTIL)
+        before = result["days"]["2026-12-03"]
+        day = result["days"][DAY]
+        self.assertEqual(before["follow"]["denominator"], 0)
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["unmatched"], 1)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertIsNone(day["follow"]["follow_rate"])
+        self.assertTrue(day["data_insufficient"])
+        self.assertIn("unmatched", day["insufficient_reasons"])
+        self.assertEqual(day["tier"]["population"], 1)
+        self.assertEqual(day["tier"]["matched"], 0)
+        self.assertEqual(day["tier"]["unmatched"], 1)
+        self.assertEqual(day["tier"]["opened_by_tier"]["unknown"], 1)
+        self.assertIsNone(day["tier"]["opened_unknown_ratio"])
+        self.assertEqual(result["sample"]["insufficient_days"], [DAY])
+
+    def test_c1048_2_long_life_in_progress_not_incomplete(self):
+        events = [
+            event("intent_open", 1, DAY + "T12:00:00Z"),
+            resolve_ok(2, DAY + "T12:01:00Z", tier="normal", data_effective="real"),
+            open_ok(3, DAY + "T12:02:00Z"),
+            event("swap", 4, "2026-12-06T12:00:00Z", life="L1", cause="manual",
+                  before_first_work=False, next_life_id="L2"),
+        ]
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        result = self.report(events, as_of="2026-12-05T06:00:00Z")
+        day = result["days"][DAY]
+        self.assertEqual(day["settlement"], "provisional")
+        self.assertEqual(day["incomplete"], 0)
+        self.assertEqual(day["in_progress_lives"], 1)
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["followed"], 1)
+        self.assertEqual(day["follow"]["follow_rate"], 1.0)
+        self.assertFalse(day["data_insufficient"])
+
+
+class TierRuleTests(_ReportBase):
+    def test_c1048_5_launched_equals_selected_uses_tier(self):
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        day = self.report(report_life())["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["followed"], 1)
+        self.assertEqual(day["follow"]["follow_rate"], 1.0)
+        self.assertEqual(day["tier"]["population"], 1)
+        self.assertEqual(day["tier"]["matched"], 1)
+        self.assertEqual(day["tier"]["unmatched"], 0)
+        self.assertEqual(day["tier"]["opened_by_tier"],
+                         {"free": 0, "low": 0, "normal": 1, "unknown": 0})
+        self.assertEqual(day["tier"]["opened_unknown_count"], 0)
+        self.assertEqual(day["tier"]["opened_unknown_ratio"], 0.0)
+        self.assertEqual(day["tier"]["opened_free_low_ratio"], 0.0)
+        self.assertEqual(day["tier"]["opened_free_low_ratio_known"], 0.0)
+        self.assertIsNone(day["tier"]["opened_public_free_low_ratio"])
+        self.assertIsNone(day["tier"]["opened_public_unknown_ratio"])
+        self.assertIsNone(day["tier"]["opened_public_free_low_ratio_known"])
+        self.assertEqual(day["tier"]["opened_unverified_count"], 0)
+        self.assertEqual(day["tier"]["opened_by_data_tier"],
+                         {"real": {"free": 0, "low": 0, "normal": 1, "unknown": 0}})
+        self.assertFalse(day["data_insufficient"])
+
+    def test_c1048_5_launched_differs_unknown(self):
+        launched = {"agent": "opencode", "subscription": "opencode-zen",
+                    "model": "m-other", "effort": None}
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        day = self.report(report_life(
+            launched=launched, reported_model="m-other",
+            launch_mismatch=True))["days"][DAY]
+        self.assertEqual(day["tier"]["opened_by_tier"]["unknown"], 1)
+        self.assertEqual(day["tier"]["opened_unknown_count"], 1)
+        self.assertEqual(day["tier"]["opened_unknown_ratio"], 1.0)
+        self.assertEqual(day["tier"]["opened_free_low_ratio"], 0.0)
+        self.assertIsNone(day["tier"]["opened_free_low_ratio_known"])
+        self.assertEqual(day["tier"]["matched"], 1)
+        self.assertEqual(day["tier"]["unmatched"], 0)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["follow"]["launch_mismatch_segments"], 1)
+        self.assertEqual(day["follow"]["follow_rate"], 0.0)
+        self.assertFalse(day["data_insufficient"])
+
+    def test_c1048_5_launched_cell_differs_not_followed(self):
+        # launched 四欄與 audit 列不同（只有 effort 差）：不是 mismatch 旗標擋的，
+        # 四欄比對是 followed 不增加的唯一原因。
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal", effort="high")
+        day = self.report(report_life())["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        self.assertEqual(day["follow"]["unverified_launches"], 0)
+        self.assertEqual(day["follow"]["launch_mismatch_segments"], 0)
+        self.assertEqual(day["tier"]["opened_by_tier"]["unknown"], 1)
+
+    def test_c1048_5_reported_model_differs_unknown(self):
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        day = self.report(report_life(
+            reported_model="m-other", launch_verified=False,
+            launch_mismatch=True))["days"][DAY]
+        self.assertEqual(day["tier"]["opened_by_tier"]["unknown"], 1)
+        self.assertEqual(day["tier"]["opened_unverified_count"], 1)
+        self.assertEqual(day["tier"]["opened_unverified_ratio"], 1.0)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["follow"]["unverified_launches"], 1)
+        self.assertEqual(day["follow"]["follow_rate"], 0.0)
+
+    def test_c1048_5_missing_reported_model_unverified(self):
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        day = self.report(report_life(
+            reported_model=None, launch_verified=False))["days"][DAY]
+        self.assertEqual(day["tier"]["opened_by_tier"]["normal"], 1)
+        self.assertEqual(day["tier"]["opened_unknown_count"], 0)
+        self.assertEqual(day["tier"]["opened_unverified_count"], 1)
+        self.assertEqual(day["tier"]["opened_unverified_ratio"], 1.0)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["follow"]["unverified_launches"], 1)
+        self.assertEqual(day["follow"]["follow_rate"], 0.0)
+        self.assertFalse(day["data_insufficient"])
+
+    def test_c1048_5_tier_ignores_launch_mismatch_flag(self):
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        day = self.report(report_life(launch_mismatch=True))["days"][DAY]
+        self.assertEqual(day["tier"]["opened_by_tier"]["normal"], 1)
+        self.assertEqual(day["tier"]["opened_unknown_count"], 0)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["follow"]["launch_mismatch_segments"], 1)
+        self.assertEqual(day["follow"]["follow_rate"], 0.0)
+        self.assertFalse(day["data_insufficient"])
+
+    def test_c1048_5_empty_audit_marks_unmatched(self):
+        day = self.report(report_life())["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["unmatched"], 1)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertIsNone(day["follow"]["follow_rate"])
+        self.assertTrue(day["data_insufficient"])
+        self.assertIn("unmatched", day["insufficient_reasons"])
+        self.assertEqual(day["tier"]["population"], 1)
+        self.assertEqual(day["tier"]["unmatched"], 1)
+        self.assertEqual(day["tier"]["opened_by_tier"]["unknown"], 1)
+        self.assertIsNone(day["tier"]["opened_unknown_ratio"])
+        for key in c2._TIER_RATIO_KEYS:
+            self.assertIsNone(day["tier"][key])
+
+    def test_c1048_5_duplicate_ref_is_unmatched(self):
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        self.add_audit(DAY + "T12:02:00Z", "L1.1", tier="normal")
+        day = self.report(report_life())["days"][DAY]
+        self.assertEqual(day["follow"]["unmatched"], 1)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertIsNone(day["follow"]["follow_rate"])
+        self.assertEqual(day["tier"]["unmatched"], 1)
+        self.assertEqual(day["tier"]["matched"], 0)
+
+    def test_c1048_5_tier_falls_back_to_resolve_ok_tier(self):
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier=None)
+        day = self.report(report_life(resolve_tier="free"))["days"][DAY]
+        self.assertEqual(day["tier"]["opened_by_tier"]["free"], 1)
+        self.assertEqual(day["tier"]["opened_unknown_count"], 0)
+
+    def test_c1048_5_conflicting_tier_sources_are_unknown(self):
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        day = self.report(report_life(resolve_tier="free"))["days"][DAY]
+        self.assertEqual(day["tier"]["opened_by_tier"]["unknown"], 1)
+        self.assertEqual(day["tier"]["opened_unknown_count"], 1)
+        # ① 只看四欄與 launch 旗標，tier 衝突不影響分子。
+        self.assertEqual(day["follow"]["followed"], 1)
+
+    def test_c1048_6_unknown_ratio_and_known_ratio(self):
+        launched_other = {"agent": "opencode", "subscription": "opencode-zen",
+                          "model": "m-other", "effort": None}
+        events = (
+            report_life(intent="I1", life="L1", first_seq=1,
+                        data_effective="public", resolve_tier="normal")
+            + report_life(intent="I2", life="L2", first_seq=10,
+                          data_effective="public", resolve_tier="normal",
+                          launched=launched_other, reported_model="m-other",
+                          launch_mismatch=True)
+            + report_life(intent="I3", life="L3", first_seq=20,
+                          data_effective="public", resolve_tier="free")
+            + report_life(intent="I4", life="L4", first_seq=30,
+                          data_effective="real", resolve_tier="low"))
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        self.add_audit(DAY + "T12:01:00Z", "L2.1", tier="normal")
+        self.add_audit(DAY + "T12:01:00Z", "L3.1", tier="free")
+        self.add_audit(DAY + "T12:01:00Z", "L4.1", tier="low")
+        day = self.report(events)["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 4)
+        self.assertEqual(day["follow"]["followed"], 3)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        self.assertEqual(day["follow"]["follow_rate"], 0.75)
+        self.assertEqual(day["tier"]["population"], 4)
+        self.assertEqual(day["tier"]["opened_by_tier"],
+                         {"free": 1, "low": 1, "normal": 1, "unknown": 1})
+        self.assertEqual(day["tier"]["opened_unknown_count"], 1)
+        self.assertEqual(day["tier"]["opened_unknown_ratio"], 0.25)
+        self.assertEqual(day["tier"]["opened_free_low_ratio"], 0.5)
+        self.assertEqual(day["tier"]["opened_free_low_ratio_known"], 2 / 3)
+        self.assertEqual(day["tier"]["opened_public_free_low_ratio"], 1 / 3)
+        self.assertEqual(day["tier"]["opened_public_unknown_ratio"], 1 / 3)
+        self.assertEqual(day["tier"]["opened_public_free_low_ratio_known"], 0.5)
+        self.assertEqual(day["tier"]["opened_by_data_tier"]["public"],
+                         {"free": 1, "low": 0, "normal": 1, "unknown": 1})
+        self.assertEqual(day["tier"]["opened_by_data_tier"]["real"],
+                         {"free": 0, "low": 1, "normal": 0, "unknown": 0})
+        self.assertFalse(day["data_insufficient"])
+
+
+class LegacyAndRoleTests(_ReportBase):
+    def test_c1048_8_legacy_unknown_role_segments(self):
+        events = (
+            report_life(intent="I1", life="L1", first_seq=1, path="legacy",
+                        role="none", manual_override=True, resolve_tier=None,
+                        data_effective=None)
+            + report_life(intent="I2", life="L2", first_seq=10, path="legacy",
+                          role="impl", manual_override=True, resolve_tier=None,
+                          data_effective=None))
+        day = self.report(events)["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["legacy_unknown_role_segments"], 1)
+        self.assertEqual(day["follow"]["manual_override_segments"], 1)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        self.assertEqual(day["follow"]["follow_rate"], 0.0)
+        self.assertEqual(day["tier"]["population"], 0)
+        self.assertIsNone(day["tier"]["opened_unknown_ratio"])
+        self.assertFalse(day["data_insufficient"])
+
+    def test_d1_legacy_placeholders_not_used_for_matching(self):
+        none_events = report_life(
+            intent="I1", life="L1", first_seq=1, path="legacy", role="none",
+            manual_override=True, resolve_tier=None, data_effective=None)
+        none_events[0]["data_declared"] = "real"
+        none_events[0]["task_length"] = "long"
+        impl_events = report_life(
+            intent="I2", life="L2", first_seq=10, path="legacy", role="impl",
+            manual_override=True, resolve_tier=None, data_effective=None)
+        impl_events[0]["data_declared"] = "public"
+        impl_events[0]["task_length"] = "short"
+        day = self.report(none_events + impl_events)["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["legacy_unknown_role_segments"], 1)
+        self.assertEqual(day["follow"]["manual_override_segments"], 1)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        self.assertFalse(day["data_insufficient"])
+
+    def test_d2_legacy_mode_role_request_is_manual_override(self):
+        day = self.report(report_life(
+            path="legacy", manual_override=True, resolve_tier=None,
+            data_effective=None))["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["manual_override_segments"], 1)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        self.assertEqual(day["follow"]["follow_rate"], 0.0)
+        self.assertEqual(day["tier"]["population"], 0)
+        self.assertFalse(day["data_insufficient"])
+
+    def test_d2_role_path_manual_override_not_followed(self):
+        # 手工指定不限 legacy：role 路徑且 manual_override==true 也算。
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", tier="normal")
+        day = self.report(report_life(
+            path="role", manual_override=True))["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["manual_override_segments"], 1)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        # 手動指定只擋 ① 的分子，不把 role 段踢出 ②。
+        self.assertEqual(day["tier"]["population"], 1)
+        self.assertEqual(day["tier"]["opened_by_tier"]["normal"], 1)
+
+    def test_legacy_model_placeholder_unknown_not_matched(self):
+        events = report_life(
+            path="legacy", manual_override=True, resolve_tier=None,
+            data_effective=None, resolve_model="unknown")
+        self.assertEqual(events[1]["model"], "unknown")
+        day = self.report(events)["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["tier"]["population"], 0)
+        self.assertFalse(day["data_insufficient"])
+
+    def test_c2_invalid_role_marks_insufficient(self):
+        day = self.report(report_life(role="PMO"))["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 0)
+        self.assertEqual(day["follow"]["invalid_role_segments"], 1)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        self.assertIsNone(day["follow"]["follow_rate"])
+        self.assertTrue(day["data_insufficient"])
+        self.assertEqual(day["insufficient_reasons"], ["invalid_role"])
+        self.assertEqual(day["tier"]["population"], 0)
+        self.assertIsNone(day["tier"]["opened_unknown_ratio"])
+
+    def test_invalid_role_on_incomplete_segment_still_marks_day(self):
+        # 低-4：legacy／invalid_role 是段的分類診斷，先於 incomplete 計數；
+        # incomplete 只排除 ①② 的分子與分母，不抑制這兩個診斷。
+        events = [
+            event("intent_open", 1, DAY + "T11:58:00Z", role="PMO"),
+            open_ok(2, DAY + "T12:00:00Z", role="PMO"),
+            resolve_ok(3, DAY + "T12:01:00Z", role="PMO", tier="normal",
+                       data_effective="real"),
+            event("first_work", 4, DAY + "T12:05:00Z", life="L1", role="PMO"),
+            event("closed", 5, DAY + "T12:10:00Z", life="L1", role="PMO"),
+        ]
+        day = self.report(events)["days"][DAY]
+        self.assertEqual(day["incomplete"], 1)
+        self.assertEqual(day["follow"]["invalid_role_segments"], 1)
+        self.assertEqual(day["follow"]["denominator"], 0)
+        self.assertTrue(day["data_insufficient"])
+        self.assertEqual(day["insufficient_reasons"], ["invalid_role"])
+
+    def test_follow_match_ignores_audit_row_without_role(self):
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", role=None)
+        day = self.report(report_life())["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["unmatched"], 1)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertTrue(day["data_insufficient"])
+
+    def test_follow_match_ignores_explicit_model_row(self):
+        self.add_audit(DAY + "T12:01:00Z", "L1.1", explicit_model="1")
+        day = self.report(report_life())["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["unmatched"], 1)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertTrue(day["data_insufficient"])
+
+    def test_c1048_9d_incomplete_segment_not_in_follow_or_tier(self):
+        events = [
+            event("intent_open", 1, DAY + "T11:58:00Z"),
+            open_ok(2, DAY + "T12:00:00Z"),
+            resolve_ok(3, DAY + "T12:01:00Z", tier="normal",
+                       data_effective="real"),
+            event("first_work", 4, DAY + "T12:05:00Z", life="L1"),
+            event("closed", 5, DAY + "T12:10:00Z", life="L1"),
+        ]
+        day = self.report(events)["days"][DAY]
+        self.assertEqual(day["incomplete"], 1)
+        self.assertEqual(day["follow"]["denominator"], 0)
+        self.assertEqual(day["follow"]["followed"], 0)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        self.assertIsNone(day["follow"]["follow_rate"])
+        self.assertEqual(day["tier"]["population"], 0)
+        self.assertIsNone(day["tier"]["opened_unknown_ratio"])
+
+
+class AttemptRetryReportTests(_ReportBase):
+    def test_c1048_11_waiting_quota_same_life_retry_report(self):
+        events = [
+            event("intent_open", 1, DAY + "T11:50:00Z", intent="I5"),
+            event("resolve_rejected", 2, DAY + "T11:51:00Z", intent="I5",
+                  life="L5", attempt=1, ref="L5.1", http_status=409,
+                  error="cooling", reject_reason="cooling",
+                  until=DAY + "T20:00:00Z",
+                  skipped=[{"subscription": "s", "model": "m",
+                            "reason": "subscription_cooling"}],
+                  skipped_truncated=False),
+            event("waiting_quota", 3, DAY + "T11:52:00Z", intent="I5",
+                  life="L5", until=DAY + "T20:00:00Z"),
+            resolve_ok(4, DAY + "T11:53:00Z", intent="I5", life="L5",
+                       ref="L5.2", attempt=2, tier="normal",
+                       data_effective="real"),
+            open_ok(5, DAY + "T11:53:30Z", intent="I5", life="L5"),
+            event("first_work", 6, DAY + "T11:55:00Z", intent="I5", life="L5"),
+            event("closed", 7, DAY + "T12:00:00Z", intent="I5", life="L5"),
+        ]
+        # audit 只有 L5.2 一列；L5.1 是 409，Gateway 不寫 audit。
+        self.add_audit(DAY + "T11:53:00Z", "L5.2", tier="normal")
+        day = self.report(events)["days"][DAY]
+        self.assertEqual(day["incomplete"], 0)
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["followed"], 1)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        self.assertEqual(day["follow"]["follow_rate"], 1.0)
+        self.assertEqual(day["tier"]["population"], 1)
+        self.assertEqual(day["tier"]["opened_by_tier"]["normal"], 1)
+        self.assertEqual(day["tier"]["opened_unverified_count"], 0)
+        self.assertFalse(day["data_insufficient"])
+
+    def test_same_life_retries_use_last_resolve_ok_ref_in_report(self):
+        events = [
+            event("intent_open", 1, DAY + "T11:50:00Z"),
+            event("resolve_rejected", 2, DAY + "T11:51:00Z", life="L5",
+                  attempt=1, ref="L5.1", http_status=409, error="cooling",
+                  reject_reason="cooling", skipped=[], skipped_truncated=False),
+            resolve_ok(3, DAY + "T11:52:00Z", life="L5", ref="L5.2", attempt=2,
+                       tier="normal", data_effective="real"),
+            open_ok(4, DAY + "T11:53:00Z", life="L5"),
+            event("first_work", 5, DAY + "T11:55:00Z", life="L5"),
+            event("closed", 6, DAY + "T12:00:00Z", life="L5"),
+        ]
+        self.add_audit(DAY + "T11:52:00Z", "L5.2", tier="normal")
+        day = self.report(events)["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["followed"], 1)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        self.assertEqual(day["tier"]["opened_by_tier"]["normal"], 1)
+        self.assertFalse(day["data_insufficient"])
+
+
+    def test_same_life_multiple_resolve_ok_uses_last_ref(self):
+        events = [
+            event("intent_open", 1, DAY + "T11:48:00Z"),
+            resolve_ok(2, DAY + "T11:49:00Z", life="L5", ref="L5.1",
+                       attempt=1, tier="normal", data_effective="real"),
+            resolve_ok(3, DAY + "T11:52:00Z", life="L5", ref="L5.2",
+                       attempt=2, tier="normal", data_effective="real"),
+            open_ok(4, DAY + "T11:53:00Z", life="L5"),
+            event("first_work", 5, DAY + "T11:55:00Z", life="L5"),
+            event("closed", 6, DAY + "T12:00:00Z", life="L5"),
+        ]
+        # audit 只有最後一筆 resolve_ok（L5.2）的列；用第一筆配對會 unmatched。
+        self.add_audit(DAY + "T11:52:00Z", "L5.2", tier="normal")
+        day = self.report(events)["days"][DAY]
+        self.assertEqual(day["follow"]["denominator"], 1)
+        self.assertEqual(day["follow"]["followed"], 1)
+        self.assertEqual(day["follow"]["unmatched"], 0)
+        self.assertEqual(day["tier"]["opened_by_tier"]["normal"], 1)
+        self.assertFalse(day["data_insufficient"])
+
+
+class ReportShapeTests(_ReportBase):
+    def test_c2_output_shape_and_null_ratios(self):
+        model = self.load([])
+        result = c2.build_report(model.rows, model.meta, [], [], model.diag,
+                                 SINCE, UNTIL, AS_OF)
+        self.assertEqual(set(result), {"schema", "as_of", "export", "days", "sample"})
+        self.assertEqual(result["schema"], 1)
+        self.assertEqual(result["as_of"], AS_OF)
+        self.assertEqual(result["export"], {
+            "since": SINCE, "until": UNTIL, "declared_source_ids": [SOURCE],
+            "used_source_ids": [], "gaps": [], "corrupt_lines": 0,
+            "corrupt_files": [], "rows_read": 0, "rows_used": 0,
+            "duplicate_rows": 0, "conflicting_duplicates": 0, "invalid_rows": 0,
+            "unattributable_intents": 0,
+        })
+        self.assertEqual(result["sample"]["days"], 1)
+        self.assertEqual(result["sample"]["follow_denominator_sum"], 0)
+        self.assertEqual(result["sample"]["insufficient_days"], [])
+        self.assertFalse(result["sample"]["follow_week_sufficient"])
+        day = result["days"][DAY]
+        # ``reject`` 段與 sample 的 reject_* 由 ④（4c）補；4b 只釘住已存在的鍵。
+        self.assertTrue({
+            "settlement", "seal_ts", "data_insufficient", "insufficient_reasons",
+            "incomplete", "incomplete_role", "in_progress_lives",
+            "late_after_seal", "ts_inversion_events", "follow", "tier",
+        } <= set(day))
+        self.assertEqual(day["settlement"], "final")
+        self.assertEqual(day["seal_ts"], SEAL)
+        self.assertFalse(day["data_insufficient"])
+        self.assertEqual(day["insufficient_reasons"], [])
+        self.assertEqual(day["follow"], {
+            "denominator": 0, "followed": 0, "follow_rate": None,
+            "manual_override_segments": 0, "unmatched": 0,
+            "unverified_launches": 0, "launch_mismatch_segments": 0,
+            "legacy_unknown_role_segments": 0, "invalid_role_segments": 0,
+            "sample_sufficient": False,
+        })
+        self.assertEqual(day["tier"], {
+            "population": 0, "matched": 0, "unmatched": 0,
+            "opened_by_tier": {"free": 0, "low": 0, "normal": 0, "unknown": 0},
+            "opened_by_data_tier": {},
+            "opened_unknown_count": 0, "opened_unknown_ratio": None,
+            "opened_free_low_ratio": None, "opened_free_low_ratio_known": None,
+            "opened_public_free_low_ratio": None,
+            "opened_public_unknown_ratio": None,
+            "opened_public_free_low_ratio_known": None,
+            "opened_unverified_count": 0, "opened_unverified_ratio": None,
+            "sample_sufficient": False,
+        })
+        # 純函式：同樣輸入必得同樣輸出。
+        self.assertEqual(result, c2.build_report(
+            model.rows, model.meta, [], [], model.diag, SINCE, UNTIL, AS_OF))
+
+    def test_c2_audit_missing_columns_marks_insufficient(self):
+        old_db = os.path.join(self._tmp.name, "old.db")
+        conn = sqlite3.connect(old_db)
+        try:
+            conn.executescript(
+                "CREATE TABLE audit (seq INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " ts TEXT NOT NULL, subscription TEXT NOT NULL,"
+                " action TEXT NOT NULL, agent TEXT, until TEXT, provider TEXT,"
+                " model TEXT, principal TEXT);")
+            conn.execute(
+                "INSERT INTO audit (ts, subscription, action, agent, model)"
+                " VALUES (?, 'opencode-zen', 'resolve', 'opencode', 'm-free')",
+                (DAY + "T12:01:00Z",))
+            conn.commit()
+        finally:
+            conn.close()
+        path = self.export_file(report_life())
+        ro = audit_summary._open_ro(old_db)
+        try:
+            result = c2.summarize_c2(ro, SINCE, UNTIL, path, as_of=AS_OF)
+        finally:
+            ro.close()
+        day = result["days"][DAY]
+        self.assertTrue(day["data_insufficient"])
+        self.assertIn("audit_missing_columns", day["insufficient_reasons"])
+        self.assertIsNone(day["follow"]["follow_rate"])
+        for key in c2._TIER_RATIO_KEYS:
+            self.assertIsNone(day["tier"][key])
+
+        ro = audit_summary._open_ro(old_db)
+        try:
+            rows, missing = c2.load_audit_rows(ro, SINCE, UNTIL)
+        finally:
+            ro.close()
+        self.assertEqual(missing, ["role", "ref", "explicit_model", "tier", "effort"])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["ts"], DAY + "T12:01:00Z")
+        self.assertIsNone(rows[0]["role"])
+        self.assertIsNone(rows[0]["ref"])
+
+    def test_c2_audit_missing_query_columns_marks_insufficient(self):
+        # 低-2：WHERE／ORDER BY 依賴的 ts／action／seq 缺任一欄 → 不查詢、回
+        # ([], missing)，不拋 OperationalError；呼叫端仍標 audit_missing_columns。
+        definitions = ["seq INTEGER PRIMARY KEY AUTOINCREMENT",
+                       "ts TEXT NOT NULL", "subscription TEXT NOT NULL",
+                       "action TEXT NOT NULL", "agent TEXT", "tier TEXT",
+                       "effort TEXT", "explicit_model TEXT", "ref TEXT",
+                       "model TEXT"]
+        value = {"seq": 1, "ts": DAY + "T12:01:00Z",
+                 "subscription": "opencode-zen", "action": "resolve",
+                 "agent": "opencode", "tier": "normal", "effort": None,
+                 "explicit_model": "0", "ref": "L1.1", "model": "m-free"}
+        for missing_column in ("ts", "action", "seq"):
+            with self.subTest(column=missing_column):
+                names = [item.split()[0] for item in definitions
+                         if item.split()[0] != missing_column]
+                old_db = os.path.join(
+                    self._tmp.name, "old-without-{0}.db".format(missing_column))
+                conn = sqlite3.connect(old_db)
+                try:
+                    conn.execute("CREATE TABLE audit ({0});".format(
+                        ", ".join(item for item in definitions
+                                  if item.split()[0] != missing_column)))
+                    conn.execute(
+                        "INSERT INTO audit ({0}) VALUES ({1})".format(
+                            ", ".join(names), ", ".join("?" for _ in names)),
+                        [value[name] for name in names])
+                    conn.commit()
+                finally:
+                    conn.close()
+                path = self.export_file(report_life())
+                ro = audit_summary._open_ro(old_db)
+                try:
+                    rows, missing = c2.load_audit_rows(ro, SINCE, UNTIL)
+                    self.assertEqual(rows, [])
+                    self.assertIn(missing_column, missing)
+                    result = c2.summarize_c2(ro, SINCE, UNTIL, path, as_of=AS_OF)
+                finally:
+                    ro.close()
+                day = result["days"][DAY]
+                self.assertTrue(day["data_insufficient"])
+                self.assertIn("audit_missing_columns",
+                              day["insufficient_reasons"])
+                self.assertIsNone(day["follow"]["follow_rate"])
+                for key in c2._TIER_RATIO_KEYS:
+                    self.assertIsNone(day["tier"][key])
+
+    def test_c2_audit_missing_columns_marks_every_day(self):
+        # 低-5：缺欄是整張表的屬性，這份匯出涵蓋的每一天都標。
+        until = "2026-12-06T00:00:00Z"
+        old_db = os.path.join(self._tmp.name, "old-two-days.db")
+        conn = sqlite3.connect(old_db)
+        try:
+            conn.executescript(
+                "CREATE TABLE audit (seq INTEGER PRIMARY KEY AUTOINCREMENT,"
+                " ts TEXT NOT NULL, subscription TEXT NOT NULL,"
+                " action TEXT NOT NULL, agent TEXT, until TEXT, provider TEXT,"
+                " model TEXT, principal TEXT);")
+            conn.commit()
+        finally:
+            conn.close()
+        path = self.export_file(report_life(), meta_row(until=until))
+        ro = audit_summary._open_ro(old_db)
+        try:
+            result = c2.summarize_c2(ro, SINCE, until, path, as_of=AS_OF)
+        finally:
+            ro.close()
+        self.assertEqual(sorted(result["days"]), [DAY, NEXT_DAY])
+        for name in (DAY, NEXT_DAY):
+            with self.subTest(day=name):
+                day = result["days"][name]
+                self.assertTrue(day["data_insufficient"])
+                self.assertIn("audit_missing_columns",
+                              day["insufficient_reasons"])
+        self.assertEqual(result["sample"]["insufficient_days"], [DAY, NEXT_DAY])
 
 
 if __name__ == "__main__":
