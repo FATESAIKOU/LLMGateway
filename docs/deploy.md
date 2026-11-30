@@ -1251,7 +1251,7 @@ llmgwctl audit-summary --since <T> --until <T> --sidecar-events <匯出.jsonl> [
 
 - `--since`／`--until`：半開區間 `[since, until)`，整秒的 `Z` 或 `+00:00`；`--since` 必須早於 `--until`。
 - `--sidecar-events`：sidecar 事件匯出（JSONL，一行一個 JSON）。不帶時照舊輸出，頂層 `c2` 是 `null`。
-- `--as-of`：C2 的重算截止時刻，格式同上，預設是執行當下。**只能與 `--sidecar-events` 同用**（單獨給會 exit 2），且不得早於 `--since`。它只裁事件側的 C2；`audit` 側仍只看 `[since, until)`。
+- `--as-of`：C2 的重算截止時刻，格式同上，預設是執行當下。**只能與 `--sidecar-events` 同用**（單獨給會 exit 2），且不得早於 `--since`。它只裁事件側的 C2；`audit` 側讀的是這個窗涵蓋的**整個 UTC 日界**（不是 `[since, until)`：例如 `--since` 在 12-04 中午，12-04 一早的列也會讀進來），配對窗仍是該段的 `[D, D+1)`。所以窗外、但與 D 同一天的 `audit` 列也會參與那一天的 ①② 配對。
 
 匯出檔要滿足這些條件，不符就是後面的結束碼：
 
@@ -1259,7 +1259,7 @@ llmgwctl audit-summary --since <T> --until <T> --sidecar-events <匯出.jsonl> [
 - meta 的 `since`／`until` 必須與本次的 `--since`／`--until` 相同（`+00:00` 會先正規化成 `Z` 再比）。**一份檔只服務一個窗**，不同 → exit 2；要換窗就重新匯出。
 - 匯出要按 **ID 閉包**：某個 `intent_id` 被匯出，它的全部事件就要在檔案裡（含 `[since, until)` 以外的事件），否則配對與狀態機會缺事件。
 - 檔案不存在、是目錄或開不了 → exit 1。
-- 壞的事件列（JSON 壞，或缺／錯 `schema`、`event`、`source_id`、`seq`、`ts`、`intent_id`、`life_id`、`role`、`path`，或 `intent_open` 的 `manual_override` 不是布林）不會讓程式爆掉：該列丟棄、計入 `invalid_rows`，並讓當天標 `invalid_events`。
+- 壞的事件列（合法 JSON 但不是物件——陣列、數字等；或 JSON 壞；或缺／錯 `schema`、`event`、`source_id`、`seq`、`ts`、`intent_id`、`role`、`path`；或 `life_id` 存在但不是非空字串；或 `intent_open` 的 `manual_override` 不是布林）不會讓程式爆掉：該列丟棄、計入 `invalid_rows`，並對這份匯出涵蓋的每一天標 `invalid_events`。`waiting_quota`、`closed`、`open_failed` 可以沒有 `life_id`：有前一個生命段時掛到它（`waiting_quota` 沒有前段算孤兒事件，`closed`／`open_failed` 沒有前段就略過），這些不算壞列。
 
 `c2` 的頂層是 `schema`、`as_of`、`export`（匯出診斷）、`days`（一天一筆，key 是 UTC 日）、`sample`（這次窗的樣本夠不夠）。輸出是縮排 2、鍵排序好的 JSON。
 
@@ -1274,7 +1274,7 @@ llmgwctl audit-summary --since <T> --until <T> --sidecar-events <匯出.jsonl> [
 - `late_after_seal`：只有終算日可能非 0；截止後才到的當日事件數，不會回改已封帳的數字。
 - `ts_inversion_events`：`ts` 比同一意圖、同一來源、序號不大於它的事件中最大 `ts` 還早的事件數（時鐘或寫入順序異常的診斷）。它本身**不會**讓當天 `data_insufficient`。
 - `incomplete`／`incomplete_role`：當日意圖（`intent_open.ts` 在 D）被判 `incomplete` 的數量，`incomplete_role` 是其中 `path=="role"` 的部分。`incomplete` 的意圖與生命段**不進** ①② 的分母，也不進 ④ 的分母與分子。順序不合法（狀態機、`intent_open` 位置、孤兒事件）的意圖一律算 `incomplete`，暫算日也一樣。
-- `in_progress_lives`：① 分母內、有 `open_ok`、截止後還沒終局的生命段數（長命工作；不算 `incomplete`）。
+- `in_progress_lives`：該日歸屬（`open_ok.ts` 在 D）、角色是四個可選值、所屬意圖不是 `incomplete`、截止後還沒終局的生命段數（長命工作）。它**不看**該 `open_ok` 是否已被 `--as-of` 截掉（① 的分母只算截止時留下的 `open_ok`），所以暫算時可能大於 `follow.denominator`。已知限制，追蹤於後續 d 單（#371）。
 
 **① `follow`（照表選遵循率）**：
 
@@ -1302,7 +1302,7 @@ llmgwctl audit-summary --since <T> --until <T> --sidecar-events <匯出.jsonl> [
 
 - `denominator`：當日意圖（`intent_open.ts` 在 D）中 `path=="role"`、且不是 `incomplete` 的數量。首次開工就被拒、沒有 `open_ok` 的已結束意圖留在分母；還在進行中的也留著。`legacy` 意圖完全不進 ④ 的任何計數。
 - `rejected_redispatch_intents`／`rejected_redispatch_ratio`：分母中至少命中 `by_cause` 一類的意圖數與占比（同一意圖只算一次）。
-- `by_cause` 五類可重疊：`no_candidate_family`（拒派原因 `no_candidate_family`）、`no_candidate_excluded`（`no_candidate_excluded`）、`same_family_supersede`（在整個匯出閉包內有另一個 `path=="role"` 的意圖以 `supersede_reason=="same_family"` 取代它）、`quota_hit_before_first_work`（生命段有 `swap` 且 `cause=="quota_hit"`、`before_first_work` 為 true）、`rejected_with_available`（409 `cooling` 的分類，見下）。
+- `by_cause` 五類可重疊：`no_candidate_family`（拒派原因 `no_candidate_family`）、`no_candidate_excluded`（`no_candidate_excluded`）、`same_family_supersede`（在整個匯出閉包內有另一個 `path=="role"` 的意圖以 `supersede_reason=="same_family"` 取代它）、`quota_hit_before_first_work`（生命段有 `swap` 且 `cause=="quota_hit"`、`before_first_work` 為 true）、`rejected_with_available`（409 `cooling` 的分類，見下）。暫算時，截止（`as_of`）之後才出現的取代意圖或換位事件不計：`same_family_supersede` 要求那筆取代意圖的開工事件落在被取代意圖歸屬日的截止內，`quota_hit_before_first_work` 要求那個 `swap` 留在截止內。
 - 409 `cooling`（`resolve_rejected` 且 `http_status == 409`、`error == "cooling"`）分三類：
   - `rejected_with_available`：保留的 `skipped` 裡有任何一項 `reason` 是 `null` 或空字串——有可用格卻被 409 拒。這一條優先於其他判斷，與是否截斷無關。
   - `confirmed_exhausted`：沒有 `null` 項、沒有被截斷、`skipped` 非空且每一項都是物件、每一項的 `reason` 都是已知值，且至少一項是 `subscription_cooling`／`model_cooling`／`usage_exhausted`。
@@ -1329,7 +1329,7 @@ llmgwctl audit-summary --since <T> --until <T> --sidecar-events <匯出.jsonl> [
 - `invalid_role`：`invalid_role_segments` 大於 0。
 - `unmatched`：① 的 `unmatched` 大於 0。
 - `incomplete_ratio`：`incomplete_role / (④ 分母 + incomplete_role)` 嚴格大於 5%。
-- `audit_missing_columns`：`audit` 缺欄（`ts`／`action`／`seq`／`role`／`ref`／`explicit_model`／`tier`／`agent`／`subscription`／`model`／`effort` 任一）。缺 `ts`／`action`／`seq` 時查不到列，整批配對都會變成 `unmatched`。
+- `audit_missing_columns`：`audit` 缺欄（`ts`／`action`／`seq`／`role`／`ref`／`explicit_model`／`tier`／`agent`／`subscription`／`model`／`effort` 任一）。缺 `ts`／`action`／`seq` 時查不到列，整批配對都會變成 `unmatched`；缺 `role`／`ref`／`explicit_model` 這些配對欄時也一樣，① 與 ② 的配對會整批變成 `unmatched`（配對要求 `role` 非空、`explicit_model == "0"`，`ref` 空的列不進索引）。
 
 **暫算與終算**：事件日 D 的封帳點是 **D+7 06:00Z**。`--as-of` 早於封帳點是暫算，用 `eff_ts <= as-of` 的序號前綴算；到達封帳點（含等號）就是終算，改用 `eff_ts < 封帳點`。終算後才到的事件不回改：`eff_ts` 落在封帳點之後的當日事件會被排除，只計入 `late_after_seal`，同一天重跑不會因為晚到事件而變動。暫算的數字會變，要對外報的數字要等終算。
 
