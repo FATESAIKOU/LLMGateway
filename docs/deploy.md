@@ -1277,7 +1277,7 @@ llmgwctl audit-summary --since <T> --until <T> --sidecar-events <匯出.jsonl>
 - `late_after_seal`：只有終算日可能非 0；截止後才到的當日事件數，不會回改已封帳的數字。
 - `ts_inversion_events`：`ts` 比同一意圖、同一來源、序號不大於它的事件中最大 `ts` 還早的事件數（時鐘或寫入順序異常的診斷）。它本身**不會**讓當天 `data_insufficient`。
 - `incomplete`／`incomplete_role`：當日意圖（`intent_open.ts` 在 D）被判 `incomplete` 的數量，`incomplete_role` 是其中 `path=="role"` 的部分。`incomplete` 的意圖與生命段**不進** ①② 的分母，也不進 ④ 的分母與分子。順序不合法（狀態機、`intent_open` 位置、孤兒事件）的意圖一律算 `incomplete`，暫算日也一樣。
-- `in_progress_lives`：該日歸屬（`open_ok.ts` 在 D）、角色是四個可選值、所屬意圖不是 `incomplete`、截止後還沒終局的生命段數（長命工作）。它**不看**該 `open_ok` 是否已被 `--as-of` 截掉（① 的分母只算截止時留下的 `open_ok`），所以暫算時可能大於 `follow.denominator`。已知限制，追蹤於後續 d 單（#371）。
+- `in_progress_lives`：該日歸屬（`open_ok.ts` 在 D）、角色是四個可選值、所屬意圖不是 `incomplete`、該 `open_ok` 在當日截止下仍可見（與 ① 分母同一套可見性，被 `--as-of` 截掉的 `open_ok` 不算）、截止後還沒終局的生命段數（長命工作）。
 
 **① `follow`（照表選遵循率）**：
 
