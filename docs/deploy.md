@@ -363,6 +363,16 @@ llmgwctl upgrade --tag lgw-vX.Y.Z [--repo <repo>]
 5. 重啟 `llmgateway.service`。
 6. **失敗自動回滾**：升級過程中任何步驟失敗，立即自動回復至上一版本（`previous`）。
 
+**升級前檢查**
+
+以 `llmgwctl status` 確認服務為 `active`、`current` 是預期的舊版，並確認磁碟空間足夠。依本機資料庫位置，以 SQLite online backup 備份 `llm.db`，對備份執行 `PRAGMA integrity_check`，確認結果為 `ok` 後再升級。
+
+**升級後驗證**
+
+執行 `llmgwctl check`：結束碼 `0` 或 `2` 通過；`2` 表示有待人工處理的 `todo`（例如 `check-notify` 未設定），應確認並處理。結束碼 `1` 才是失敗（見 §5.1）。探針只看狀態碼：`/v1/subscriptions` 預期 `200`、舊路徑 `resolve?agent=agy&provider=google` 預期 `200`、`resolve?role=impl&data=public&task_length=short` 預期 `200`、`resolve?role=PM…` 預期 `400`。
+
+執行 `llmgwctl audit-summary --since <起> --until <迄>`，不加其他旗標，確認輸出含 `"c2": null`（v0.10.2 起；時間格式見 §8.17.1b）。驗證失敗時使用 `llmgwctl rollback` 回滾，見 [§5.4](#54-手動版本回滾rollback)。
+
 > [!IMPORTANT]
 > **跨 repo 的升級順序：MyLinuxPool 的 sidecar 先上，Gateway 後上（或同一個維護窗一起上）。**
 > 舊 sidecar ＋ 新 Gateway 的代價：開啟時多一次啟動與一次 429；同一個 provider 有多把且都在冷卻時會來回換（每輪一次啟動加一次 429）。單一把 provider 的換把結果不變（`exclude` 之後沒有候選 → `409 no_candidate`）。新 sidecar ＋ 舊 Gateway 只是退回現行行為（舊 Gateway 仍會回 `409 cooling`），不會更糟。
