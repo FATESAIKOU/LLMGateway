@@ -642,13 +642,20 @@ class AttributionTests(_Base):
 class TimeBoundaryTests(_Base):
     def test_day_units_events_order_by_source_and_seq(self):
         a = full_life(intent="I1", life="L1", source=SOURCE)
-        b = full_life(intent="I2", life="L2", source=SOURCE_B)
-        events = [b[3], a[4], b[0], a[2], b[4], a[0], b[2], a[3], b[1], a[1]]
-        units = self.day(self.load(events))
+        b = full_life(intent="I2", life="L2", source=SOURCE)
+        c = full_life(intent="I3", life="L3", source=SOURCE_B)
+        for row, seq in zip(a, (1, 3, 5, 7, 11)):
+            row["seq"] = seq
+        for row, seq in zip(b, (2, 4, 6, 8, 10)):
+            row["seq"] = seq
+        events = [c[3], a[4], b[0], c[0], a[2], b[4], c[4], a[0],
+                  b[2], c[2], a[3], b[1], c[1], a[1], b[3]]
+        units = self.day(self.load(events, meta=meta_row(source_ids=(SOURCE, SOURCE_B))))
         self.assertEqual([(row["source_id"], row["seq"]) for row in units.events],
-                         [(SOURCE, 1), (SOURCE, 2), (SOURCE, 3), (SOURCE, 4), (SOURCE, 5),
-                          (SOURCE_B, 1), (SOURCE_B, 2), (SOURCE_B, 3), (SOURCE_B, 4),
-                          (SOURCE_B, 5)])
+                         [(SOURCE, 1), (SOURCE, 2), (SOURCE, 3), (SOURCE, 4),
+                          (SOURCE, 5), (SOURCE, 6), (SOURCE, 7), (SOURCE, 8),
+                          (SOURCE, 10), (SOURCE, 11), (SOURCE_B, 1), (SOURCE_B, 2),
+                          (SOURCE_B, 3), (SOURCE_B, 4), (SOURCE_B, 5)])
 
     def test_eff_ts_prefix_and_as_of_cutoff(self):
         events = [
