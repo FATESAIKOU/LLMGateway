@@ -520,8 +520,7 @@ def _stopped(life, cutoff, eff):
 def open_ok_kept(life, kept_keys):
     """該生命段的 ``open_ok`` 是否還在當日截止內（① 分母與 ``in_progress_lives`` 共用）。
 
-    ``kept_keys`` 是該日截止後保留的事件 ``(source_id, seq)`` 集合（``day_units``
-    的 ``kept_keys``、``day_segments`` 的 ``units.events`` 都是同一個集合）。
+    ``kept_keys`` 是該日截止後保留的事件 ``(source_id, seq)`` 集合。
     """
     return life.open_ok is not None and event_order(life.open_ok) in kept_keys
 
@@ -595,8 +594,8 @@ def day_units(intents, day, as_of, eff):
         keys.update(event_order(event) for event in intent.events)
     for _, life in day_lives:
         keys.update(event_order(event) for event in life.events)
-    kept_keys = sorted((key for key in keys if cutoff.keeps(eff[key])))
-    events = tuple(by_key[key] for key in kept_keys)
+    kept_keys = {key for key in keys if cutoff.keeps(eff[key])}
+    events = tuple(by_key[key] for key in sorted(kept_keys))
     late_after_seal = 0
     if cutoff.settlement == "final":
         late_after_seal = sum(1 for key in keys if eff[key] >= cutoff.seal_ts)

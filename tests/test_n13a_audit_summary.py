@@ -328,6 +328,22 @@ class OldDbTests(_Base):
 
 
 class ReadOnlyAndEntryTests(_Base):
+    def test_cli_as_of_before_since_with_sidecar_events_exits_2(self):
+        self.new_db()
+        events = Path(self._tmp.name) / "events.jsonl"
+        meta = {"schema": 1, "record_type": "export_meta", "since": SINCE,
+                "until": UNTIL, "source_ids": [], "gaps": [],
+                "corrupt_lines": 0, "corrupt_files": []}
+        events.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        cmd = [sys.executable, "-m", "lgwctl", "audit-summary",
+               "--since", SINCE, "--until", UNTIL, "--db", self.db,
+               "--sidecar-events", str(events), "--as-of", "2026-12-03T23:59:59Z"]
+        proc = subprocess.run(cmd, cwd=str(REPO_ROOT), capture_output=True, text=True,
+                              timeout=60)
+        self.assertEqual(proc.returncode, 2, proc.stderr)
+        self.assertEqual(proc.stdout, "")
+        self.assertIn("--as-of 不得早於 --since", proc.stderr)
+
     def test_c1042_connection_is_read_only(self):
         self.new_db()
         conn = audit_summary._open_ro(self.db)
