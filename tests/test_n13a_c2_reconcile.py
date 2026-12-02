@@ -640,6 +640,16 @@ class AttributionTests(_Base):
 
 
 class TimeBoundaryTests(_Base):
+    def test_day_units_events_order_by_source_and_seq(self):
+        a = full_life(intent="I1", life="L1", source=SOURCE)
+        b = full_life(intent="I2", life="L2", source=SOURCE_B)
+        events = [b[3], a[4], b[0], a[2], b[4], a[0], b[2], a[3], b[1], a[1]]
+        units = self.day(self.load(events))
+        self.assertEqual([(row["source_id"], row["seq"]) for row in units.events],
+                         [(SOURCE, 1), (SOURCE, 2), (SOURCE, 3), (SOURCE, 4), (SOURCE, 5),
+                          (SOURCE_B, 1), (SOURCE_B, 2), (SOURCE_B, 3), (SOURCE_B, 4),
+                          (SOURCE_B, 5)])
+
     def test_eff_ts_prefix_and_as_of_cutoff(self):
         events = [
             event("intent_open", 1, DAY + "T12:00:00Z"),
