@@ -113,7 +113,7 @@ class LoadDefaultPolicyTests(unittest.TestCase):
             "opencode-go": "beam-free",
             "openrouter": "openrouter/free",
             "ollama-cloud": "deepseek-v4.1-flash",
-            "antigravity-gemini": "gemini-3.8-flash-low",
+            "antigravity-gemini": "gemini-4-hydrogen-low",
             "antigravity-claude-oss": "claude-sonnet-5-5-medium",
             # #187 P4：default 為官方推薦、非退役的 gpt-6.1-sol
             "chatgpt-personal": "gpt-6.1-sol",
@@ -162,17 +162,15 @@ class LoadDefaultPolicyTests(unittest.TestCase):
         self.assertTrue(_covered(go, "big-pickle"))  # #149
         self.assertFalse(_covered(go, "kimi-k3"))  # 付費的 id
 
-    def test_antigravity兩管出廠27個字面模型id(self):
-        # #347 §5.1（修訂 3f）：antigravity 拆兩管，依 `agy models`（2026-11-28 原樣輸出）
-        # 分組：Gemini 系 20 個進 antigravity-gemini，Claude＋gpt-oss 7 個進 antigravity-claude-oss，
-        # 兩份清單合起來正好 27 個、不重疊。出廠政策只放字面 id（不含萬用字元）：錯字在
-        # resolve 就是 403，不會延到 agy。
+    def test_antigravity兩管出廠20個字面模型id(self):
+        # #347 §5.1（修訂 3f）：antigravity 拆兩管，依 `agy models` 分組。
+        # #386（2026-12-04 本人裁定）：3.8 Flash 三格、Argon 三格與 gpt-oss-120b-medium
+        # 已從 agy 消失，Gemini 管 20→14、claude 管 7→6，兩份清單合起來 20 個、不重疊。
+        # 出廠政策只放字面 id（不含萬用字元）：錯字在 resolve 就是 403，不會延到 agy。
         policy = load_policy(str(REPO_ROOT / "policy" / "default.json"))
         gemini_expected = (
-            "gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high",
             "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh",
             "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high",
-            "gemini-4-argon-low", "gemini-4-argon-medium", "gemini-4-argon-high",
             "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high",
             "gemini-4-hydrogen-xhigh",
             "gemini-pro-orchestrator", "gemini-pro-orchestrator-neon",
@@ -181,15 +179,14 @@ class LoadDefaultPolicyTests(unittest.TestCase):
         oss_expected = (
             "claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high",
             "claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high",
-            "gpt-oss-120b-medium",
         )
         gemini = policy.subscriptions["antigravity-gemini"]
         oss = policy.subscriptions["antigravity-claude-oss"]
         self.assertEqual(gemini.models_allow, gemini_expected)
         self.assertEqual(oss.models_allow, oss_expected)
-        self.assertEqual(len(gemini_expected) + len(oss_expected), 27)
+        self.assertEqual(len(gemini_expected) + len(oss_expected), 20)
         self.assertFalse(set(gemini_expected) & set(oss_expected))
-        self.assertEqual(gemini.models_default, "gemini-3.8-flash-low")
+        self.assertEqual(gemini.models_default, "gemini-4-hydrogen-low")
         self.assertEqual(oss.models_default, "claude-sonnet-5-5-medium")
         for sub, expected in ((gemini, gemini_expected), (oss, oss_expected)):
             self.assertEqual(sub.agents, ("agy",))
@@ -202,11 +199,15 @@ class LoadDefaultPolicyTests(unittest.TestCase):
                     self.assertNotIn("?", model_id)
         # 不在清單裡的（含前綴）都不被涵蓋；Gemini 管不放行 Claude／gpt-oss，反之亦然
         self.assertFalse(_covered(gemini, "gemini-9-fake"))
-        self.assertFalse(_covered(gemini, "google/gemini-3.8-flash-low"))
+        self.assertFalse(_covered(gemini, "google/gemini-4-hydrogen-low"))
         self.assertFalse(_covered(oss, "gpt-oss-120b"))
         self.assertFalse(_covered(gemini, "gpt-oss-120b-medium"))
-        self.assertFalse(_covered(oss, "gemini-3.8-flash-low"))
+        self.assertFalse(_covered(oss, "gemini-4-hydrogen-low"))
         self.assertFalse(_covered(gemini, "gemini-pro-orchestrator-g1-pro"))
+        # #386：已從 agy 消失的 id 即使不帶前綴也被拒（不再列在 allow）
+        self.assertFalse(_covered(gemini, "gemini-3.8-flash-low"))
+        self.assertFalse(_covered(gemini, "gemini-4-argon-medium"))
+        self.assertFalse(_covered(oss, "gpt-oss-120b-medium"))
 
     def test_roles不含舊id_antigravity(self):
         # #347 §5.1：#107 的「roles 不納入」已被 arch 與兩管補進 order 取代；舊 id 移除後不得殘留。

@@ -124,7 +124,7 @@ def test_http_role_authz(service, mode, agent_allowed, role_allowed, status, out
     finally:
         server.shutdown(); server.server_close(); thread.join()
 
-@pytest.mark.parametrize('role,public,real', [('impl',15,5),('qa',14,5),('rev',6,5),('arch',4,4)])
+@pytest.mark.parametrize('role,public,real', [('impl',14,4),('qa',13,4),('rev',7,6),('arch',4,4)])
 def test_data_role_matrix(service, role, public, real):
     slots = service._roles_provider().roles[role]
     from lgwd.policy import PRIVACY_LEVELS
@@ -476,7 +476,7 @@ def test_legacy_policy_results_and_no_cooldown_gate(service):
     assert r['meta']['cooldown']['until'] == '2026-10-11T01:00:00Z'
     r = service.resolve('agy','google')
     assert r['meta']['subscription'] == 'antigravity-gemini'
-    assert r['meta']['model'] == 'gemini-3.8-flash-low'
+    assert r['meta']['model'] == 'gemini-4-hydrogen-low'
     assert service.resolve('codex','openai',data='real')['meta']['subscription'] == 'chatgpt-personal'
     assert service.role_candidates('arch','codex')['role'] == 'arch'
     assert service.role_candidates('PMO','claude-code')['role'] == 'PMO'
