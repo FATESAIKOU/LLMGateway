@@ -1163,12 +1163,10 @@ class LocalLoginHttpTest(ServerCase):
 class FactoryAntigravityHttpTest(ServerCase):
     """#107 PR 2（tasks 3.1／3.2）：出廠政策的 agy 兩管經 HTTP 的端到端（#347 §5.1 拆兩管）。"""
 
-    # 每個 id 屬於哪一管（依 `agy models` 分組）；兩管合起來 27 個
+    # 每個 id 屬於哪一管（依 `agy models` 分組）；兩管合起來 20 個（#386 退出 3.8 Flash／Argon／gpt-oss）
     GEMINI_MODELS = (
-        "gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high",
         "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh",
         "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high",
-        "gemini-4-argon-low", "gemini-4-argon-medium", "gemini-4-argon-high",
         "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high",
         "gemini-4-hydrogen-xhigh",
         "gemini-pro-orchestrator", "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator-argon",
@@ -1176,7 +1174,6 @@ class FactoryAntigravityHttpTest(ServerCase):
     OSS_MODELS = (
         "claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high",
         "claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high",
-        "gpt-oss-120b-medium",
     )
 
     def setUp(self):
@@ -1200,7 +1197,7 @@ class FactoryAntigravityHttpTest(ServerCase):
     def json_of(self, payload):
         return json.loads(payload.decode())
 
-    def test_resolve27個模型id回200(self):
+    def test_resolve20個模型id回200(self):
         cases = [(m, "antigravity-gemini") for m in self.GEMINI_MODELS] + \
                 [(m, "antigravity-claude-oss") for m in self.OSS_MODELS]
         for model, sub in cases:
@@ -1225,11 +1222,12 @@ class FactoryAntigravityHttpTest(ServerCase):
         self.assertEqual(status, 200)
         data = self.json_of(payload)
         self.assertEqual(data["meta"]["subscription"], "antigravity-gemini")
-        self.assertEqual(data["meta"]["model"], "gemini-3.8-flash-low")
+        self.assertEqual(data["meta"]["model"], "gemini-4-hydrogen-low")
         self.assertEqual(data["env"], {})
 
     def test_model不在清單回403(self):
-        for model in ("gemini-9-fake", "google/gemini-3.8-flash-low"):
+        for model in ("gemini-9-fake", "google/gemini-4-hydrogen-low",
+                      "gemini-3.8-flash-low", "gemini-4-argon-medium", "gpt-oss-120b-medium"):
             with self.subTest(model=model):
                 status, payload = self.call(
                     "GET", "/v1/resolve?agent=agy&provider=google&model=" + model)
@@ -1243,7 +1241,7 @@ class FactoryAntigravityHttpTest(ServerCase):
         self.assertEqual(status, 200)
         items = {i["id"]: i for i in self.json_of(payload)["subscriptions"]}
         for sub, default, allow in (
-                ("antigravity-gemini", "gemini-3.8-flash-low", self.GEMINI_MODELS),
+                ("antigravity-gemini", "gemini-4-hydrogen-low", self.GEMINI_MODELS),
                 ("antigravity-claude-oss", "claude-sonnet-5-5-medium", self.OSS_MODELS)):
             with self.subTest(subscription=sub):
                 item = items[sub]

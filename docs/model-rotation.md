@@ -143,7 +143,7 @@
 
 ### ② agy（antigravity 可見模型；實際 allow 見 `policy/default.json`）
 
-**現況（2026-11-28）**：agy 分兩管——`antigravity-gemini`（Gemini 系：flash、neon、carbon、argon、hydrogen、orchestrator，共 20 個 id）與 `antigravity-claude-oss`（Claude Opus／Sonnet 5.5 共 6 個 id，加 `gpt-oss-120b-medium`），分組依 `agy models` 原樣輸出；兩管都是 `real`。`gemini-4-neon` 的 low／medium／high／xhigh 四格都已在 allow 內（先前只放 low）。下面的表與分數仍是當時的評估，不因分管而改。
+**現況（2026-11-28，歷史；3.8 Flash／Argon／gpt-oss 已於 2026-12-04 退出，見下）**：agy 分兩管——`antigravity-gemini`（Gemini 系：flash、neon、carbon、argon、hydrogen、orchestrator，共 20 個 id）與 `antigravity-claude-oss`（Claude Opus／Sonnet 5.5 共 6 個 id，加 `gpt-oss-120b-medium`），分組依 `agy models` 原樣輸出；兩管都是 `real`。`gemini-4-neon` 的 low／medium／high／xhigh 四格都已在 allow 內（先前只放 low）。下面的表與分數仍是當時的評估，不因分管而改。
 
 **現況（2026-12-04）**：本機 `agy models`（agy 1.5.13，讀取日期 2026-12-04）原樣輸出共 20 個 id，`gemini-3.8-flash-*`（3 個）、`gemini-4-argon-*`（3 個）與 `gpt-oss-120b-medium` 都已不列；Gemini 管從 20 個 id 降為 14 個，總數從 26 降為 20：
 
@@ -169,6 +169,8 @@ claude-sonnet-5-5-low	Claude Sonnet 5.5 (Low)
 claude-sonnet-5-5-medium	Claude Sonnet 5.5 (Medium)
 claude-sonnet-5-5-high	Claude Sonnet 5.5 (High)
 ```
+
+**2026-12-04 #386 輪換鏈（本人裁定）**：`policy/role-rotation.default.json` 的 rev 鏈在 `gemini-4-hydrogen-medium`（41）之後加入 `gemini-4-neon-low`（44，落在 review 區間 33–46）；arch 鏈維持 `gemini-4-hydrogen-high`；impl／qa 鏈原本的 agy 格（`gemini-3.8-flash-medium`）已移除，Neon 的 medium／high／xhigh 不進鏈。`policy/default.json` 的 Gemini 管 `models.default` 由 `gemini-3.8-flash-low` 改為 `gemini-4-hydrogen-low`（allow 內 effort 最低的一格）。
 
 **3.8 Flash／Argon 的退出（2026-12-04 查證）**：查不到官方退出公告原文——`agy changelog`（本機執行，2026-12-04）沒有 3.8 Flash 或 Argon 退出／移除的條目（只有 1.1.25 的「Added Gemini 3.8 Flash to the model catalog when connecting with a `GEMINI_API_KEY`」、1.4.3 的「Fixed Gemini 4 Argon not shown in `/model` and `--model`…」等加入／修正條目），antigravity.google 的 blog 與 `/docs/changelog` 也沒有。官方文件目前仍把兩者列為 Enterprise 專屬：`/docs/models` 的可用性表把 Gemini 4 Argon、Gemini 3.8 Flash 在 Free／Plus／Pro／Ultra 全標 ❌、Enterprise 標 ✅，`/docs/enterprise` 的支援模型表也列 `gemini-4-argon`、`gemini-3.8-flash`（皆 2026-12-04 讀取）。所以目前能確認的只有「本帳號（Pro 管線）的 `agy models` 不再列出、官方文件把它們降為 Enterprise 專屬」；沒有官方逐字公告說明何時、用什麼方式退出。**推論**（未驗）：consumer 方案不再提供，Enterprise 仍提供。
 
@@ -203,7 +205,7 @@ agy 可見但不放行（#217，2026-11-20）：下列在 agy 的模型清單裡
 
 - `gemini-4-neon` medium（55）、high（60）、xhigh（61）：分數高於期七三個區間（impl／qa 25–40、review 33–46、架構師 42–51；MyPMO#383 的輪換表定義，本 repo 只寫聯集 25–51）；只放行 low（44，落在 review 與架構師區間）。既有 allow 的 `gemini-4-hydrogen-xhigh`（54）、`claude-opus-5-5-high`（52）早於期七，這次沒有調整；本判準只用在新增。
 - `gemini-pro-orchestrator-neon`（Orchestrator (Neon)）、`gemini-pro-orchestrator-g1-pro`（Orchestrator (Argon)）：AA 無分數（`gemini-pro-orchestrator-neon` 的 AA 頁面 404、榜上沒有）；是組合管線而非單一模型，用量可能重複計算。官方 `agy changelog`（1.5.10 條）寫：Orchestrator 以 Carbon 或 Argon 規劃、交給 Gemini 4 Hydrogen (High) 執行，且只在 Gemini Enterprise／ADC 登入出現；官方 blog〈Gemini 4 Neon in Google Antigravity〉（2026-11-18，https://antigravity.google/blog/gemini-4-neon-in-google-antigravity ）寫 Orchestrator 現在支援 Neon 當 planner、Hydrogen 當 executor（官方 changelog 1.5.10 條只寫過 Carbon／Argon 規劃）。所以「組合管線」成立，結論仍是不放（AA 無分數、非單一模型、用量可能重複計算、不能指定 effort）。
-- `gpt-oss-120b-medium`：AA 上 `gpt-oss-120b` 為 High 4（沒有 medium 檔，2026-11-20 讀取），遠低於期七區間（下限 25），且不在輪換。
+- `gpt-oss-120b-medium`：AA 上 `gpt-oss-120b` 為 High 4（沒有 medium 檔，2026-11-20 讀取），遠低於期七區間（下限 25），且不在輪換。**已退出**（2026-12-04 起不在 `agy models`，也不再列於 allow）。
 
 ### ③ 免費（v5.0.1，官方）
 

@@ -468,9 +468,11 @@ list 的每一筆多 `usage` 與 `available_again_at`，resolve 的 `meta` 多�
 
 ### 5.9 沒有憑證的訂閱（`antigravity-gemini`／`antigravity-claude-oss`）的政策範例與限度
 
-`antigravity-gemini` 與 `antigravity-claude-oss` 是 agy（Antigravity CLI）用的兩管訂閱（依 `agy models` 分組：Gemini 系一管、Claude 與 gpt-oss 一管）：**沒有憑證**，agy 自己在 Mac 上用本機登入，Gateway 不代管、不匯出 OAuth 憑證。它們的 `kind` 是 `local-login`、`endpoint` 為 `null`，`agents` 只能剛好是 `["agy"]`；模型只走 resolve 的 `meta.model`（裸 id，不能帶 `agy/` 或 `google/` 前綴）。兩管的 `privacy` 為 `real`（本人 2026-11-28 核准）。
+`antigravity-gemini` 與 `antigravity-claude-oss` 是 agy（Antigravity CLI）用的兩管訂閱（依 `agy models` 分組：Gemini 系一管、Claude 一管）：**沒有憑證**，agy 自己在 Mac 上用本機登入，Gateway 不代管、不匯出 OAuth 憑證。它們的 `kind` 是 `local-login`、`endpoint` 為 `null`，`agents` 只能剛好是 `["agy"]`；模型只走 resolve 的 `meta.model`（裸 id，不能帶 `agy/` 或 `google/` 前綴）。兩管的 `privacy` 為 `real`（本人 2026-11-28 核准）。
 
-政策檔的一筆範例如下（Gemini 管；只有 id，不含任何憑證；Claude 管的寫法相同，`allow` 改為 `claude-*` 與 `gpt-oss-120b-medium` 七個 id，`default` 為 `claude-sonnet-5-5-medium`）：
+2026-12-04（#386）起 `gemini-3.8-flash-*`、`gemini-4-argon-*` 與 `gpt-oss-120b-medium` 已不在 `agy models`，也從 `allow` 移除（Gemini 管 14 個、Claude 管 6 個）。
+
+政策檔的一筆範例如下（Gemini 管；只有 id，不含任何憑證；Claude 管的寫法相同，`allow` 改為 `claude-*` 六個 id，`default` 為 `claude-sonnet-5-5-medium`）：
 
 ```json
 "antigravity-gemini": {
@@ -479,9 +481,6 @@ list 的每一筆多 `usage` 與 `available_again_at`，resolve 的 `meta` 多�
   "agents": ["agy"],
   "models": {
     "allow": [
-      "gemini-3.8-flash-low",
-      "gemini-3.8-flash-medium",
-      "gemini-3.8-flash-high",
       "gemini-4-neon-low",
       "gemini-4-neon-medium",
       "gemini-4-neon-high",
@@ -489,9 +488,6 @@ list 的每一筆多 `usage` 與 `available_again_at`，resolve 的 `meta` 多�
       "gemini-4-carbon-low",
       "gemini-4-carbon-medium",
       "gemini-4-carbon-high",
-      "gemini-4-argon-low",
-      "gemini-4-argon-medium",
-      "gemini-4-argon-high",
       "gemini-4-hydrogen-low",
       "gemini-4-hydrogen-medium",
       "gemini-4-hydrogen-high",
@@ -500,7 +496,7 @@ list 的每一筆多 `usage` 與 `available_again_at`，resolve 的 `meta` 多�
       "gemini-pro-orchestrator-neon",
       "gemini-pro-orchestrator-argon"
     ],
-    "default": "gemini-3.8-flash-low"
+    "default": "gemini-4-hydrogen-low"
   }
 }
 ```

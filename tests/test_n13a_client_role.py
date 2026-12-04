@@ -22,7 +22,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from lgw.client import Client  # noqa: E402
 
 SKIPPED = [
-    {"slot": 1, "subscription": "antigravity-gemini", "model": "gemini-3.8-flash-low",
+    {"slot": 1, "subscription": "antigravity-gemini", "model": "gemini-4-neon-low",
      "reason": "usage_exhausted", "until": "2026-12-04T08:00:00Z"},
     {"slot": 2, "subscription": "opencode-zen", "model": "big-pickle",
      "reason": "excluded", "until": None},

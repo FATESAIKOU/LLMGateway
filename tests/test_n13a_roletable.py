@@ -1,4 +1,5 @@
 import copy
+import fnmatch
 import hashlib
 import json
 from pathlib import Path
@@ -12,8 +13,43 @@ RAW = (ROOT / 'policy/role-rotation.default.json').read_bytes()
 
 def test_appendix_and_sha():
     table = parse(RAW, POLICY)
-    assert {k:len(v) for k,v in table.roles.items()} == {'impl':15,'qa':14,'rev':6,'arch':4}
+    assert {k:len(v) for k,v in table.roles.items()} == {'impl':14,'qa':13,'rev':7,'arch':4}
     assert table.table_sha == hashlib.sha256(RAW).hexdigest()[:12]
+
+
+# ---- #386（2026-12-04 本人裁定）：3.8 Flash／Argon／gpt-oss 退出、Neon low 進 review ----
+
+def test_386_rev鏈含neon_low且排在hydrogen_medium之後():
+    table = parse(RAW, POLICY)
+    models = [s.model for s in table.roles['rev']]
+    assert 'gemini-4-neon-low' in models
+    assert models.count('gemini-4-neon-low') == 1
+    assert models.index('gemini-4-hydrogen-medium') < models.index('gemini-4-neon-low')
+    neon = next(s for s in table.roles['rev'] if s.model == 'gemini-4-neon-low')
+    assert (neon.agent, neon.subscription, neon.tier, neon.family) == (
+        'agy', 'antigravity-gemini', 'normal', 'google')
+    assert neon.effort is None   # agy 的 effort 走 id 後綴，欄位必須是 null
+
+
+def test_386_impl與qa鏈不含已退出的模型():
+    table = parse(RAW, POLICY)
+    for role in ('impl', 'qa'):
+        models = [s.model for s in table.roles[role]]
+        assert not [m for m in models if m.startswith('gemini-3.8-flash')], role
+        assert not [m for m in models if m.startswith('gemini-4-argon')], role
+        assert 'gpt-oss-120b-medium' not in models, role
+
+
+def test_386每條鏈的模型都被對應訂閱的allow涵蓋():
+    # load_valid 已逐格檢查 allow 涵蓋、agent 與 privacy；這裡再直接對照一次，
+    # 讓 default.json 的 allow 被改壞時不只依賴 roletable 的內部檢查。
+    table = load_valid(ROOT / 'policy/role-rotation.default.json', POLICY)
+    assert table is not None
+    for role, slots in table.roles.items():
+        for slot in slots:
+            sub = POLICY.subscriptions[slot.subscription]
+            assert any(fnmatch.fnmatchcase(slot.model, pattern)
+                       for pattern in sub.models_allow), (role, slot.model)
 
 @pytest.mark.parametrize('change', ['extra_role','family','tier','wildcard','prefix','effort','order','duplicate','flag','schema'])
 def test_invalid_table(change):

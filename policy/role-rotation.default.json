@@ -12,7 +12,6 @@
       {"agent": "opencode", "subscription": "opencode-zen", "model": "nemotron-3.5-lightning-free", "effort": null, "tier": "free", "family": "nvidia", "short_only": true, "unscored": true},
       {"agent": "opencode", "subscription": "openrouter", "model": "particle-ai/particle-1:free", "effort": null, "tier": "free", "family": "particle-ai", "short_only": true, "unscored": true},
       {"agent": "opencode", "subscription": "openrouter", "model": "recursive/flint-v1.0:free", "effort": null, "tier": "free", "family": "recursive", "short_only": true, "unscored": true},
-      {"agent": "agy", "subscription": "antigravity-gemini", "model": "gemini-3.8-flash-medium", "effort": null, "tier": "low", "family": "google"},
       {"agent": "agy", "subscription": "antigravity-claude-oss", "model": "claude-sonnet-5-5-medium", "effort": null, "tier": "normal", "family": "anthropic"},
       {"agent": "codex", "subscription": "chatgpt-personal", "model": "gpt-6.1-terra", "effort": "medium", "tier": "low", "family": "openai"},
       {"agent": "opencode", "subscription": "ollama-cloud", "model": "deepseek-v4.1-flash", "effort": "max", "tier": "low", "family": "deepseek"},
@@ -28,7 +27,6 @@
       {"agent": "opencode", "subscription": "opencode-zen", "model": "nemotron-3.5-super-vl-free", "effort": null, "tier": "free", "family": "nvidia", "short_only": true, "unscored": true},
       {"agent": "opencode", "subscription": "openrouter", "model": "particle-ai/particle-1:free", "effort": null, "tier": "free", "family": "particle-ai", "short_only": true, "unscored": true},
       {"agent": "opencode", "subscription": "openrouter", "model": "recursive/flint-v1.0:free", "effort": null, "tier": "free", "family": "recursive", "short_only": true, "unscored": true},
-      {"agent": "agy", "subscription": "antigravity-gemini", "model": "gemini-3.8-flash-medium", "effort": null, "tier": "low", "family": "google"},
       {"agent": "agy", "subscription": "antigravity-claude-oss", "model": "claude-sonnet-5-5-medium", "effort": null, "tier": "normal", "family": "anthropic"},
       {"agent": "codex", "subscription": "chatgpt-personal", "model": "gpt-6.1-terra", "effort": "medium", "tier": "low", "family": "openai"},
       {"agent": "opencode", "subscription": "ollama-cloud", "model": "deepseek-v4.1-flash", "effort": "max", "tier": "low", "family": "deepseek"},
@@ -37,6 +35,7 @@
     "rev": [
       {"agent": "opencode", "subscription": "opencode-zen", "model": "deepseek-v4.1-flash-free", "effort": null, "tier": "free", "family": "deepseek"},
       {"agent": "agy", "subscription": "antigravity-gemini", "model": "gemini-4-hydrogen-medium", "effort": null, "tier": "normal", "family": "google"},
+      {"agent": "agy", "subscription": "antigravity-gemini", "model": "gemini-4-neon-low", "effort": null, "tier": "normal", "family": "google"},
       {"agent": "agy", "subscription": "antigravity-claude-oss", "model": "claude-sonnet-5-5-high", "effort": null, "tier": "normal", "family": "anthropic"},
       {"agent": "codex", "subscription": "chatgpt-personal", "model": "gpt-6.1-terra", "effort": "medium", "tier": "low", "family": "openai"},
       {"agent": "opencode", "subscription": "ollama-cloud", "model": "deepseek-v4.1-flash", "effort": "max", "tier": "low", "family": "deepseek"},

@@ -217,7 +217,7 @@ class JsonSchemaTest(RegistryCase):
             "opencode-go": "beam-free",
             "openrouter": "openrouter/free",
             "ollama-cloud": "deepseek-v4.1-flash",
-            "antigravity-gemini": "gemini-3.8-flash-low",
+            "antigravity-gemini": "gemini-4-hydrogen-low",
             "antigravity-claude-oss": "claude-sonnet-5-5-medium",
             # #187 P4：Codex 的個人訂閱（default 走官方推薦、非退役的 gpt-6.1-sol）
             "chatgpt-personal": "gpt-6.1-sol",
@@ -505,10 +505,8 @@ class FactoryAntigravityTest(RegistryCase):
     """#107 PR 2（tasks 3.1／3.2）：出廠政策裡真的有 agy 兩管的端到端（#347 §5.1 拆兩管）。"""
 
     GEMINI_MODELS = (
-        "gemini-3.8-flash-low", "gemini-3.8-flash-medium", "gemini-3.8-flash-high",
         "gemini-4-neon-low", "gemini-4-neon-medium", "gemini-4-neon-high", "gemini-4-neon-xhigh",
         "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high",
-        "gemini-4-argon-low", "gemini-4-argon-medium", "gemini-4-argon-high",
         "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high",
         "gemini-4-hydrogen-xhigh",
         "gemini-pro-orchestrator", "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator-argon",
@@ -516,10 +514,9 @@ class FactoryAntigravityTest(RegistryCase):
     OSS_MODELS = (
         "claude-opus-5-5-low", "claude-opus-5-5-medium", "claude-opus-5-5-high",
         "claude-sonnet-5-5-low", "claude-sonnet-5-5-medium", "claude-sonnet-5-5-high",
-        "gpt-oss-120b-medium",
     )
 
-    def test_resolve27個模型id都回200且env空(self):
+    def test_resolve20個模型id都回200且env空(self):
         cases = [(m, "antigravity-gemini") for m in self.GEMINI_MODELS] + \
                 [(m, "antigravity-claude-oss") for m in self.OSS_MODELS]
         for model, sub in cases:
@@ -539,24 +536,25 @@ class FactoryAntigravityTest(RegistryCase):
     def test_resolve不帶model回政策預設(self):
         payload = self.resolve("agy", "google")
         self.assertEqual(payload["meta"]["subscription"], "antigravity-gemini")
-        self.assertEqual(payload["meta"]["model"], "gemini-3.8-flash-low")
+        self.assertEqual(payload["meta"]["model"], "gemini-4-hydrogen-low")
         self.assertEqual(payload["env"], {})
 
     def test_舊路徑agy缺model釘住gemini管(self):
         # PM 裁定：claude-oss priority 36、gemini 35；舊路徑 resolve?agent=agy&provider=google
-        # 不帶 model 必須落到 gemini 管的 gemini-3.8-flash-low（不因兩管並存而換管）
+        # 不帶 model 必須落到 gemini 管的預設（#386 起 gemini-4-hydrogen-low；不因兩管並存而換管）
         priorities = {s.name: s.priority for s in load_policy(POLICY_PATH).subscriptions.values()
                       if s.name.startswith("antigravity")}
         self.assertEqual(priorities, {"antigravity-gemini": 35, "antigravity-claude-oss": 36})
         payload = self.resolve("agy", "google")
         self.assertEqual(payload["meta"]["subscription"], "antigravity-gemini")
-        self.assertEqual(payload["meta"]["model"], "gemini-3.8-flash-low")
+        self.assertEqual(payload["meta"]["model"], "gemini-4-hydrogen-low")
         self.assertEqual(payload["env"], {})
 
     def test_model不在清單回403(self):
-        for model in ("gemini-9-fake", "google/gemini-3.8-flash-low",
-                      "gpt-oss-120b", "gemini-pro-orchestrator-g1-pro",
-                      "claude-haiku-5-5"):
+        for model in ("gemini-9-fake", "google/gemini-4-hydrogen-low",
+                      "gemini-3.8-flash-low", "gemini-4-argon-medium",
+                      "gpt-oss-120b", "gpt-oss-120b-medium",
+                      "gemini-pro-orchestrator-g1-pro", "claude-haiku-5-5"):
             with self.subTest(model=model):
                 self.assert_api_error(
                     403, "model_not_allowed", self.resolve, "agy", "google", model)
@@ -564,7 +562,7 @@ class FactoryAntigravityTest(RegistryCase):
     def test_list的available與usage(self):
         items = _by_id(self.list_items())
         for sub, default, allow in (
-                ("antigravity-gemini", "gemini-3.8-flash-low", self.GEMINI_MODELS),
+                ("antigravity-gemini", "gemini-4-hydrogen-low", self.GEMINI_MODELS),
                 ("antigravity-claude-oss", "claude-sonnet-5-5-medium", self.OSS_MODELS)):
             with self.subTest(subscription=sub):
                 item = items[sub]
@@ -3135,19 +3133,13 @@ _PRE_PR1_SNAPSHOT = {'list': [{'agents': ['opencode'],
            'id': 'antigravity-gemini',
            'kind': 'local-login',
            'model_cooldowns': {},
-           'models': {'allow': ['gemini-3.8-flash-low',
-                                'gemini-3.8-flash-medium',
-                                'gemini-3.8-flash-high',
-                                'gemini-4-neon-low',
+           'models': {'allow': ['gemini-4-neon-low',
                                 'gemini-4-neon-medium',
                                 'gemini-4-neon-high',
                                 'gemini-4-neon-xhigh',
                                 'gemini-4-carbon-low',
                                 'gemini-4-carbon-medium',
                                 'gemini-4-carbon-high',
-                                'gemini-4-argon-low',
-                                'gemini-4-argon-medium',
-                                'gemini-4-argon-high',
                                 'gemini-4-hydrogen-low',
                                 'gemini-4-hydrogen-medium',
                                 'gemini-4-hydrogen-high',
@@ -3155,7 +3147,7 @@ _PRE_PR1_SNAPSHOT = {'list': [{'agents': ['opencode'],
                                 'gemini-pro-orchestrator',
                                 'gemini-pro-orchestrator-neon',
                                 'gemini-pro-orchestrator-argon'],
-                      'default': 'gemini-3.8-flash-low'},
+                      'default': 'gemini-4-hydrogen-low'},
            'priority': 35,
            'provider': 'google',
            'schema': 1},
@@ -3172,8 +3164,7 @@ _PRE_PR1_SNAPSHOT = {'list': [{'agents': ['opencode'],
                                 'claude-opus-5-5-high',
                                 'claude-sonnet-5-5-low',
                                 'claude-sonnet-5-5-medium',
-                                'claude-sonnet-5-5-high',
-                                'gpt-oss-120b-medium'],
+                                'claude-sonnet-5-5-high'],
                       'default': 'claude-sonnet-5-5-medium'},
            'priority': 36,
            'provider': 'google',
