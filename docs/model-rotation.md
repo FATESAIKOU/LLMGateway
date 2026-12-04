@@ -96,7 +96,7 @@
 | `liquid/lfm-2.5-2.6b:free` | 共用 | 查不到 | 查不到 | 3（主觀） | 3（主觀） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 榜單前段未見，AI 判斷；2026-11-07 |
 | `liquid/lfm-3-1.7b:free` | 共用 | 查不到 | 查不到 | 3（主觀） | 3（主觀） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 榜單前段未見，AI 判斷；2026-11-07 |
 
-## AA Intelligence Index 分數對照（v5.0.1，讀取日期 2026-11-14；§② 的 gemini-4-neon 四列為 2026-11-20）
+## AA Intelligence Index 分數對照（v5.0.1，讀取日期 2026-11-14；§② 的 gemini-4-neon 四列為 2026-11-20，另於 2026-12-04 以 v5.0.2 重讀）
 
 - (a) 這些分數是 AA Intelligence Index **v5.0.1**（2026-11-14 讀取），與外部文件 MyPMO handbook/model-rotation.md（v4.3.2 尺度，不在本 repo）不是同一把尺，兩邊數字不可直接比；
 - (b) 本節是 2026-11-14 的補充對照（gemini-4-neon 在 11-18 才上榜，那四列是 2026-11-20 讀取）；與上表同一模型的分數不同時，以本節為準，上表各列不改。
@@ -140,24 +140,51 @@
 
 **現況（2026-11-28）**：agy 分兩管——`antigravity-gemini`（Gemini 系：flash、neon、carbon、argon、hydrogen、orchestrator，共 20 個 id）與 `antigravity-claude-oss`（Claude Opus／Sonnet 5.5 共 6 個 id，加 `gpt-oss-120b-medium`），分組依 `agy models` 原樣輸出；兩管都是 `real`。`gemini-4-neon` 的 low／medium／high／xhigh 四格都已在 allow 內（先前只放 low）。下面的表與分數仍是當時的評估，不因分管而改。
 
-**額度**：官方 `agy` 的 `/usage` 文件（https://antigravity.google/docs/cli/commands/usage/ ，2026-11-20 讀取）寫「Gemini models」等同一模型組共用一個週上限與一個 5 小時上限；本人 2026-11-20 提醒（MyPMO#451）`gemini-4-neon` 吃 agy「Gemini models」那一管額度，與 `gemini-3.8-flash` 共用同一管。官方沒有逐字點名 Neon 屬於「Gemini models」組，這一步來自本人提醒。**推論**（未驗）：同管用盡時上游會同時拒絕這兩支；Gateway 的冷卻是逐模型登錄的（`openspec/specs/subscription-cooldown`），一支撞 429 不會讓另一支自動顯示冷卻，派工要自己避開。所以把 neon-low 排進 review／架構師來源時，會與 flash 的其他用途搶同一份額度，不要把它當成獨立額度來源。
+**現況（2026-12-04）**：本機 `agy models`（agy 1.5.13，讀取日期 2026-12-04）原樣輸出共 20 個 id，`gemini-3.8-flash-*`（3 個）、`gemini-4-argon-*`（3 個）與 `gpt-oss-120b-medium` 都已不列；Gemini 管從 20 個 id 降為 14 個，總數從 26 降為 20：
+
+```
+gemini-4-neon-high	Gemini 4 Neon (High)
+gemini-4-neon-xhigh	Gemini 4 Neon (XHigh)
+gemini-4-neon-medium	Gemini 4 Neon (Medium)
+gemini-4-neon-low	Gemini 4 Neon (Low)
+gemini-4-carbon-medium	Gemini 4 Carbon (Medium)
+gemini-4-carbon-high	Gemini 4 Carbon (High)
+gemini-4-carbon-low	Gemini 4 Carbon (Low)
+gemini-4-hydrogen-high	Gemini 4 Hydrogen (High)
+gemini-4-hydrogen-xhigh	Gemini 4 Hydrogen (XHigh)
+gemini-4-hydrogen-medium	Gemini 4 Hydrogen (Medium)
+gemini-4-hydrogen-low	Gemini 4 Hydrogen (Low)
+gemini-pro-orchestrator-neon	Orchestrator (Neon)
+gemini-pro-orchestrator	Orchestrator (Carbon)
+gemini-pro-orchestrator-argon	Orchestrator (Argon)
+claude-opus-5-5-low	Claude Opus 5.5 (Low)
+claude-opus-5-5-medium	Claude Opus 5.5 (Medium)
+claude-opus-5-5-high	Claude Opus 5.5 (High)
+claude-sonnet-5-5-low	Claude Sonnet 5.5 (Low)
+claude-sonnet-5-5-medium	Claude Sonnet 5.5 (Medium)
+claude-sonnet-5-5-high	Claude Sonnet 5.5 (High)
+```
+
+**3.8 Flash／Argon 的退出（2026-12-04 查證）**：查不到官方退出公告原文——`agy changelog`（本機執行，2026-12-04）沒有 3.8 Flash 或 Argon 退出／移除的條目（只有 1.1.25 的「Added Gemini 3.8 Flash to the model catalog when connecting with a `GEMINI_API_KEY`」、1.4.3 的「Fixed Gemini 4 Argon not shown in `/model` and `--model`…」等加入／修正條目），antigravity.google 的 blog 與 `/docs/changelog` 也沒有。官方文件目前仍把兩者列為 Enterprise 專屬：`/docs/models` 的可用性表把 Gemini 4 Argon、Gemini 3.8 Flash 在 Free／Plus／Pro／Ultra 全標 ❌、Enterprise 標 ✅，`/docs/enterprise` 的支援模型表也列 `gemini-4-argon`、`gemini-3.8-flash`（皆 2026-12-04 讀取）。所以目前能確認的只有「本帳號（Pro 管線）的 `agy models` 不再列出、官方文件把它們降為 Enterprise 專屬」；沒有官方逐字公告說明何時、用什麼方式退出。**推論**（未驗）：consumer 方案不再提供，Enterprise 仍提供。
+
+**額度**：官方 `agy` 的 `/usage` 文件（https://antigravity.google/docs/cli/commands/usage/ ，2026-12-04 讀取）寫「Model quotas: Your remaining quota for each model group, such as Gemini models (Gemini Flash and Gemini Pro) and Claude and GPT models. The models in a group share a weekly limit and a five-hour limit.」；`/docs/plans`（2026-12-04 讀取）寫 paid Google AI Pro「Access to frontier Gemini models—including Gemini 4 Neon, Gemini 4 Carbon, and Gemini 4 Hydrogen—within your shared Gemini quota」，`/docs/models` 也寫 Gemini 4 Carbon「is included on paid Google AI Pro plans … within the shared Gemini quota」。**2026-12-04 更新**：本節 2026-11-28 版曾寫「官方沒有逐字點名 Neon 屬於『Gemini models』組」，現在 `/docs/plans` 已逐字把 Neon 列進 shared Gemini quota，所以「Neon 吃 Gemini 這一管、與 flash 共用同一個週上限與 5 小時上限」已有官方逐字依據，不再只靠本人提醒（MyPMO#451）。**推論**（未驗）：同管用盡時上游會同時拒絕這些模型；Gateway 的冷卻是逐模型登錄的（`openspec/specs/subscription-cooldown`），一支撞 429 不會讓另一支自動顯示冷卻，派工要自己避開。把 neon 排進 review／架構師來源時，會與同管其他用途（含 carbon、hydrogen）搶同一份額度，不要把它當成獨立額度來源。
 
 | 模型 | effort | AA 分數 | 來源 URL＋日期 | 官方／推估 |
 |---|---|---|---|---|
-| `gemini-3.8-flash` | low | 23 | https://artificialanalysis.ai/models/gemini-3-8-flash；2026-11-14 | 官方數字 |
-| `gemini-3.8-flash` | medium | 30 | https://artificialanalysis.ai/models/gemini-3-8-flash；2026-11-14 | 官方數字 |
-| `gemini-3.8-flash` | high | 31 | https://artificialanalysis.ai/models/gemini-3-8-flash；2026-11-14 | 官方數字 |
+| `gemini-3.8-flash` | low | 23 | https://artificialanalysis.ai/models/gemini-3-8-flash；2026-11-14 | 官方數字；已退出（見 §② 現況 2026-12-04） |
+| `gemini-3.8-flash` | medium | 30 | https://artificialanalysis.ai/models/gemini-3-8-flash；2026-11-14 | 官方數字；已退出（見 §② 現況 2026-12-04） |
+| `gemini-3.8-flash` | high | 31 | https://artificialanalysis.ai/models/gemini-3-8-flash；2026-11-14 | 官方數字；已退出（見 §② 現況 2026-12-04） |
 | `gemini-4-hydrogen` | low | 27 | https://artificialanalysis.ai/models/gemini-4-hydrogen；2026-11-14 | 官方數字 |
 | `gemini-4-hydrogen` | medium | 41 | https://artificialanalysis.ai/models/gemini-4-hydrogen；2026-11-14 | 官方數字 |
 | `gemini-4-hydrogen` | high | 51 | https://artificialanalysis.ai/models/gemini-4-hydrogen；2026-11-14 | 官方數字 |
 | `gemini-4-hydrogen` | xhigh | 54 | https://artificialanalysis.ai/models/gemini-4-hydrogen；2026-11-14 | 官方數字 |
-| `gemini-4-argon` | low | 查不到 | https://artificialanalysis.ai/models/gemini-4-argon；2026-11-14 | 查不到（官方未測） |
-| `gemini-4-argon` | medium | 48 | https://artificialanalysis.ai/models/gemini-4-argon；2026-11-14 | 官方數字 |
-| `gemini-4-argon` | high | 50 | https://artificialanalysis.ai/models/gemini-4-argon；2026-11-14 | 官方數字 |
-| `gemini-4-neon` | low | 44 | https://artificialanalysis.ai/models/gemini-4-neon；2026-11-20 | 官方數字（AA Intelligence Index v5.0.1）；額度與 flash 同管（見本節開頭） |
-| `gemini-4-neon` | medium | 55 | https://artificialanalysis.ai/models/gemini-4-neon；2026-11-20 | 官方數字（AA Intelligence Index v5.0.1）；額度與 flash 同管（見本節開頭） |
-| `gemini-4-neon` | high | 60 | https://artificialanalysis.ai/models/gemini-4-neon；2026-11-20 | 官方數字（AA Intelligence Index v5.0.1）；額度與 flash 同管（見本節開頭） |
-| `gemini-4-neon` | xhigh | 61 | https://artificialanalysis.ai/models/gemini-4-neon；2026-11-20 | 官方數字（AA Intelligence Index v5.0.1）；額度與 flash 同管（見本節開頭） |
+| `gemini-4-argon` | low | 查不到 | https://artificialanalysis.ai/models/gemini-4-argon；2026-11-14 | 查不到（官方未測）；已退出（見 §② 現況 2026-12-04） |
+| `gemini-4-argon` | medium | 48 | https://artificialanalysis.ai/models/gemini-4-argon；2026-11-14 | 官方數字；已退出（見 §② 現況 2026-12-04） |
+| `gemini-4-argon` | high | 50 | https://artificialanalysis.ai/models/gemini-4-argon；2026-11-14 | 官方數字；已退出（見 §② 現況 2026-12-04） |
+| `gemini-4-neon` | low | 44 | https://artificialanalysis.ai/models/gemini-4-neon；2026-11-20 | 官方數字（AA Intelligence Index v5.0.1）；額度與 flash 同管（見本節開頭）；2026-12-04 於 v5.0.2 同值 |
+| `gemini-4-neon` | medium | 55 | https://artificialanalysis.ai/models/gemini-4-neon；2026-11-20 | 官方數字（AA Intelligence Index v5.0.1）；額度與 flash 同管（見本節開頭）；2026-12-04 於 v5.0.2 同值 |
+| `gemini-4-neon` | high | 60 | https://artificialanalysis.ai/models/gemini-4-neon；2026-11-20 | 官方數字（AA Intelligence Index v5.0.1）；額度與 flash 同管（見本節開頭）；2026-12-04 於 v5.0.2 同值 |
+| `gemini-4-neon` | xhigh | 61 | https://artificialanalysis.ai/models/gemini-4-neon；2026-11-20 | 官方數字（AA Intelligence Index v5.0.1）；額度與 flash 同管（見本節開頭）；2026-12-04 於 v5.0.2 為 62（差 1） |
 | `claude-sonnet-5-5` | low | 26 | https://artificialanalysis.ai/models/claude-sonnet-5-5；2026-11-14 | 官方數字 |
 | `claude-sonnet-5-5` | medium | 31 | https://artificialanalysis.ai/models/claude-sonnet-5-5；2026-11-14 | 官方數字 |
 | `claude-sonnet-5-5` | high | 42 | https://artificialanalysis.ai/models/claude-sonnet-5-5；2026-11-14 | 官方數字 |
@@ -167,7 +194,7 @@
 
 註：外部文件 MyPMO handbook/model-rotation.md（v4.3.2 尺度，不在本 repo）曾標記 hydrogen medium「≈45（推估）」、argon medium「≈44（推估）」，AA 目前官方值為 41／48。另 Claude 系列在 AA 另有較高檔位（`claude-sonnet-5-5` Xhigh 50、Max 55；`claude-opus-5-5` Xhigh 57、Max 59），Antigravity 政策未列此 effort。
 
-agy 可見但不放行（#217，2026-11-20）：下列在 agy 的模型清單裡看得到（orchestrator 兩個是 agy 1.5.13 在 PMO 帳號的清單，帳號／版本條件見下），但**不在** `policy/default.json` 的 allow，resolve 會 403，不進輪換。
+agy 可見但不放行（#217，2026-11-20）：下列在 agy 的模型清單裡看得到（orchestrator 兩個是 agy 1.5.13 在 PMO 帳號的清單，帳號／版本條件見下），但**不在** `policy/default.json` 的 allow，resolve 會 403，不進輪換。**2026-12-04 補記**：`gpt-oss-120b-medium` 已不在 `agy models`（見本節開頭現況）；`gemini-4-neon` 的 medium／high／xhigh 自 2026-11-28 起已在 allow 內，下面第一條保留為 #217 當時的判斷紀錄。
 
 - `gemini-4-neon` medium（55）、high（60）、xhigh（61）：分數高於期七三個區間（impl／qa 25–40、review 33–46、架構師 42–51；MyPMO#383 的輪換表定義，本 repo 只寫聯集 25–51）；只放行 low（44，落在 review 與架構師區間）。既有 allow 的 `gemini-4-hydrogen-xhigh`（54）、`claude-opus-5-5-high`（52）早於期七，這次沒有調整；本判準只用在新增。
 - `gemini-pro-orchestrator-neon`（Orchestrator (Neon)）、`gemini-pro-orchestrator-g1-pro`（Orchestrator (Argon)）：AA 無分數（`gemini-pro-orchestrator-neon` 的 AA 頁面 404、榜上沒有）；是組合管線而非單一模型，用量可能重複計算。官方 `agy changelog`（1.5.10 條）寫：Orchestrator 以 Carbon 或 Argon 規劃、交給 Gemini 4 Hydrogen (High) 執行，且只在 Gemini Enterprise／ADC 登入出現；官方 blog〈Gemini 4 Neon in Google Antigravity〉（2026-11-18，https://antigravity.google/blog/gemini-4-neon-in-google-antigravity ）寫 Orchestrator 現在支援 Neon 當 planner、Hydrogen 當 executor（官方 changelog 1.5.10 條只寫過 Carbon／Argon 規劃）。所以「組合管線」成立，結論仍是不放（AA 無分數、非單一模型、用量可能重複計算、不能指定 effort）。
