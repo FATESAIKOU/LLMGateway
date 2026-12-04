@@ -124,7 +124,7 @@ def test_http_role_authz(service, mode, agent_allowed, role_allowed, status, out
     finally:
         server.shutdown(); server.server_close(); thread.join()
 
-@pytest.mark.parametrize('role,public,real', [('impl',14,4),('qa',13,4),('rev',7,6),('arch',4,4)])
+@pytest.mark.parametrize('role,public,real', [('impl',12,4),('qa',11,4),('rev',7,6),('arch',4,4)])
 def test_data_role_matrix(service, role, public, real):
     slots = service._roles_provider().roles[role]
     from lgwd.policy import PRIVACY_LEVELS

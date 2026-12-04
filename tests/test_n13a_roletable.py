@@ -13,7 +13,7 @@ RAW = (ROOT / 'policy/role-rotation.default.json').read_bytes()
 
 def test_appendix_and_sha():
     table = parse(RAW, POLICY)
-    assert {k:len(v) for k,v in table.roles.items()} == {'impl':14,'qa':13,'rev':7,'arch':4}
+    assert {k:len(v) for k,v in table.roles.items()} == {'impl':12,'qa':11,'rev':7,'arch':4}
     assert table.table_sha == hashlib.sha256(RAW).hexdigest()[:12]
 
 
@@ -50,6 +50,30 @@ def test_386每條鏈的模型都被對應訂閱的allow涵蓋():
             sub = POLICY.subscriptions[slot.subscription]
             assert any(fnmatch.fnmatchcase(slot.model, pattern)
                        for pattern in sub.models_allow), (role, slot.model)
+
+
+# ---- #388（2026-12-04）：impl／qa 鏈刪 3 格已退出的免費模型、flint-v1.0 換 v1.1 ----
+
+def test_388_impl與qa鏈不含已退出的免費模型():
+    table = parse(RAW, POLICY)
+    gone = ('glm-5.3-flash-free', 'tidepool-alpha-free', 'recursive/flint-v1.0:free')
+    for role in ('impl', 'qa'):
+        models = [s.model for s in table.roles[role]]
+        for model in gone:
+            assert model not in models, (role, model)
+
+
+def test_388_impl與qa鏈含flint_v1_1且排在particle_1之後():
+    table = parse(RAW, POLICY)
+    for role in ('impl', 'qa'):
+        models = [s.model for s in table.roles[role]]
+        assert models.count('recursive/flint-v1.1:free') == 1, role
+        assert models.index('particle-ai/particle-1:free') < models.index('recursive/flint-v1.1:free'), role
+        slot = next(s for s in table.roles[role] if s.model == 'recursive/flint-v1.1:free')
+        # 屬性照搬 v1.0
+        assert (slot.agent, slot.subscription, slot.effort, slot.tier, slot.family) == (
+            'opencode', 'openrouter', None, 'free', 'recursive')
+        assert slot.short_only is True and slot.unscored is True
 
 @pytest.mark.parametrize('change', ['extra_role','family','tier','wildcard','prefix','effort','order','duplicate','flag','schema'])
 def test_invalid_table(change):
