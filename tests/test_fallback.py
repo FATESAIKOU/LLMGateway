@@ -18,6 +18,7 @@ import traceback
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 
 import sys
 
@@ -542,6 +543,96 @@ class ChainIntegrationTests(unittest.TestCase):
         result = run(client, opener, data="public")
         self.assertTrue(result.ok, result)
         self.assertEqual([h.subscription for h in opener.calls], ["ollama-cloud"])
+
+
+class ClockAndArgumentHardeningTests(unittest.TestCase):
+    def test_naive_now_fn_rejected_before_any_network_call(self):
+        client = FakeClient([])
+        opener = Opener()
+        with self.assertRaises(TypeError):
+            run(client, opener, now_fn=lambda: datetime(2026, 12, 5, 12, 0, 0))
+        self.assertEqual(client.resolve_calls, [])
+        self.assertEqual(opener.calls, [])
+
+    def test_now_fn_raising_or_non_datetime_rejected_before_any_network_call(self):
+        def boom():
+            raise RuntimeError(CANARY)
+
+        for bad in (boom, lambda: "2026-12-05", lambda: None):
+            with self.subTest(now_fn=bad):
+                client = FakeClient([])
+                opener = Opener()
+                with self.assertRaises(TypeError) as ctx:
+                    run(client, opener, now_fn=bad)
+                self.assertNotIn(CANARY, repr(ctx.exception))
+                self.assertEqual(client.resolve_calls, [])
+                self.assertEqual(opener.calls, [])
+
+    def test_exclude_as_str_or_bytes_rejected_before_any_network_call(self):
+        for bad in ("A", b"A"):
+            with self.subTest(exclude=bad):
+                client = FakeClient([])
+                with self.assertRaises(TypeError):
+                    run(client, Opener(), exclude=bad)
+                self.assertEqual(client.resolve_calls, [])
+
+    def test_trail_at_is_request_time_in_utc_from_injected_clock(self):
+        local = timezone(timedelta(hours=8))
+        moment = datetime(2026, 12, 5, 17, 30, 0, tzinfo=local)  # 即 UTC 09:30
+        client = FakeClient([resolved("A"), resolved("B")])
+        result = run(client, Opener(OpenFailed("opencode", NORMAL_TEXT), OpenResult({})),
+                     now_fn=lambda: moment)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.trail[0]["at"], "2026-12-05T09:30:00Z")
+
+    def test_malformed_gateway_error_is_dropped(self):
+        for bad in ("Cooling", "x" * 41, "cooling\n", "no-candidate", "", None):
+            with self.subTest(gateway_error=bad):
+                client = FakeClient([conflict(bad)])
+                opener = Opener()
+                result = run(client, opener)
+                self.assertEqual(result.error, "exhausted_chain")
+                self.assertIsNone(result.gateway_error)
+                self.assertEqual(opener.calls, [])
+
+    def test_max_attempts_one_with_successful_open_is_not_reported_as_max_attempts(self):
+        client = FakeClient([resolved("A")])
+        result = run(client, Opener(OpenResult({"pid": 1})), max_attempts=1)
+        self.assertTrue(result.ok)
+        self.assertIsNone(result.error)
+        self.assertEqual(result.attempts, 1)
+        self.assertEqual(len(client.resolve_calls), 1)
+
+
+class ClassifyAndRegisterFailureTests(unittest.TestCase):
+    def test_classify_raising_with_canary_is_unknown_and_keeps_trying(self):
+        client = FakeClient([resolved("A", model="ma"), resolved("B")])
+        opener = Opener(OpenFailed("opencode", EXHAUSTED_TEXT), OpenResult({}))
+        with mock.patch("lgw.fallback.classify", side_effect=RuntimeError(CANARY)):
+            result = run(client, opener)
+        self.assertTrue(result.ok)
+        self.assertEqual(result.selected["subscription"], "B")
+        self.assertEqual(client.resolve_calls[1]["exclude"], ["A"])
+        self.assertEqual(result.trail[0]["kind"], "unknown")
+        self.assertEqual(result.trail[0]["exception"], "RuntimeError")
+        self.assertFalse(result.trail[0]["registered"])
+        self.assertEqual(client.cooldown_calls, [])
+        self.assertNotIn(CANARY, repr(result))
+        self.assertNotIn(CANARY, repr(result.trail))
+
+    def test_register_raising_with_canary_is_unknown_not_registered_and_keeps_trying(self):
+        client = FakeClient([resolved("A", model="ma"), resolved("B")])
+        opener = Opener(OpenFailed("opencode", EXHAUSTED_TEXT), OpenResult({}))
+        throttler = mock.Mock()
+        throttler.register.side_effect = RuntimeError(CANARY)
+        result = run(client, opener, throttler=throttler)
+        self.assertTrue(result.ok)
+        self.assertEqual(throttler.register.call_count, 1)
+        self.assertEqual(result.trail[0]["kind"], "unknown")
+        self.assertEqual(result.trail[0]["exception"], "RuntimeError")
+        self.assertFalse(result.trail[0]["registered"])
+        self.assertEqual(client.resolve_calls[1]["exclude"], ["A"])
+        self.assertNotIn(CANARY, repr(result))
 
 
 if __name__ == "__main__":

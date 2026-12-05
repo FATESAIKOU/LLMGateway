@@ -31,7 +31,8 @@ ERR_UNREACHABLE = "unreachable"
 ERR_OPENER_INVALID = "opener_invalid"
 
 #: Gateway 409 的原始錯誤碼只接受這種形狀（小寫英文與底線），其餘不保留。
-_GATEWAY_CODE = re.compile(r"^[a-z_]{1,40}$")
+#: 用 fullmatch：`$` 會放過結尾的換行。
+_GATEWAY_CODE = re.compile(r"[a-z_]{1,40}")
 
 #: 同一個程序內共用的節流器（盡力而為；跨 process 不保證去重）。
 _PROCESS_THROTTLER = CooldownThrottler()
@@ -136,8 +137,19 @@ def _json_ok(info) -> bool:
     return True
 
 
-def _trail_entry(attempt, sub, kind, cls, outcome, exc_name) -> dict:
-    entry = {"attempt": attempt, "subscription": sub, "kind": kind,
+def _aware_now(clock) -> datetime | None:
+    """呼叫注入的時鐘；拋例外或回傳非 aware datetime 時回 None（不讓例外外洩）。"""
+    try:
+        moment = clock()
+        if not isinstance(moment, datetime) or moment.utcoffset() is None:
+            return None
+    except Exception:
+        return None
+    return moment
+
+
+def _trail_entry(attempt, at, sub, kind, cls, outcome, exc_name) -> dict:
+    entry = {"attempt": attempt, "at": at, "subscription": sub, "kind": kind,
              "scope": cls.scope if cls is not None else None,
              "cooldown": None, "registered": False,
              "cooldown_error": None, "until": None, "exception": exc_name}
@@ -157,6 +169,8 @@ def open_with_fallback(client, role, task_length, opener, *, model=None, data=No
 
     無效參數（max_attempts 非正整數、max_ahead 非正 timedelta、task_length 缺）在任何
     網路呼叫前拒絕。throttler 預設是程序內共用的節流器；測試可注入新的。
+    now_fn 必須回傳 aware datetime 且不拋例外，否則在任何網路呼叫前 TypeError。
+    exclude 必須是 subscription 的 list（不接受 str）。
     """
     if task_length is None:
         raise TypeError("open_with_fallback 的 task_length 必填")
@@ -164,7 +178,11 @@ def open_with_fallback(client, role, task_length, opener, *, model=None, data=No
         raise ValueError("max_attempts 必須是正整數")
     if not isinstance(max_ahead, timedelta) or max_ahead <= timedelta(0):
         raise ValueError("max_ahead 必須是正的 timedelta")
+    if isinstance(exclude, (str, bytes)):
+        raise TypeError("exclude 必須是 subscription 的 list，不可是 str")
     clock = now_fn if now_fn is not None else _utc_now
+    if _aware_now(clock) is None:
+        raise TypeError("now_fn 必須回傳 aware datetime，且不可拋例外")
     throttle = throttler if throttler is not None else _PROCESS_THROTTLER
 
     excluded = list(exclude) if exclude else []
@@ -178,6 +196,31 @@ def open_with_fallback(client, role, task_length, opener, *, model=None, data=No
             ok=False, error=error, attempts=attempts,
             skipped=last_skipped if skipped is None else skipped,
             until=until, gateway_error=gateway_error, trail=tuple(trail))
+
+    def judge(selected, failure):
+        """分類並（必要時）登記冷卻，回傳 (kind, cls, exc_name, outcome)。
+
+        failure 是 (agent, text, exc_name)：OpenFailed 時 exc_name 為 None。
+        任何一步拋例外都視為 unknown：只留類別名稱，不登記。
+        """
+        agent, text, exc_name = failure
+        kind, cls, outcome, now = "unknown", None, None, None
+        if exc_name is None:
+            try:
+                now = clock()
+                cls = classify(agent, text, now=now)
+                kind = cls.kind
+            except Exception as exc:
+                kind, cls, exc_name = "unknown", None, type(exc).__name__
+        if kind in ("exhausted", "transient"):
+            try:
+                # 登記的 model 一律取 resolve 選中格（Gateway 原樣 id），不用 opener／caller 的值
+                outcome = throttle.register(
+                    client, selected["subscription"], cls, model=selected["model"],
+                    now=now, max_ahead=max_ahead)
+            except Exception as exc:
+                kind, cls, exc_name, outcome = "unknown", None, type(exc).__name__, None
+        return kind, cls, exc_name, outcome
 
     while True:
         if attempts >= max_attempts:
@@ -204,16 +247,13 @@ def open_with_fallback(client, role, task_length, opener, *, model=None, data=No
             handle = Handle(agent=selected["agent"], subscription=sub,
                             model=selected["model"], slot=selected["slot"], env=env)
             attempts += 1
+            at = _aware_now(clock)
             try:
                 out = opener(handle)
             except OpenFailed as exc:
-                now = clock()
-                text, agent = exc._text, exc.agent
-                cls = classify(agent, text, now=now)
-                kind, exc_name = cls.kind, None
+                failure = (exc.agent, exc._text, None)
             except Exception as exc:  # 只留類別名稱；不讀訊息、不接 traceback
-                kind, cls, exc_name = "unknown", None, type(exc).__name__
-                now = clock()
+                failure = (None, None, type(exc).__name__)
             else:
                 if not (isinstance(out, OpenResult) and _json_ok(out.info)):
                     return stop(ERR_OPENER_INVALID)
@@ -226,13 +266,9 @@ def open_with_fallback(client, role, task_length, opener, *, model=None, data=No
                     trail=tuple(trail),
                 )
 
-            outcome = None
-            if kind in ("exhausted", "transient"):
-                # 登記的 model 一律取 resolve 選中格（Gateway 原樣 id），不用 opener／caller 的值
-                outcome = throttle.register(
-                    client, sub, cls, model=selected["model"], now=now,
-                    max_ahead=max_ahead)
-            trail.append(_trail_entry(attempts, sub, kind, cls, outcome, exc_name))
+            # 在 except 之外分類與登記，避免新例外的 __context__ 串上 opener 的失敗
+            kind, cls, exc_name, outcome = judge(selected, failure)
+            trail.append(_trail_entry(attempts, _iso(at), sub, kind, cls, outcome, exc_name))
             # 本輪失敗（含 unknown、model scope）一律排除整把 subscription
             excluded.append(sub)
             continue
@@ -240,7 +276,7 @@ def open_with_fallback(client, role, task_length, opener, *, model=None, data=No
         if res.status == 409:
             skipped = res.data.get("skipped") if isinstance(res.data, dict) else None
             until = res.data.get("until") if isinstance(res.data, dict) else None
-            gateway_error = res.error if isinstance(res.error, str) and _GATEWAY_CODE.match(res.error) else None
+            gateway_error = res.error if isinstance(res.error, str) and _GATEWAY_CODE.fullmatch(res.error) else None
             return stop(ERR_EXHAUSTED,
                         skipped=skipped if isinstance(skipped, list) else [],
                         until=until if isinstance(until, str) else None,
