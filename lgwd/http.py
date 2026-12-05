@@ -282,18 +282,6 @@ def _route_params(route, query: str):
         return {}, exc
 
 
-def _retry_after_headers(exc: ApiError, now) -> tuple:
-    """409 且 body 有 ``until`` 時的 ``Retry-After``（秒＝ceil(until − now)，下限 1，上限 30 天）。
-
-    其他情況不加標頭（回 ``()``）。``now`` 來自注入的時鐘，測試可固定。
-    """
-    until = exc.extra.get("until") if exc.status == 409 else None
-    if until is None:
-        return ()
-    seconds = math.ceil((from_rfc3339(until) - now).total_seconds())
-    return (("Retry-After", str(min(max(seconds, 1), _RETRY_AFTER_MAX_SECONDS))),)
-
-
 def _api_handler(service, mode: str, semaphore, gate=None, auth_log=None, clock: Clock | None = None):
     """依 service 產生 handler 類別（service 是 RegistryService 或測試替身）。
 
@@ -604,6 +592,21 @@ def _api_handler(service, mode: str, semaphore, gate=None, auth_log=None, clock:
                 _send_json(self, status, payload)
 
     return ApiHandler
+
+
+def _retry_after_headers(exc: ApiError, now) -> tuple:
+    """409 且 body 有 ``until`` 時的 ``Retry-After``（秒＝ceil(until − now)，下限 1，上限 30 天）。
+
+    其他情況不加標頭（回 ``()``）；``until`` 無法解析時也不加（不丟例外）。``now`` 來自注入的時鐘，測試可固定。
+    """
+    until = exc.extra.get("until") if exc.status == 409 else None
+    if until is None:
+        return ()
+    try:
+        seconds = math.ceil((from_rfc3339(until) - now).total_seconds())
+    except ValueError:
+        return ()
+    return (("Retry-After", str(min(max(seconds, 1), _RETRY_AFTER_MAX_SECONDS))),)
 
 
 def make_api_server(service, host: str, port: int, *, gate=None,

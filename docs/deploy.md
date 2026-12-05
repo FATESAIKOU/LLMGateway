@@ -1375,7 +1375,7 @@ llmgwctl audit-summary --since 2026-12-04T00:00:00Z --until 2026-12-11T00:00:00Z
 會變成 503 的有兩條路徑：
 
 - **認證庫路徑**：排在單寫者鎖上的請求等滿 `busy_timeout`，StoreBusy 由 `except StoreBusy:` 接住（`lgwd/auth.py:749`），回 `unavailable(REASON_STORE_BUSY)`（`lgwd/auth.py:753`，並記 busy 計數）；其他 `StoreError`／`OSError` 走 `except (StoreError, OSError):`（`lgwd/auth.py:754`），回 `REASON_STORE_UNAVAILABLE`（`lgwd/auth.py:755`）。兩者 enforce 都回 **503 `auth_unavailable`**（回應相同，只有日誌的 `reason` 不同）。
-- **號誌路徑**：預驗章 framing 的號誌是 **32**（`lgwd/http.py:112`），取號誌最多等 **1 秒**（`lgwd/http.py:113`，`lgwd/http.py:438`）；等不到就以 `REASON_BUSY` 回 **503 `auth_unavailable`**（`lgwd/http.py:442`）。這一條與 `busy_timeout` 無關。驗章子行程的號誌是 **16**（`lgwd/sshsig.py:84`）。
+- **號誌路徑**：預驗章 framing 的號誌是 **32**（`lgwd/http.py:112`），取號誌最多等 **1 秒**（`lgwd/http.py:113`，`lgwd/http.py:426`）；等不到就以 `REASON_BUSY` 回 **503 `auth_unavailable`**（`lgwd/http.py:430`）。這一條與 `busy_timeout` 無關。驗章子行程的號誌是 **16**（`lgwd/sshsig.py:84`）。
 
 兩條都是 **fail-closed**：不放行、不重放，客戶端可以重試。warn 模式只記錄、照舊處理。
 
