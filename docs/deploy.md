@@ -1779,3 +1779,37 @@ sudo llmgwctl install --tag <tag>
 `availability` 是獨立授權 op；管理 principal 需具備此權限才能在 enforce 模式使用 `llmgwctl availability`。
 
 可用性快照：`llmgwctl availability` 以管理 principal 查詢；回傳 schema 1 與依政策優先序排列的 items。每項含 id、available、checked_at、source，失敗附固定 reason，非 Zen 有已知冷卻時附 cooldown_until。政策訂閱欄位 `availability_enabled` 預設 true，設 false 僅停用此讀取結果，不改 resolve／list，也不停止 checker；與 `usage.enabled` 獨立。升級前應檢查現有政策的各訂閱只含 priority、privacy、agents、models、availability_enabled，未知欄位會使服務拒絕啟動。
+
+### availability checker（背景檢查）
+
+- **systemd 單位**：`llmgateway-availability.service`（`Type=oneshot`、`User=llmgw-checker`、`SupplementaryGroups=llmgw-avail`、`ExecStart=/usr/bin/python3 -m lgwd.checker`）與 `llmgateway-availability.timer`（`OnBootSec=2min`、`OnUnitActiveSec=30min`）。開機 2 分鐘後執行第一輪，之後每 30 分鐘執行一次，並以單實例鎖防止重疊。
+- **設定檔（`/etc/llmgateway/checker.json`，`0640 root:llmgw-checker`）**：每輪重讀，只含開關、模型選擇與帳號環境檔路徑，**不含任何憑證值**；缺檔或 JSON 損壞時 fail closed，不發送上游請求並對所有非 Zen 管提交 `not_checked`。出廠 `policy/default.json` 不含 `claude-company`（列了會收到 `unknown_subscription` 並跳過該管）：
+
+  ```json
+  {
+    "subscriptions": {
+      "ollama-cloud": {"probe_enabled": true},
+      "opencode-go": {"probe_enabled": true},
+      "claude-personal": {"probe_enabled": false, "model": "<model-id>", "env_file": "/etc/llmgateway/checker-claude-personal.env"},
+      "claude-company": {"probe_enabled": false, "model": "<model-id>", "env_file": "/etc/llmgateway/checker-claude-company.env"},
+      "antigravity-gemini": {"probe_enabled": false, "model": "<model-id>"},
+      "antigravity-claude-oss": {"probe_enabled": false, "model": "<model-id>"}
+    }
+  }
+  ```
+
+- **金鑰環境檔（`/etc/llmgateway/checker-keys.env`，`0640 root:llmgw-checker`）**：由 systemd `EnvironmentFile=-/etc/llmgateway/checker-keys.env`（帶 `-` 前綴）注入 `OLLAMA_API_KEY` 與 `OPENCODE_ZEN_API_KEY`（`llmgw` 不在 `llmgw-checker` 群組，不可讀取）。缺檔時單位仍會正常啟動，各 API adapter 因無金鑰會回報固定碼 `auth`（快速且可見）；`lgwd` vault 輪替金鑰時須同步更新此檔。
+- **啟用與驗證**：升級且完成主機前置帳號／群組後執行：
+
+  ```bash
+  sudo systemctl enable --now llmgateway-availability.timer
+  sudo systemctl start llmgateway-availability.service   # 可選：立即跑一輪
+  sudo llmgwctl availability
+  sudo llmgwctl availability-set opencode-zen --available true   # 手動標記 Zen
+  ```
+
+- **回退**：停用計時器與服務即可保留既有 `/v1/usage` 與 `resolve` 行為，非 Zen 快照最晚 60 分鐘後自動轉為 `stale`：
+
+  ```bash
+  sudo systemctl disable --now llmgateway-availability.timer llmgateway-availability.service
+  ```
