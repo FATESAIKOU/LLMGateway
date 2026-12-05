@@ -15,6 +15,7 @@ REVIEW_ELIGIBLE_MODELS = (
     'agy/claude-sonnet-5-5-medium',
     'agy/gemini-4-hydrogen-low',
     'agy/gemini-4-hydrogen-medium',
+    'agy/gemini-4-neon-low',
     'anthropic/claude-haiku-5-5',
     'anthropic/claude-haiku-5-5-high',
     'anthropic/claude-haiku-5-5-medium',
@@ -42,6 +43,7 @@ EXPECTED_ELIGIBLE_SNAPSHOT = frozenset({
     'agy/claude-sonnet-5-5-medium',
     'agy/gemini-4-hydrogen-low',
     'agy/gemini-4-hydrogen-medium',
+    'agy/gemini-4-neon-low',
     'anthropic/claude-haiku-5-5',
     'anthropic/claude-haiku-5-5-high',
     'anthropic/claude-haiku-5-5-medium',
@@ -68,10 +70,9 @@ EXPECTED_ELIGIBLE_SNAPSHOT = frozenset({
 PERMANENT_EXCEPTIONS = frozenset({
     ('opencode-zen', 'deepseek-v4.1-flash-free', None),
 })
-# 暫時例外：等 MyPMO#674 把它加進 merge_rules 後移除，並同步名單常數與快照（PMO 會通知）。
-TEMPORARY_EXCEPTIONS = frozenset({
-    ('antigravity-gemini', 'gemini-4-neon-low', None),
-})
+# 暫時例外：目前沒有（neon-low 已隨 MyPMO#674 加進 merge_rules）。
+# 日後有「待 MyPMO 補進名單」的格再放這裡，補進後連同名單常數與快照一起拿掉。
+TEMPORARY_EXCEPTIONS = frozenset()
 
 ROOT =Path(__file__).resolve().parents[1]
 POLICY = load_policy(str(ROOT / 'policy/default.json'))
@@ -139,7 +140,7 @@ def test_review_eligible_models_are_unique_and_well_formed():
 
 def test_review_eligible_models_match_snapshot():
     assert (frozenset(REVIEW_ELIGIBLE_MODELS) == EXPECTED_ELIGIBLE_SNAPSHOT
-            and len(REVIEW_ELIGIBLE_MODELS) == 24), (
+            and len(REVIEW_ELIGIBLE_MODELS) == 25), (
         '名單與 MyPMO merge_rules.json 的 review_eligible_models 不同步？'
         '請對照 PMO 的現值並同步兩邊（改了名單也要改快照；開單給 PMO）')
 
