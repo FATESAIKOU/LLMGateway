@@ -38,7 +38,7 @@
 
 ## 5. P5：`lgw.client`、`lgw.signals` 與 `llmgwctl availability`（依存 P3、P4）
 
-- [ ] 5.1 `lgw/client.py`、`lgw/signals.py`：新增 `Client.availability(...)`、擴充 `Client.cooldown(..., reporter=None, signal=None)`；`Signal` 新增選填白名單 `signal` 並於工廠預設填入；依存 #390 PR-2（Signal scope／分類入口先合）。
+- [ ] 5.1 `lgw/client.py`、`lgw/signals.py`：新增 `Client.availability(...)`、擴充 `Client.cooldown(..., reporter=None, signal=None)`；`Signal` 新增選填白名單 `signal` 並於工廠預設填入；依存 #390 PR-1（分類 scope 先合；Signal 型別不動 scope）。
 - [ ] 5.2 `lgwctl/availability.py`、`lgwctl/cli.py`、`lgwctl/cooldown_clear.py`：新增 `llmgwctl availability` 子命令（`--subscription`、`--role`、`--agent`、`--data`、`--json`；結束碼 0/1/2）；`cooldown-clear --until` 補齊 `writer_gen="v2"`、`cli:<os_user>` 與 `context_seq`。
 - 驗收契約：`C-9`（CLI）、`C-14`、`C-15`。
 
