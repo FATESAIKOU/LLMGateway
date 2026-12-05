@@ -726,11 +726,12 @@ class PublicKeyBlobAndFingerprintTests(unittest.TestCase):
         self.assertNotEqual(value, auth_registry.fingerprint(VALID_C))
 
 
+class AvailabilityOpRegistryTests(unittest.TestCase):
+    def test_availability_op_registry(self):
+        raw = _registry_obj(principals={"w1-worker": _principal(ops=["availability"], resolve_agents=[], roles={})})
+        registry = parse_registry(json.dumps(raw).encode())
+        self.assertEqual(registry.principals["w1-worker"].ops, frozenset({"availability"}))
+
+
 if __name__ == "__main__":
     unittest.main()
-
-
-def test_availability_op_registry():
-    raw = _registry_obj(principals={"w1-worker": _principal(ops=["availability"], resolve_agents=[], roles={})})
-    registry = parse_registry(json.dumps(raw).encode())
-    assert registry.principals["w1-worker"].ops == frozenset({"availability"})

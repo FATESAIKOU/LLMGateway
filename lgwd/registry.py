@@ -153,7 +153,10 @@ class RegistryService:
                     if row["reason"] is None:
                         item.pop("reason")
                     else:
-                        item["reason"] = row["reason"]
+                        item["reason"] = row["reason"] if row["reason"] in {
+                            "not_checked", "disabled", "stale", "auth", "network",
+                            "timeout", "parse", "rate_limit", "upstream_error", "unknown",
+                        } else "unknown"
                     if not zen:
                         try:
                             checked = from_rfc3339(row["checked_at"])
@@ -166,7 +169,12 @@ class RegistryService:
                 if not zen:
                     times = []
                     if row is not None and row["cooldown_until"]:
-                        times.append(from_rfc3339(row["cooldown_until"]))
+                        try:
+                            snapshot_until = from_rfc3339(row["cooldown_until"])
+                            if snapshot_until > now:
+                                times.append(snapshot_until)
+                        except (ValueError, TypeError, AttributeError):
+                            pass
                     whole = self._cooldown(cur, name, now)
                     if whole:
                         times.append(from_rfc3339(whole["until"]))

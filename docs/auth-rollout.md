@@ -185,4 +185,6 @@ V-0 已通過（附缺口 #331、#332，見上）。開 warn 前仍需 P-D4、X1
 > - 打開強制之後如果降回去，在降回去的期間就等於沒有認證；系統會在降級滿 1 小時時
 >   告警。
 
+**升級順序：先升級 lgwd，再發布含 `availability` 的名冊。** 舊版 lgwd 遇到含此 op 的名冊會整份拒收，沿用既有快照，但名冊更新失敗。新版 `ops-scripts/lgw-registry-sync` 產生的 `mlp-*` 候選名冊會自動含 `availability`，同樣受此順序影響。
+
 `availability` 是獨立授權 op；管理 principal 需具備此權限才能在 enforce 模式使用 `llmgwctl availability`。

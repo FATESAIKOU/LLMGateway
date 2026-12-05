@@ -1774,6 +1774,8 @@ sudo llmgwctl install --tag <tag>
 3. 舊版升級依賴 `deploy/install.sh --tag <tag>`，無自動 policy dry-run 與 rollback 機制。
 4. 解密密碼存放於 `~/.config/llmgateway/keysync.env`（0600，llmgw 自有）。
 
+**升級順序：先升級 lgwd，再發布含 `availability` 的名冊。** 舊版 lgwd 遇到含此 op 的名冊會整份拒收，沿用既有快照，但名冊更新失敗。新版 `ops-scripts/lgw-registry-sync` 產生的 `mlp-*` 候選名冊會自動含 `availability`，同樣受此順序影響。
+
 `availability` 是獨立授權 op；管理 principal 需具備此權限才能在 enforce 模式使用 `llmgwctl availability`。
 
 可用性快照：`llmgwctl availability` 以管理 principal 查詢；回傳 schema 1 與依政策優先序排列的 items。每項含 id、available、checked_at、source，失敗附固定 reason，非 Zen 有已知冷卻時附 cooldown_until。政策訂閱欄位 `availability_enabled` 預設 true，設 false 僅停用此讀取結果，不改 resolve／list，也不停止 checker；與 `usage.enabled` 獨立。升級前應檢查現有政策的各訂閱只含 priority、privacy、agents、models、availability_enabled，未知欄位會使服務拒絕啟動。

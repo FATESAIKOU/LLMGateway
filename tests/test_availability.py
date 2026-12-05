@@ -47,6 +47,11 @@ class TestAvailability(RegistryCase):
                 item = self.rows()['opencode-go']
                 assert item['available'] is expected
                 assert item.get('reason') == (None if expected else 'stale')
+        self.snapshot('opencode-go', 0)
+        self.clock.advance(seconds=-60)
+        assert self.rows()['opencode-go']['available']
+        self.clock.advance(seconds=-1)
+        assert self.rows()['opencode-go']['reason'] == 'stale'
         self.snapshot('opencode-zen', -100000, source='manual')
         assert self.rows()['opencode-zen']['available']
 
@@ -64,6 +69,25 @@ class TestAvailability(RegistryCase):
             self.service._store.cooldown_set(cur, 'opencode-go', to_rfc3339(self.clock.now() + dt.timedelta(seconds=300)))
             self.service._store.cooldown_set_model(cur, 'opencode-go', 'm', to_rfc3339(self.clock.now() + dt.timedelta(seconds=400)))
         assert self.rows()['opencode-go']['cooldown_until'] == to_rfc3339(self.clock.now() + dt.timedelta(seconds=400))
+
+    def test_snapshot_cooldown_expired_and_invalid(self):
+        for cooldown in (to_rfc3339(self.clock.now() - dt.timedelta(seconds=500)),
+                         to_rfc3339(self.clock.now()), 'invalid'):
+            with self.subTest(cooldown=cooldown):
+                self.snapshot('opencode-go', 0, cooldown=cooldown)
+                assert 'cooldown_until' not in self.rows()['opencode-go']
+
+    def test_snapshot_cooldown_compared_with_whole_cooldown(self):
+        with self.service._store.txn() as cur:
+            self.service._store.cooldown_set(cur, 'opencode-go', to_rfc3339(self.clock.now() + dt.timedelta(seconds=300)))
+        for seconds, expected in [(400, 400), (200, 300)]:
+            with self.subTest(seconds=seconds):
+                self.snapshot('opencode-go', 0, cooldown=to_rfc3339(self.clock.now() + dt.timedelta(seconds=seconds)))
+                assert self.rows()['opencode-go']['cooldown_until'] == to_rfc3339(self.clock.now() + dt.timedelta(seconds=expected))
+
+    def test_unknown_reason_is_not_exposed(self):
+        self.snapshot('opencode-go', 0, reason='secret-xyz')
+        assert self.rows()['opencode-go']['reason'] == 'unknown'
 
 
 def test_client_and_cli():
