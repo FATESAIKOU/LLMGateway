@@ -507,6 +507,49 @@ class TestA4Throttling(unittest.TestCase):
         self.assertEqual(len(client.calls), 1)
         self.assertEqual(sorted(o.status for o in outcomes), ["registered", "throttled"])
 
+    def test_throttled_early_return_does_not_clear_other_in_flight(self):
+        t0 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+        c = Classification(kind="exhausted", scope="subscription")
+        in_http = threading.Event()
+        release_http = threading.Event()
+
+        class BlockingClient:
+            def __init__(self):
+                self.calls = []
+
+            def cooldown(self, subscription_id, until, *, model=None):
+                in_http.set()
+                release_http.wait(timeout=10)
+                self.calls.append((subscription_id, until, model))
+                from types import SimpleNamespace
+                return SimpleNamespace(ok=True, status=200)
+
+        client = BlockingClient()
+        throttler = CooldownThrottler()
+        key = ("sub-1", "subscription", None)
+        t1_out = []
+
+        t1 = threading.Thread(
+            target=lambda: t1_out.append(throttler.register(client, "sub-1", c, now=t0))
+        )
+        t1.start()
+        try:
+            self.assertTrue(in_http.wait(timeout=10))
+            out2 = throttler.register(client, "sub-1", c, now=t0)
+            self.assertEqual(out2.status, "throttled")
+            self.assertIn(key, throttler._in_flight)
+
+            out3 = throttler.register(client, "sub-1", c, now=t0)
+            self.assertEqual(out3.status, "throttled")
+            self.assertIn(key, throttler._in_flight)
+        finally:
+            release_http.set()
+            t1.join(timeout=10)
+
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(t1_out[0].status, "registered")
+        self.assertEqual(throttler._in_flight, set())
+
 
 if __name__ == "__main__":
     unittest.main()

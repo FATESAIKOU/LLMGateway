@@ -114,7 +114,7 @@ def _parse_reset_in(match: re.Match, now: datetime) -> datetime | None:
     return None
 
 
-_RESETS_IN_COMPACT = re.compile(r"^\s*(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?=$|[\s.])")
+_RESETS_IN_COMPACT = re.compile(r"^\s*(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?=\.|$)")
 
 
 def _parse_resets_in(match: re.Match, now: datetime) -> datetime | None:

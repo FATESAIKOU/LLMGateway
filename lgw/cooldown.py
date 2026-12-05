@@ -123,33 +123,36 @@ class CooldownThrottler:
         key = (subscription, scope, model if scope == "model" else None)
         until_str = until.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-        with self._lock:
-            cached = self._cache.get(key)
-            if cached is not None:
-                last_until, cached_at = cached
-                if (now_utc - cached_at) < THROTTLE_WINDOW and until <= (
-                    last_until + THROTTLE_EXTEND_MARGIN
-                ):
+        claimed = False
+        # try/finally 確保 BaseException（包含鎖內與 HTTP 期間）也只清自己取得的 in-flight
+        try:
+            with self._lock:
+                cached = self._cache.get(key)
+                if cached is not None:
+                    last_until, cached_at = cached
+                    if (now_utc - cached_at) < THROTTLE_WINDOW and until <= (
+                        last_until + THROTTLE_EXTEND_MARGIN
+                    ):
+                        return CooldownOutcome(
+                            status="throttled",
+                            registered=False,
+                            until=last_until,
+                            scope=scope,
+                        )
+                if key in self._in_flight:
+                    # 同 key 併發者：另一執行緒在 cooldown HTTP 中，視為 throttled
                     return CooldownOutcome(
                         status="throttled",
                         registered=False,
-                        until=last_until,
+                        until=until,
                         scope=scope,
                     )
-            if key in self._in_flight:
-                # 同 key 併發者：另一執行緒在 cooldown HTTP 中，視為 throttled
-                return CooldownOutcome(
-                    status="throttled",
-                    registered=False,
-                    until=until,
-                    scope=scope,
-                )
-            if self._after_check_hook is not None:
-                self._after_check_hook()
-            self._in_flight.add(key)
+                if self._after_check_hook is not None:
+                    self._after_check_hook()
+                self._in_flight.add(key)
+                claimed = True
 
-        # HTTP 在鎖外（中-3）；try/finally 確保 BaseException 也清 in-flight
-        try:
+            # HTTP 在鎖外（中-3）
             try:
                 result = client.cooldown(
                     subscription,
@@ -186,5 +189,6 @@ class CooldownThrottler:
                 scope=scope,
             )
         finally:
-            with self._lock:
-                self._in_flight.discard(key)
+            if claimed:
+                with self._lock:
+                    self._in_flight.discard(key)

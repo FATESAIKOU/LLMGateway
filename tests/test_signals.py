@@ -590,14 +590,38 @@ class StructuralSignalEdgeCasesTest(unittest.TestCase):
             now + timedelta(hours=143, minutes=57, seconds=55),
         )
 
-        # 非緊湊格式（如 "2 days."、"1 day 3 hours."）回 None（由 cooldown 走預設 1 小時）
-        out_days = classify(
-            "agy",
+        # 非緊湊格式（如 "2 days."、"1 day 3 hours."、"1h 30m."）回 None（由 cooldown 走預設 1 小時）
+        for msg in (
             "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Resets in 2 days.",
+            "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Resets in 1h 30m.",
+            "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Resets in 1 day 3 hours.",
+        ):
+            out_non_compact = classify("agy", msg, now=now)
+            self.assertEqual(out_non_compact.kind, "exhausted")
+            self.assertIsNone(out_non_compact.resets_at)
+
+        # 緊湊格式（含句點與無句點結尾）
+        out_hms_dot = classify(
+            "agy",
+            "RESOURCE_EXHAUSTED: Resets in 1h30m55s.",
             now=now,
         )
-        self.assertEqual(out_days.kind, "exhausted")
-        self.assertIsNone(out_days.resets_at)
+        self.assertEqual(out_hms_dot.kind, "exhausted")
+        self.assertEqual(
+            out_hms_dot.resets_at,
+            now + timedelta(hours=1, minutes=30, seconds=55),
+        )
+
+        out_no_dot = classify(
+            "agy",
+            "RESOURCE_EXHAUSTED: Resets in 143h57m55s",
+            now=now,
+        )
+        self.assertEqual(out_no_dot.kind, "exhausted")
+        self.assertEqual(
+            out_no_dot.resets_at,
+            now + timedelta(hours=143, minutes=57, seconds=55),
+        )
 
 
 if __name__ == "__main__":
