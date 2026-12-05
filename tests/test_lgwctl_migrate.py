@@ -429,9 +429,8 @@ class MigrateSandbox(Sandbox):
                    f"CLAUDE_PERSONAL_OAUTH_TOKEN={FAKE_KEY_VALUE}\n", 0o600)
         self.write(self.state(".keysync.status"),
                    json.dumps({"ts": time.time(), "ok": True, "reason": "ok"}) + "\n")
-        for name in ("llmgateway.service", "llmgateway-tunnel.service",
-                     CHECK_SERVICE, CHECK_TIMER):
-            self.write(self.unit(name), f"[Unit]\n# 新版 {name}\n")
+        # prepare 會把版本的 unit 原樣裝進 /etc（#404：check 的 unit-files 要求內容一致）。
+        self.install_version_units()
         return dest
 
     # -- 狀態檔 -------------------------------------------------------------

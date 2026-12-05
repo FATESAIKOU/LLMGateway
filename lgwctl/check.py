@@ -18,6 +18,9 @@
   todo（warn 不拒絕，無法確認）、連不上照實 fail／todo。
 - ``auth-degraded``（#288；C-963）：從 enforce 降到 warn／off 滿 3600 秒即 fail；
   紀錄與判定見 :mod:`lgwctl.mode_history`（root 每次順便補記，非 root 只讀）。
+- ``unit-files``（#404）：current 的 ``deploy/units/`` 裡符合 llmgateway unit 名格式的
+  檔案，是否都已在 ``/etc/systemd/system`` 且內容一致；缺或不一致 → fail（附補裝指令）；
+  沒有 current 或沒有 deploy/units 就跳過。
 - ``check-timer``（#289；C-986）：定期檢查的 timer 是 enabled 而且 active 時 ok，
   否則 todo（未安裝／未啟用／沒在跑分開寫，附下一步指令）；systemctl 不能用時
   todo。只有在這一版的 ``deploy/units/`` 有 timer 檔時才列（更舊的版本沒有這個
@@ -59,8 +62,8 @@ from . import capability, local_auth, mode_history, probe, units
 from . import run as runmod
 from .layout import (CHECK_NOTIFY_AICOMM, CHECK_NOTIFY_ENV_KEYS,
                      CHECK_NOTIFY_LABEL_PATTERN, CHECK_NOTIFY_NAME,
-                     CHECK_TIMER_NAME, ENV_CHECK_JOURNAL, KEYS_REPO,
-                     SERVICE_NAME, TUNNEL_SERVICE_NAME,
+                     CHECK_TIMER_NAME, ENV_CHECK_JOURNAL, KEYS_REPO, OPT_DIR,
+                     SERVICE_NAME, TUNNEL_SERVICE_NAME, UNIT_DIR,
                      check_notify_placeholder, parse_env_file)
 from .report import Report
 
@@ -183,6 +186,53 @@ def _check_follow(layout, report, active):
 def _version_unit(layout, name: str) -> str:
     """當版目錄裡的 unit 檔路徑（判斷「這一版有沒有這個 unit」）。"""
     return os.path.join(layout.current_link, "deploy", "units", name)
+
+
+def _check_version_units(layout, report) -> None:
+    """``unit-files``（#404）：版本內 ``deploy/units/`` 的 llmgateway unit 都已安裝、內容一致。
+
+    unit 是版本的一部分：舊版 lgwctl 升級時只裝它認得的名單，新版新增的 unit 就會缺，
+    所以這裡拿 current 的 ``deploy/units`` 逐 byte 比對 ``/etc/systemd/system``。沒有 current
+    或沒有 deploy/units（舊版目錄）就跳過，不誤報。缺或不一致 → fail，並附補裝指令。
+    """
+    unit_dir = os.path.join(layout.current_link, units.UNITS_REL_DIR)
+    if not os.path.isdir(unit_dir):
+        return
+    names = units.version_unit_names(layout.current_link)
+    if not names:
+        return
+    missing, changed, unreadable = [], [], []
+    for name in names:
+        try:
+            with open(units.unit_source(layout.current_link, name), "rb") as fh:
+                want = fh.read()
+        except OSError:
+            unreadable.append(name)
+            continue
+        try:
+            with open(layout.unit_file(name), "rb") as fh:
+                have = fh.read()
+        except FileNotFoundError:
+            missing.append(name)
+            continue
+        except OSError:
+            unreadable.append(name)
+            continue
+        if have != want:
+            changed.append(name)
+    if missing or changed:
+        parts = []
+        if missing:
+            parts.append("缺 " + "、".join(missing))
+        if changed:
+            parts.append("內容與版本不一致 " + "、".join(changed))
+        fixes = " && ".join(f"sudo install -m 0644 {OPT_DIR}/current/{units.UNITS_REL_DIR}/{name} "
+                            f"{UNIT_DIR}/" for name in missing + changed)
+        report.fail("unit-files", "；".join(parts) + f"；補裝：{fixes} && sudo systemctl daemon-reload")
+    elif unreadable:
+        report.todo("unit-files", "讀不到 " + "、".join(unreadable) + "（需 root 才能比對）")
+    else:
+        report.ok("unit-files", f"{len(names)} 個與版本一致")
 
 
 def _check_timer(layout, report) -> None:
@@ -675,6 +725,7 @@ def run(layout, *, report: Report | None = None, no_remote: bool = False,
         tag: str | None = None) -> int:
     report = report or Report(journal=(layout.env.get(ENV_CHECK_JOURNAL) == "1"))
     tunnel_present, tunnel_state = _check_units(layout, report, no_remote=no_remote)
+    _check_version_units(layout, report)
     _check_timer(layout, report)
     _check_notify(layout, report)
     if tag:

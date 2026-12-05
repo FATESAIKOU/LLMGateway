@@ -230,6 +230,7 @@ class TimerFixture(unittest.TestCase):
         self.box = Sandbox()
         self.addCleanup(self.box.close)
         self.box.install_state(FAKE_TAG)
+        self.box.install_version_units()
         self.box.write(self.box.etc("llmgateway.env"), 'LGW_API_PORT="8480"\n')
         self.box.write(self.box.state("keys.env"),
                        f"CLAUDE_PERSONAL_OAUTH_TOKEN={FAKE_KEY_VALUE}\n", 0o600)
@@ -280,10 +281,12 @@ class CheckTimerItemTests(TimerFixture):
 
     def test_c986_not_enabled_is_todo_with_the_install_hint(self):
         # unit 檔不在（例如從不認得 timer 的舊版升級上來的機器）：講「未安裝」。
-        self.assertFalse(os.path.exists(self.box.unit(CHECK_TIMER)))
+        # #404：版本有這個檔、機器上沒有，unit-files 也會 fail（所以 rc 是 1，不是 2）。
+        os.unlink(self.box.unit(CHECK_TIMER))
         self.box.set_unit_enabled(CHECK_TIMER, False)
         rc, out, err = self.check("--no-remote")
-        self.assertEqual(rc, 2, out + err)
+        self.assertEqual(rc, 1, out + err)
+        self.assertTrue(has_line(out, "unit-files", "fail"), out)
         self.assertTrue(has_line(out, "check-timer", "todo"), out)
         self.assertIn("未安裝", out)
         self.assertIn("llmgwctl install", out)
@@ -334,7 +337,9 @@ class CheckTimerItemTests(TimerFixture):
                                     CHECK_NOTIFY), f"[Unit]\n# {CHECK_NOTIFY}\n")
         self.assertFalse(os.path.exists(self.box.unit(CHECK_NOTIFY)))
         rc, out, err = self.check("--no-remote")
-        self.assertEqual(rc, 2, out + err)
+        # #404：版本有 notify unit、機器沒有 → unit-files 也 fail（rc 1）；check-timer 的 todo 照舊。
+        self.assertEqual(rc, 1, out + err)
+        self.assertTrue(has_line(out, "unit-files", "fail"), out)
         line = next(line for line in out.splitlines() if " check-timer" in line)
         self.assertIn(CHECK_NOTIFY, line)
         self.assertIn("未安裝", line)

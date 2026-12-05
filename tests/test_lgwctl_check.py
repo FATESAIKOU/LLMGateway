@@ -40,6 +40,7 @@ class CheckTests(unittest.TestCase):
         self.box = Sandbox()
         self.addCleanup(self.box.close)
         self.box.install_state(FAKE_TAG)
+        self.box.install_version_units()
         self.box.write(self.box.etc("llmgateway.env"), 'LGW_API_PORT="8480"\n')
         self.box.write(self.box.state("keys.env"),
                        f"CLAUDE_PERSONAL_OAUTH_TOKEN={FAKE_KEY_VALUE}\n", 0o600)
@@ -130,6 +131,7 @@ class CheckTests(unittest.TestCase):
         """systemctl is-active rc 4＝unit 檔不存在：確定沒裝，是 fail 不是 todo。"""
         self.box.set_missing("llmgateway.service")
         self.box.set_missing("llmgateway-tunnel.service")
+        os.unlink(self.box.unit("llmgateway-tunnel.service"))
         rc, out, err = self.check()
         self.assertEqual(rc, 1)
         self.assertTrue(has_line(out, "llmgateway.service", "fail"), out)
@@ -137,11 +139,20 @@ class CheckTests(unittest.TestCase):
         self.assertIn("沒裝", out)
         self.assertNotIn("不能用", out)   # 不是「systemctl 不能用」的那種 todo
 
-    def test_missing_tunnel_unit_without_config_is_optional(self):
+    def test_missing_tunnel_unit_without_config_is_not_listed_but_unit_files_fails(self):
+        """#404：隧道設定沒填時，隧道那一行不列；但版本有這個 unit、機器沒有 → unit-files fail。
+
+        install 只要版本裡有就照裝（不看隧道設定），所以缺它就是「沒照版本裝」，要補裝。
+        """
         self.box.set_missing("llmgateway-tunnel.service")
+        os.unlink(self.box.unit("llmgateway-tunnel.service"))
         rc, out, err = self.check()
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 1, out + err)
         self.assertFalse(has_line(out, "llmgateway-tunnel.service"), out)
+        self.assertTrue(has_line(out, "unit-files", "fail"), out)
+        self.assertIn("llmgateway-tunnel.service", out)
+        self.assertIn("sudo install -m 0644 /opt/llmgateway/current/deploy/units/"
+                      "llmgateway-tunnel.service /etc/systemd/system/", out)
         self.assertFalse(has_line(out, "list-remote"), out)
 
     # -- list ---------------------------------------------------------------

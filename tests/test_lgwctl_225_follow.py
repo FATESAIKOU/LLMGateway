@@ -15,6 +15,7 @@ from .lgwctl_fakes import Sandbox, has_line
 def box():
     with Sandbox() as b:
         b.install_state()
+        b.install_version_units()
         b.set_active('llmgateway.service')
         b.set_active('llmgateway-tunnel.service')
         b.write(b.etc('tunnel.env'), 'FOLLOW_FILE=' + b.state('gateway.json') + '\n')
@@ -138,6 +139,9 @@ def test_token_expiry_and_fetch_status(box):
 def test_local_only_check_and_status(box):
     Path(box.etc('tunnel.env')).unlink()
     box.set_missing('llmgateway-tunnel.service')
+    # 本機單獨版：版本裡沒有隧道 unit，機器上也沒有（#404：unit-files 只比對版本內的 unit）
+    Path(box.unit('llmgateway-tunnel.service')).unlink()
+    Path(box.current_link, 'deploy', 'units', 'llmgateway-tunnel.service').unlink()
     assert box.run_cli(['check'])[0] == 0
     rc, out, err = box.run_cli(['status'])
     assert 'llmgateway-tunnel.service' not in out
