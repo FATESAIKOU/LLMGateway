@@ -1,49 +1,52 @@
 # tasks：查詢各訂閱的餘額／可用性（#389）
 
-契約編號 `C-1`～`C-15` 見 `design.md` §7；實作 PR 須待本設計經非作者審查並由本人確認開放問題（Q1～Q4）後才開工。
+契約編號 `C-1`～`C-15` 見 `design.md` §7；實作 PR 須待本設計經非作者審查並由本人裁定開放問題（Q1～Q4，目前暫定 A）後才開工。若本人改選 B，須同步修改對應的 `design.md`、`spec.md` 與本檔。
 
 ## 0. P0：本設計（文件）
 
 - [x] 0.1 產出 `openspec/changes/usage-query/`（`proposal.md`、`design.md`、`specs/usage-query/spec.md`、`tasks.md`）。
-- [ ] 0.2 非作者審查與本人定案開放問題 Q1～Q4。
+- [ ] 0.2 非作者審查（第二回）與本人定案開放問題 Q1～Q4（暫定 A）。
 
-## 1. P1：DB Additive 遷移與冷卻寫入欄位補齊（依存 P0）
+## 1. P1：DB Additive 遷移與結構化冷卻寫入補齊（依存 P0）
 
-- [ ] 1.1 `lgwd/store.py`：`cooldowns`、`model_cooldowns` 新增 `recorded_by`、`recorded_at`、`raw_text`、`signal`（additive `ALTER TABLE ADD COLUMN`）；`audit` 新增 `raw_text`、`signal`。更新 `cooldown_set`／`cooldown_set_model` 僅在 `excluded.until > existing.until` 時覆寫上下文欄位。
-- [ ] 1.2 `lgwd/registry.py`：`register_cooldown` 驗證選填 `reporter`（≤64）、`raw_text`（≤512）、`signal`（≤64），實作 `raw_text` 憑證遮罩與控制字元過濾；依是否通過 SSHSIG 驗章決定 `recorded_by`（`principal:<id>` 或 `reporter:<name>`），絕不將未驗章 `reporter` 寫入 `audit.principal`。
-- [ ] 1.3 `lgwctl/cooldown_clear.py`：`--until`（replace）寫入 `recorded_by="cli:<os_user>"` 與 `recorded_at`。
-- 契約：`C-6`、`C-7`、`C-8`、`C-9`、`C-11`（含既有 `subscription-cooldown` 測試全數回歸通過）。
+- [ ] 1.1 `lgwd/store.py`：`cooldowns`、`model_cooldowns` 新增 `recorded_by`、`recorded_at`、`signal`、`context_until`（additive `ALTER TABLE ADD COLUMN`）；`audit` 新增 `signal`、`claimed_reporter`。新增專用讀取方法（`cooldown_detail`、`model_cooldowns_detail`），保留 `model_cooldowns_of` 3 欄投影不變。更新寫入路徑僅在 `excluded.until > existing.until`（或原無有效冷卻）時覆寫上下文並設 `context_until = excluded.until`。
+- [ ] 1.2 `lgwd/registry.py`：`register_cooldown` 驗證選填 `reporter`（`^[a-z0-9][a-z0-9._-]{0,63}$`）與 `signal`（白名單列舉），不收自由文字；依是否通過 SSHSIG 驗章決定 `recorded_by`（`"principal:<id>"` 或 `"claimed:<reporter>"`），絕不將未驗章 `reporter` 寫入 `audit.principal`；`audit` 每次請求皆記本次 `signal` 與 `claimed_reporter`。
+- [ ] 1.3 `lgwctl/cooldown_clear.py`：`--until`（replace）寫入 `recorded_by="cli:<os_user>"`、`recorded_at`、`signal="cli_replace"`、`context_until=until`。
+- 驗收範圍（DB 層與寫入端）：`C-6`（寫入驗證與 DB 狀態）、`C-7`（DB `audit.principal` 與 `recorded_by`）、`C-8`（寫入端拒收 canary）、`C-9`（DB 層寫入與 `context_until` 欄位驗證）、`C-10`（`Store.model_cooldowns_of` 與既有端點不變）、`C-11`（DB 遷移與冪等），**不依賴 P3 HTTP 路由**。
 
-## 2. P2：桶對應表與 `RegistryService.availability`（依存 P1）
+## 2. P2：桶定義表與 `RegistryService.availability`（依存 P1）
 
-- [ ] 2.1 `lgwd/providers.py`（或 `lgwd/policy.py`）：定義靜態 `QUOTA_BUCKETS` 對應表（含 `agy-gemini-shared`、`agy-claude-shared` 與各訂閱桶）。
-- [ ] 2.2 `lgwd/registry.py`：實作 `availability(subscription=None, role=None, agent=None, data=None)`，計算四態 `availability_status`／`availability_reason`、`freshness`、`buckets` 彙總與擴充 `cooldown` 物件，不改變 `resolve` 與既有端點。
-- 契約：`C-3`、`C-4`、`C-5`、`C-10`、`C-12`。
+- [ ] 2.1 `lgwd/providers.py`（或 `lgwd/policy.py`）：定義靜態 `QUOTA_BUCKETS` 對應表（含 `agy-gemini-shared`、`agy-claude-shared`、未證實標 `unknown` 與任意政策訂閱 fallback）。
+- [ ] 2.2 `lgwd/registry.py`：實作 `availability(subscription=None, role=None, agent=None, data=None)`，計算保守四態 `availability_status`／`availability_reason`、`pipe_statuses`、`freshness`、`buckets`（含篩選與 `context_until != until` 時將過時上下文投影為 `null`），不改變 `resolve` 與既有端點。
+- 驗收契約（Service 層）：`C-3`、`C-4`、`C-5`、`C-9`（Service 層過時上下文投影）、`C-10`、`C-12`。
 
 ## 3. P3：HTTP 路由 `GET /v1/availability` 與認證授權（依存 P2）
 
-- [ ] 3.1 `lgwd/auth_registry.py`、`lgwd/auth_authz.py`：`OPS` 新增 `"availability"`，授權檢查 `op == "availability"`。
-- [ ] 3.2 `lgwd/http.py`：新增 `_ROUTE_TEMPLATES["availability"] = "/v1/availability"`、`_match_route`、`_availability_query`（參數互斥與形狀驗證）與 `_respond` 分派，納入 `warn`/`enforce` framing 與授權。
-- 契約：`C-1`、`C-2`、`C-13`。
+- [ ] 3.1 `lgwd/auth_registry.py`、`lgwd/auth_authz.py`：暫定 Q1 方案 A——`OPS` 新增 `"availability"`，授權檢查 `op == "availability"`。
+- [ ] 3.2 `lgwd/http.py`：新增 `_ROUTE_TEMPLATES["availability"] = "/v1/availability"`、`_match_route`、`_availability_query`（參數互斥、空字串與空白字元區分）與 `_respond` 分派，納入 `off`/`warn`/`enforce` 三模式處理。
+- 驗收契約（HTTP 端到端）：`C-1`、`C-2`、`C-6`（HTTP 寫入後由 `/v1/availability` 讀回）、`C-9`（新舊版本交錯寫入後端到端讀回）、`C-13`（含三模式與名冊退版驗證）。
 
 ## 4. P4：`lgw.client` 與 `lgw.signals` 擴充（可與 P3 並行，依存 P1/P2）
 
-- [ ] 4.1 `lgw/client.py`：新增 `Client.availability(...)`；擴充 `Client.cooldown(..., reporter=None, raw_text=None, signal=None)`。
-- [ ] 4.2 `lgw/signals.py`：`Signal` 與 `Classification` 支援產生截斷與消毒後的 `raw_text` 摘要與 `signal` 名稱供 sidecar 傳遞。
-- 契約：`C-14`。
+- [ ] 4.1 `lgw/client.py`：新增 `Client.availability(...)`；擴充 `Client.cooldown(..., reporter=None, signal=None)`（不帶出多餘鍵）。
+- [ ] 4.2 `lgw/signals.py`：`Signal` 可選攜帶白名單 `signal` 名稱轉入 `to_cooldown_body`，不輸出自由文字。
+- 驗收契約：`C-14`（含打到舊版 server 回 404 之預期行為）。
 
 ## 5. P5：`llmgwctl availability` CLI（依存 P3、P4）
 
-- [ ] 5.1 新增 `lgwctl/availability.py` 並於 `lgwctl/cli.py` 註冊 `availability` 子命令（支援 `--subscription`、`--role`、`--agent`、`--data`、`--json`，沿用 `local_auth` 簽章處理與既有結束碼規範）；`llmgwctl usage` 保持不變。
-- 契約：`C-15`。
+- [ ] 5.1 新增 `lgwctl/availability.py` 並於 `lgwctl/cli.py` 註冊 `availability` 子命令（支援 `--subscription`、`--role`、`--agent`、`--data`、`--json`，沿用 `local_auth` 簽章處理與結束碼 0/1/2 規範）；`llmgwctl usage` 保持不變。
+- 驗收契約：`C-15`。
 
-## 依存圖
+## 依存與可部署順序
 
 ```
 P0 (設計審查＋本人定案)
- └─▶ P1 (DB 遷移＋冷卻上下文寫入)
+ └─▶ P1 (DB 遷移＋結構化冷卻寫入)
       └─▶ P2 (桶定義＋RegistryService.availability)
            ├─▶ P3 (HTTP GET /v1/availability＋認證)
            └─▶ P4 (lgw.client＋lgw.signals) [可與 P3 並行]
                 └─▶ P5 (llmgwctl availability) [依存 P3 + P4]
 ```
+
+- **正式機部署順序**：`P1` → `P2` → `P3`（新 `lgwd` 先上線）→ 更新認證名冊加入 `"availability"` op → 部署 `P4`／`P5`（新 `client`/`llmgwctl`）。
+- **退版順序**：若須降級 `lgwd` 至不認得 `"availability"` 的舊版，**必須先安裝移除 `"availability"` 且世代號更高的名冊**，確認載入後再降級 `lgwd`；降級後舊版寫入冷卻會因 `context_until != until` 在未來重新升級時自動使過時上下文失效。
