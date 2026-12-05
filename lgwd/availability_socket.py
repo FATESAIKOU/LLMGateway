@@ -173,7 +173,12 @@ def start(service, path=PATH, checker_uid=None, group='llmgw-avail'):
         if not stat.S_ISSOCK(os.lstat(path).st_mode):
             raise OSError('socket path occupied')
         os.unlink(path)
-    server = _Server(path, Writer(service, checker_uid))
+    # umask is process-wide; restore even if bind fails.
+    previous_umask = os.umask(0o177)
+    try:
+        server = _Server(path, Writer(service, checker_uid))
+    finally:
+        os.umask(previous_umask)
     try:
         os.chown(path, -1, gid)
         os.chmod(path, 0o660)

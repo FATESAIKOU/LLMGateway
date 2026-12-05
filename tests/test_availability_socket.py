@@ -160,3 +160,113 @@ def test_socket_start_failure_keeps_gateway_running():
         gateway.start()
     gateway._thread.join(2)
     assert gateway._availability_server is None
+
+
+def test_socket_permissions_and_chown(tmp_path):
+    path = str(tmp_path / 'socket')
+    previous = os.umask(0)
+    try:
+        with patch('lgwd.availability_socket.grp.getgrnam', return_value=SimpleNamespace(gr_gid=4242)), \
+             patch('lgwd.availability_socket.os.chown') as chown, \
+             patch('lgwd.availability_socket.os.chmod') as chmod:
+            server, thread = start(None, path, 123, 'configured-group')
+            try:
+                chown.assert_called_once_with(path, -1, 4242)
+                chmod.assert_called_once_with(path, 0o660)
+                assert os.stat(path).st_mode & 0o117 == 0
+                current = os.umask(0)
+                assert current == 0
+            finally:
+                server.shutdown(); server.server_close(); thread.join()
+    finally:
+        os.umask(previous)
+
+
+def test_socket_does_not_replace_regular_file(tmp_path):
+    import pytest
+    path = tmp_path / 'socket'
+    path.write_text('keep me')
+    with pytest.raises(OSError, match='socket path occupied'):
+        start(None, str(path), os.getuid(), grp.getgrgid(os.getgid()).gr_name)
+    assert path.read_text() == 'keep me'
+
+
+def test_manual_rejects_non_zen():
+    # Use a real policy and store so accepting the request cannot pass silently.
+    case = TestWriter(methodName='test_access_and_validation')
+    case.setUp()
+    try:
+        result = case.writer.handle({'op': 'commit', 'subscription': case.sub,
+                                     'source': 'manual', 'available': True}, 0)
+        assert result == {'ok': False, 'error': 'invalid_request'}
+    finally:
+        case.tearDown()
+        case.doCleanups()
+
+
+def test_gateway_stop_unlinks_socket(tmp_path):
+    from unittest.mock import MagicMock
+    from lgwd.main import Gateway
+    path = str(tmp_path / 'socket')
+    server, thread = start(None, path, os.getuid(), grp.getgrgid(os.getgid()).gr_name)
+    gateway = object.__new__(Gateway)
+    gateway._availability_server = (server, thread)
+    gateway._config = SimpleNamespace(availability_socket_path=path)
+    gateway.rolesync = gateway.keysync = gateway._thread = gateway._auth_runtime = None
+    gateway._usage = MagicMock()
+    gateway.api_server = MagicMock()
+    gateway._service = MagicMock()
+    gateway._inflight = MagicMock()
+    gateway.stop()
+    assert not os.path.lexists(path)
+    assert gateway._availability_server is None
+
+
+def test_availability_set_cli_root_and_manual():
+    from unittest.mock import MagicMock
+    from lgwctl.cli import main
+    argv = ['availability-set', 'opencode-zen', '--available', 'true']
+    with patch('lgwctl.availability_set.os.geteuid', return_value=1000), \
+         patch('lgwctl.availability_set.socket.socket') as sock:
+        assert main(argv, env={}) == 1
+        sock.assert_not_called()
+    connection = MagicMock()
+    connection.makefile.return_value.__enter__.return_value.readline.return_value = b'{"ok": true}\n'
+    with patch('lgwctl.availability_set.os.geteuid', return_value=0), \
+         patch('lgwctl.availability_set.socket.socket') as sock:
+        sock.return_value.__enter__.return_value = connection
+        assert main(argv, env={'LGWD_AVAILABILITY_SOCKET': '/tmp/test-availability'}) == 0
+        connection.connect.assert_called_once_with('/tmp/test-availability')
+        request = json.loads(connection.sendall.call_args.args[0])
+        assert request == {'op': 'commit', 'subscription': 'opencode-zen',
+                           'source': 'manual', 'available': True}
+
+
+def test_install_and_upgrade_preflight_before_fetch():
+    from unittest.mock import MagicMock
+    from lgwctl import install, upgrade
+    for operation in ('install', 'upgrade'):
+        for allowed in (False, True):
+            events = []
+            report = MagicMock()
+            report.exit_code.return_value = 1
+            layout = MagicMock()
+            layout.current_tag.return_value = None
+            def preflight(*args):
+                events.append('preflight')
+                return allowed
+            def fetch(*args):
+                events.append('fetch')
+                return None
+            with patch('lgwctl.install.availability_preflight', side_effect=preflight), \
+                 patch('lgwctl.release.fetch', side_effect=fetch), \
+                 patch('lgwctl.install._step_root', return_value=True), \
+                 patch('lgwctl.install._step_refuse_migration', return_value=True), \
+                 patch('lgwctl.install._step_account', return_value=True), \
+                 patch('lgwctl.install._step_dirs', return_value=True), \
+                 patch('lgwctl.upgrade.runmod.require_root', return_value=True):
+                fn = install.run if operation == 'install' else upgrade.upgrade
+                assert fn(layout, tag='lgw-v1.2.3', report=report) == 1
+            assert events == (['preflight', 'fetch'] if allowed else ['preflight'])
+            if operation == 'upgrade':
+                layout.current_tag.assert_not_called()
