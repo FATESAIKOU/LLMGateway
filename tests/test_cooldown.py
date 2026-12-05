@@ -7,13 +7,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from lgw.client import Result
-from lgw.cooldown import (
-    DEFAULT_EXHAUSTED_COOLDOWN,
-    DEFAULT_MAX_AHEAD,
-    DEFAULT_TRANSIENT_COOLDOWN,
-    CooldownThrottler,
-    compute_cooldown_until,
-)
+from lgw.cooldown import CooldownThrottler, compute_cooldown_until
 from lgw.signals import Classification, classify
 
 UTC = timezone.utc
@@ -36,6 +30,29 @@ class FakeClient:
             return Result(ok=True, status=204, data=None, error=None)
 
 
+class BlockingFakeClient:
+    """FakeClient whose cooldown HTTP blocks for the given subscription ids.
+
+    記錄 call 後，若 id 在 block_ids 內，先設 started 事件再等 release，
+    用來在鎖外呼叫與 in-flight 之間強制交錯（不 sleep）。
+    """
+
+    def __init__(self, block_ids, release, started):
+        self.calls: list[tuple[str, str, str | None]] = []
+        self.block_ids = set(block_ids)
+        self.release = release
+        self.started = started
+        self._lock = threading.Lock()
+
+    def cooldown(self, id: str, until: str, model: str | None = None) -> Result:
+        with self._lock:
+            self.calls.append((id, until, model))
+        if id in self.block_ids:
+            self.started.set()
+            self.release.wait()
+        return Result(ok=True, status=204, data=None, error=None)
+
+
 class TestA1Classification(unittest.TestCase):
     def test_classification_backward_compat_default_scope(self):
         c = Classification(kind="exhausted")
@@ -43,30 +60,78 @@ class TestA1Classification(unittest.TestCase):
         self.assertIsNone(c.signal)
         self.assertIsNone(c.resets_at)
 
-    def test_agy_model_limit_classified_as_model_scope(self):
+    def test_agy_subscription_exhausted_doc_samples(self):
         for text in (
-            "MODEL_CAPACITY_EXHAUSTED for gemini-2.5-pro",
-            "error: model_rate_limit exceeded",
-            "model quota exceeded",
-            "rate limit exceeded for model claude-sonnet",
+            "⚠ Individual quota reached. Please upgrade your subscription to increase your limits.",
+            "⚠ Individual quota reached. Contact your administrator to enable overages.",
+            "RESOURCE_EXHAUSTED",
         ):
-            with self.subTest(text=text):
-                res = classify("agy", text)
-                self.assertEqual(res.kind, "exhausted")
-                self.assertEqual(res.scope, "model")
-                self.assertEqual(res.signal, "agy_model_limit")
-
-    def test_agy_subscription_exhausted_including_429(self):
-        for text in (
-            "HTTP 429 Too Many Requests",
-            "RESOURCE_EXHAUSTED: quota exceeded",
-            "rate limit reached",
-        ):
-            with self.subTest(text=text):
+            with self.subTest(text=text[:40]):
                 res = classify("agy", text)
                 self.assertEqual(res.kind, "exhausted")
                 self.assertEqual(res.scope, "subscription")
                 self.assertEqual(res.signal, "agy_limit")
+                self.assertIsNone(res.resets_at)
+
+    def test_agy_quota_reached_short_form(self):
+        res = classify("agy", "quota reached.")
+        self.assertEqual((res.kind, res.scope, res.signal),
+                         ("exhausted", "subscription", "agy_limit"))
+        self.assertIsNone(res.resets_at)
+
+    def test_agy_exhausted_without_resets_at(self):
+        res = classify("agy", "Individual quota reached")
+        self.assertEqual((res.kind, res.scope, res.signal),
+                         ("exhausted", "subscription", "agy_limit"))
+        self.assertIsNone(res.resets_at)
+
+    def test_agy_resets_in_parsed(self):
+        now = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+        text = ("⚠ Individual quota reached. Please upgrade your subscription to "
+                "increase your limits. Resets in 143h57m55s.")
+        res = classify("agy", text, now=now)
+        self.assertEqual(res.kind, "exhausted")
+        self.assertEqual(res.scope, "subscription")
+        self.assertEqual(res.signal, "agy_limit")
+        expected = now + timedelta(hours=143, minutes=57, seconds=55)
+        self.assertEqual(res.resets_at, expected)
+
+    def test_agy_exhausted_without_resets_uses_default_1h_cooldown(self):
+        # 無 Resets in → resets_at None → cooldown 層退回預設 1 小時
+        now = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+        c = classify("agy", "Individual quota reached", now=now)
+        self.assertIsNone(c.resets_at)
+        self.assertEqual(compute_cooldown_until(c, now=now), now + timedelta(hours=1))
+
+    def test_agy_resets_in_far_future_capped_by_max_ahead_24h(self):
+        # 143h57m55s > 24h cap → 被 cooldown 層夾到 now+24h
+        now = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+        text = ("⚠ Individual quota reached. Please upgrade your subscription to "
+                "increase your limits. Resets in 143h57m55s.")
+        c = classify("agy", text, now=now)
+        self.assertEqual(compute_cooldown_until(c, now=now), now + timedelta(hours=24))
+
+    def test_agy_negative_http_429_is_transient(self):
+        res = classify("agy", "HTTP 429 Too Many Requests")
+        self.assertEqual(res.kind, "transient")
+        self.assertIsNone(res.signal)
+        self.assertEqual(res.scope, "model")
+
+    def test_agy_negative_retries_exhausted_is_normal(self):
+        res = classify("agy", "retries exhausted after 3 attempts")
+        self.assertEqual(res, Classification(kind="normal"))
+
+    def test_agy_negative_model_limit_tokens_is_normal(self):
+        res = classify("agy", "model limit 4096 tokens reached")
+        self.assertEqual(res, Classification(kind="normal"))
+
+    def test_agy_negative_single_model_rule_is_normal(self):
+        res = classify("agy", "MODEL_CAPACITY_EXHAUSTED for gemini-2.5-pro")
+        self.assertEqual(res, Classification(kind="normal"))
+
+    def test_agy_negative_quota_test_file_is_normal(self):
+        res = classify("agy", "file tests/quota_test.py passed")
+        self.assertEqual(res, Classification(kind="normal"))
 
     def test_normal_and_unknown_not_registered(self):
         now = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
@@ -90,7 +155,7 @@ class TestA2UntilAndFailures(unittest.TestCase):
         # Default 24h cap
         self.assertEqual(
             compute_cooldown_until(c, now=now),
-            now + DEFAULT_MAX_AHEAD,
+            now + timedelta(hours=24),
         )
         # Injected max_ahead
         self.assertEqual(
@@ -100,7 +165,7 @@ class TestA2UntilAndFailures(unittest.TestCase):
 
     def test_missing_past_and_invalid_resets_at_fallback_to_1h(self):
         now = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
-        expected = now + DEFAULT_EXHAUSTED_COOLDOWN
+        expected = now + timedelta(hours=1)
 
         for resets_at in (
             None,
@@ -110,6 +175,11 @@ class TestA2UntilAndFailures(unittest.TestCase):
             with self.subTest(resets_at=resets_at):
                 c = Classification(kind="exhausted", resets_at=resets_at)  # type: ignore[arg-type]
                 self.assertEqual(compute_cooldown_until(c, now=now), expected)
+
+    def test_naive_now_raises_value_error(self):
+        c = Classification(kind="exhausted")
+        with self.assertRaises(ValueError):
+            compute_cooldown_until(c, now=datetime(2026, 12, 5, 10, 0))
 
     def test_registration_failures_do_not_cache_or_leak_raw_error(self):
         now = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
@@ -130,6 +200,16 @@ class TestA2UntilAndFailures(unittest.TestCase):
             self.assertNotIn("secret_canary", repr(out))
 
 
+class TestRegisterNowAwareness(unittest.TestCase):
+    def test_register_naive_now_raises_value_error(self):
+        c = Classification(kind="exhausted", scope="subscription")
+        client = FakeClient()
+        throttler = CooldownThrottler()
+        with self.assertRaises(ValueError):
+            throttler.register(client, "sub-1", c, now=datetime(2026, 12, 5, 10, 0))
+        self.assertEqual(client.calls, [])
+
+
 class TestA3Transient(unittest.TestCase):
     def test_transient_requests_model_120s(self):
         now = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
@@ -141,7 +221,7 @@ class TestA3Transient(unittest.TestCase):
         throttler = CooldownThrottler()
         out = throttler.register(client, "sub-codex", c, model="gpt-5", now=now)
         self.assertTrue(out.registered)
-        self.assertEqual(out.until, now + DEFAULT_TRANSIENT_COOLDOWN)
+        self.assertEqual(out.until, now + timedelta(seconds=120))
         self.assertEqual(
             client.calls,
             [("sub-codex", "2026-12-05T10:02:00Z", "gpt-5")],
@@ -150,7 +230,7 @@ class TestA3Transient(unittest.TestCase):
 
 class TestA4Throttling(unittest.TestCase):
     def test_throttle_window_and_ttl_expiry(self):
-        t0 = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+        t0 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
         c = Classification(kind="transient", scope="model")
         client = FakeClient()
         throttler = CooldownThrottler()
@@ -173,8 +253,68 @@ class TestA4Throttling(unittest.TestCase):
         self.assertEqual(out3.status, "registered")
         self.assertEqual(len(client.calls), 2)
 
+    def test_throttle_window_boundary_exactly_60s_not_throttled(self):
+        t0 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+        # until = t0+120s；第二筆 now=t0+60s 時 new_until=t0+120s <= last+30s，
+        # 但窗口是「60 秒內」＝嚴格小於 60 秒，恰 60 秒不節流
+        c = Classification(
+            kind="exhausted",
+            resets_at=datetime(2026, 12, 5, 10, 2, 0, tzinfo=UTC),
+            scope="subscription",
+        )
+        client = FakeClient()
+        throttler = CooldownThrottler()
+
+        out1 = throttler.register(client, "sub-1", c, now=t0)
+        self.assertEqual(out1.status, "registered")
+        out2 = throttler.register(
+            client, "sub-1", c, now=t0 + timedelta(seconds=60)
+        )
+        self.assertEqual(out2.status, "registered")
+        self.assertEqual(len(client.calls), 2)
+
+    def test_throttle_extend_margin_boundary_exactly_30s_throttled(self):
+        t0 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+        c = Classification(kind="transient", scope="model")
+        client = FakeClient()
+        throttler = CooldownThrottler()
+
+        out1 = throttler.register(client, "sub-1", c, model="m1", now=t0)
+        # now=t0+30s → new_until=t0+150s = last_until+30s（恰好不超過 margin）→ throttled
+        out2 = throttler.register(
+            client, "sub-1", c, model="m1", now=t0 + timedelta(seconds=30)
+        )
+        self.assertEqual(out2.status, "throttled")
+        self.assertFalse(out2.registered)
+        self.assertEqual(len(client.calls), 1)
+
+    def test_throttle_extend_margin_boundary_31s_sent(self):
+        t0 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+        c = Classification(kind="transient", scope="model")
+        client = FakeClient()
+        throttler = CooldownThrottler()
+
+        out1 = throttler.register(client, "sub-1", c, model="m1", now=t0)
+        # now=t0+31s → new_until=t0+151s > last_until+30s → 送出
+        out2 = throttler.register(
+            client, "sub-1", c, model="m1", now=t0 + timedelta(seconds=31)
+        )
+        self.assertEqual(out2.status, "registered")
+        self.assertEqual(len(client.calls), 2)
+
+    def test_scope_model_without_model_skips_registration(self):
+        t0 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+        c = Classification(kind="exhausted", scope="model")
+        client = FakeClient()
+        throttler = CooldownThrottler()
+        out = throttler.register(client, "sub-1", c, model=None, now=t0)
+        self.assertEqual(out.status, "skipped_no_model")
+        self.assertFalse(out.registered)
+        self.assertEqual(out.scope, "model")
+        self.assertEqual(client.calls, [])
+
     def test_interleaved_scopes_models_subscriptions_all_sent(self):
-        t0 = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+        t0 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
         c_model = Classification(kind="exhausted", scope="model")
         c_sub = Classification(kind="exhausted", scope="subscription")
         client = FakeClient()
@@ -187,7 +327,7 @@ class TestA4Throttling(unittest.TestCase):
         self.assertEqual(len(client.calls), 4)
 
     def test_failure_does_not_cache(self):
-        t0 = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
+        t0 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
         c = Classification(kind="exhausted", scope="subscription")
         client = FakeClient(
             responses=[
@@ -203,27 +343,99 @@ class TestA4Throttling(unittest.TestCase):
         self.assertEqual(out2.status, "registered")
         self.assertEqual(len(client.calls), 2)
 
-    def test_concurrent_same_key_sends_once(self):
-        t0 = datetime(2026, 12, 5, 10, 0, tzinfo=UTC)
-        c = Classification(kind="exhausted", scope="subscription")
+    def test_cache_expired_entries_are_swept_on_write(self):
+        t0 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+        c = Classification(kind="transient", scope="model")
         client = FakeClient()
         throttler = CooldownThrottler()
-        barrier = threading.Barrier(4)
+
+        out1 = throttler.register(client, "sub-1", c, model="m1", now=t0)
+        self.assertEqual(out1.status, "registered")
+        self.assertIn(("sub-1", "model", "m1"), throttler._cache)
+
+        # 寫入另一 key（now 已過 60 秒）時，掃掉過期項目
+        out2 = throttler.register(
+            client, "sub-2", c, model="m2", now=t0 + timedelta(seconds=61)
+        )
+        self.assertEqual(out2.status, "registered")
+        self.assertNotIn(("sub-1", "model", "m1"), throttler._cache)
+        self.assertIn(("sub-2", "model", "m2"), throttler._cache)
+
+    def test_concurrent_same_key_sends_once(self):
+        t0 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+        c = Classification(kind="exhausted", scope="subscription")
+        release = threading.Event()
+        started = threading.Event()
+        client = BlockingFakeClient(block_ids={"sub-1"}, release=release, started=started)
+        throttler = CooldownThrottler()
+        n = 4
+        barrier = threading.Barrier(n)
         outcomes = []
-        lock = threading.Lock()
+        out_lock = threading.Lock()
+        all_throttled = threading.Event()
 
         def worker():
             barrier.wait()
             out = throttler.register(client, "sub-1", c, now=t0)
-            with lock:
+            with out_lock:
                 outcomes.append(out)
+            if out.status == "throttled":
+                all_throttled.set()
 
-        threads = [threading.Thread(target=worker) for _ in range(4)]
+        threads = [threading.Thread(target=worker) for _ in range(n)]
         for t in threads:
             t.start()
-        for t in threads:
-            t.join()
+        try:
+            # 第一執行緒進入 cooldown HTTP（阻塞）；其餘看到 in-flight → throttled
+            self.assertTrue(started.wait(timeout=10))
+            self.assertTrue(all_throttled.wait(timeout=10))
+            # 同 key 只送一次
+            self.assertEqual(len(client.calls), 1)
+            release.set()
+            for t in threads:
+                t.join(timeout=10)
+            self.assertEqual(len(client.calls), 1)
+            self.assertEqual(sum(1 for o in outcomes if o.registered), 1)
+            self.assertEqual(sum(1 for o in outcomes if o.status == "throttled"), n - 1)
+        finally:
+            release.set()
 
-        self.assertEqual(len(client.calls), 1)
-        self.assertEqual(sum(1 for o in outcomes if o.registered), 1)
-        self.assertEqual(sum(1 for o in outcomes if o.status == "throttled"), 3)
+    def test_different_keys_do_not_block_each_other(self):
+        t0 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+        c = Classification(kind="exhausted", scope="subscription")
+        release = threading.Event()
+        started = threading.Event()
+        client = BlockingFakeClient(block_ids={"sub-1"}, release=release, started=started)
+        throttler = CooldownThrottler()
+        outcomes = []
+        out_lock = threading.Lock()
+
+        def worker_a():
+            out = throttler.register(client, "sub-1", c, now=t0)
+            with out_lock:
+                outcomes.append(out)
+
+        def worker_b():
+            out = throttler.register(client, "sub-2", c, now=t0)
+            with out_lock:
+                outcomes.append(out)
+
+        ta = threading.Thread(target=worker_a)
+        ta.start()
+        try:
+            self.assertTrue(started.wait(timeout=10))
+            # sub-2 不該等 sub-1 的 cooldown HTTP：直接完成
+            tb = threading.Thread(target=worker_b)
+            tb.start()
+            tb.join(timeout=10)
+            self.assertFalse(tb.is_alive())
+            self.assertEqual(len(client.calls), 2)
+        finally:
+            release.set()
+            ta.join(timeout=10)
+        self.assertEqual(len(client.calls), 2)
+        self.assertEqual(sorted(o.status for o in outcomes), ["registered", "registered"])
+
+
+if __name__ == "__main__":
+    unittest.main()

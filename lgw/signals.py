@@ -114,8 +114,21 @@ def _parse_reset_in(match: re.Match, now: datetime) -> datetime | None:
     return None
 
 
+_RESETS_IN_ABR = re.compile(r"(\d+)\s*(h|m|s)")
+
+
+def _parse_resets_in(match: re.Match, now: datetime) -> datetime | None:
+    """Resets in 143h57m55s → now＋該長度；支援 XhYmZs 緊湊格式；抓不到數字回 None。"""
+    total = 0
+    for amount, unit in _RESETS_IN_ABR.findall(match.group(1)):
+        total += int(amount) * {"h": 3600, "m": 60, "s": 1}[unit]
+    if total:
+        return _to_utc(now + timedelta(seconds=total))
+    return None
+
+
 _RESET_PARSERS = {"claude": _parse_claude, "retrying_in": _parse_retrying_in,
-                  "reset_in": _parse_reset_in}
+                  "reset_in": _parse_reset_in, "resets_in": _parse_resets_in}
 
 # 順序即優先順序：額度標記先，暫時錯誤後；訊息標記優先於狀態碼（design 決定 9）。
 RULES = [
@@ -169,20 +182,14 @@ RULES = [
     {"agent": None,
      "pattern": re.compile(r"(session|weekly)\s+usage\s+limit", re.IGNORECASE),
      "signal": "ollama_limit", "kind": "exhausted", "reset": None},
-    # agy：單模型限額（model scope），須在整把 agy exhausted 與通用 transient 之前
+    # agy：整把 subscription exhausted（只認 docs/research/quota-signals.md 的樣本字串；
+    # 一般 429 維持通用 transient，不在此判；無 Resets in 時 resets_at 為 None）
     {"agent": "agy",
      "pattern": re.compile(
-         r"MODEL_CAPACITY_EXHAUSTED|model_rate_limit|"
-         r"model\s+(?:quota|limit|exhausted)|"
-         r"(?:quota|rate[-_ ]?limit)\s+(?:exceeded\s+)?for\s+model",
+         r"Individual quota reached|quota reached\.|RESOURCE_EXHAUSTED",
          re.IGNORECASE),
-     "signal": "agy_model_limit", "kind": "exhausted", "reset": None, "scope": "model"},
-    # agy：整把 subscription exhausted（含 429／RESOURCE_EXHAUSTED／quota／rate limit）
-    {"agent": "agy",
-     "pattern": re.compile(
-         r"\b429\b|RESOURCE_EXHAUSTED|quota|rate[-_ ]?limit|exhausted",
-         re.IGNORECASE),
-     "signal": "agy_limit", "kind": "exhausted", "reset": None, "scope": "subscription"},
+     "signal": "agy_limit", "kind": "exhausted", "reset": "resets_in",
+     "reset_pattern": re.compile(r"Resets in\s+(.+)", re.IGNORECASE)},
     # 其他 402／429、rate limit、overloaded：一律暫時錯誤
     {"agent": None,
      "pattern": re.compile(r"\b402\b|\b429\b|rate[-_ ]?limit|overloaded",
