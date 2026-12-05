@@ -341,7 +341,8 @@ class Gateway:
         self._service = RegistryService(config.db, policy, keys, self._clock, usage=self._usage, roles_provider=lambda: self._roles)
         self._current = _Current(self, self._service)
         self.api_server = make_api_server(self._current, config.api_host, config.api_port,
-                                          gate=auth_runtime.gate if auth_runtime else None)
+                                          gate=auth_runtime.gate if auth_runtime else None,
+                                          clock=self._clock)
         if auth_runtime is not None:
             auth_runtime.auth_log = self.api_server.auth_log  # C-607 收尾（#315）
         # 停止時只等「在途請求」，不等閒置／慢連線；連線執行緒維持 daemon
