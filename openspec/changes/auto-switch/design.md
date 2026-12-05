@@ -1,147 +1,49 @@
-# LLMGateway#390 自動模型切換設計（auto-switch）
+# LLMGateway#390 客戶端自動切換設計
 
-## 1. 現況查證
+## 現況與範圍
 
-1. **Gateway 角色選格（`lgwd/registry.py:324-404` `resolve_role`）**：
-   - 先驗 `role`（排除 `PM`／`PMO` 回 400 `role_not_selectable`）、`table`（503 `roles_unavailable` / 404 `not_found`）、`model`（403 `model_not_allowed`）、`privacy`（403 `privacy_not_allowed`）。
-   - 依序走 `slots`（線上輪換表：免費 → `codex` → `agy` → `ollama-cloud` → `claude`），每格在 `evaluate()`（`lgwd/registry.py:343-364`）依序檢查 9 項：`model_mismatch`、`privacy_not_allowed`、`short_only`、`excluded`、`excluded_family`、`not_deployed`、`subscription_cooling`、`model_cooling`、`usage_exhausted`。
-   - 全排光時（`lgwd/registry.py:373-380`）依序回 `409 cooling`（帶 `until=min(x['until'] for x in cooling), skipped=skipped`）、`409 not_deployed`（帶 `skipped`）、`409 no_candidate`（帶 `until=min((x['until'] for x in excluded), default=None), skipped`）。（註：`lgwd/errors.py:30-32` 仍殘留舊 `resolve()` 註解「沒有冷卻相關的錯誤碼」，實際上 `resolve_role` 會回 `409 cooling`。）
-   - **早退缺陷**：選出第一個 `reason is None` 的 slot 後才檢查 `authz(slot.agent)`（`lgwd/registry.py:382-383`、`lgwd/http.py:533-539`）與 `self._keys.get(sub.name)`（`lgwd/registry.py:385-392`）。若 `authz` 失敗直接回 `403 forbidden`；若 `key is None`（非 `local-login`）則把剩餘 slots 填進 `skipped` 就直接回 `409 not_deployed`，**兩者皆不會繼續嘗試後續可用 slot**。
-   - `lgw/client.py:285-315`（`Client.resolve_role`）：以 `error_data=True` 呼叫 `GET /v1/resolve?role=...`，409 的 `until` 與 `skipped` 透傳在 `Result.data`。
+`Client.resolve_role` 已透傳 409 的 `until` 與 `skipped`，`Client.cooldown(id, until, model=None)` 已支援整把與單模型。Gateway 選格後授權失敗會早退 403；取 key 與 deployed 檢查一致，取 key 失敗主要是 reload 競態。v1 不改此行為，因此 403 不代表後續格不可用。事故原因仍待原始證據，不能推定本方案必然解決事故。
 
-2. **已知事故路徑清單**（背景：codex 冷卻、Ollama 用盡，開審查隊員被拒而非落到 agy Claude 管；PM 唯讀探測見 `chatgpt-personal` 冷卻至 `03:55Z`、`antigravity-claude-oss` 冷卻至 `03:58Z`、`ollama-cloud` `usage_exhausted` 至 `12-07`）：
-   - **路徑 A（Gateway 409 `cooling`）**：`chatgpt-personal`（`subscription_cooling`）與 `antigravity-claude-oss`（`subscription_cooling`／`model_cooling`）均已在 Gateway 登錄冷卻、`ollama-cloud` `usage_exhausted`，若剩餘 `claude` 格被 `excluded_family`（假設 a：`exclude_family=anthropic` 連同 `claude-personal` 排光）或 `privacy_not_allowed`／`not_deployed`／`short_only` 跳過，即回 `409 cooling`。歸屬：**呼叫端參數策略**（過度使用 `exclude_family`）或 **呼叫端冷卻解析/登錄過長**（假設 b：`03:58Z` 與實際不符）。（待事故原文確認 `skipped`）
-   - **路徑 B（呼叫端 open 失敗未登記冷卻＋重試，假設 c）**：`resolve_role` 回 200 後，sidecar 開員失敗但未分類錯誤、未呼叫 `cooldown()`、未帶 `exclude` 重新 `resolve_role`，直接向 PM 報被拒。歸屬：**呼叫端（sidecar）**。（待事故原文）
-   - **路徑 C（Gateway `not_deployed` 早退）**：`lgwd/registry.py:385-392` 取 key 失敗直接回 `409 not_deployed`，未試後續格。`evaluate()` 的 `deployed`（`keys.deployed()`）與 `keys.get()` 判斷條件相同（`lgwd/keys.py:87-94`），故**僅 keys reload 競態可達；不列為事故成因**（除非事故原文顯示）。修復仍做（防禦性），優先序低；測試以 stub 注入 `get()` 回 `None`。
-   - **路徑 D（Gateway `authz` 403 早退）**：`lgwd/http.py:533-539` 選格後才驗 `authorize_role_slot`，失敗直接回 `403 forbidden`，未試後續格。歸屬：**Gateway 缺陷，線上可達**。範圍：僅 `enforce` 模式且請求帶 principal（`pending` 為 None 的 off／warn 不觸發）。（待事故原文）
-   - **路徑 E（403 `model_not_allowed` / `privacy_not_allowed`）**：呼叫端釘死不支援的 `model` 或 `data` 高於所有格 `privacy`（`lgwd/registry.py:335-339`）。歸屬：**呼叫端／政策**。（待事故原文）
+## 客戶端契約
 
-3. **`lgw/signals.py` 與 `lgw/client.py` 現況與缺口**：
-   - `classify`、`from_opencode_status`、`from_claude_rate_limit_event` 已能辨識 `claude-code`、`opencode`、`codex`、`openrouter`、`ollama`；`Client.cooldown(id, until, model=None)`（`lgw/client.py:334-346`）已支援整把與單模型冷卻。
-   - 缺口：(1) 無 `agent="agy"` 規則；(2) 無 `scope`（`subscription` vs `model`）與 `transient` 短冷卻策略；(3) `Signal.to_cooldown_body()` 未對 `until` 做 Gateway 上限截斷（現值 `until_max_ahead_seconds`＝691200，8 天）（超過會被 `lgwd/registry.py:478-480` 拒回 `400 until_out_of_range`）；(4) 缺統一失敗分類入口與防風暴節流。
+`open_with_fallback(client, role, task_length, opener, *, model=None, data=None, exclude=None, exclude_family=None, ref=None, max_attempts=8, max_ahead=24h, now_fn=...)` 使用現有介面。`max_attempts` 必須為正整數，`max_ahead` 為正的 timedelta；無效值在任何網路呼叫前拒絕。初始 exclude 保留並在每次失敗後加入選中 subscription，明確傳入的 exclude_family 原樣轉送，預設不傳。
 
-## 2. 設計決定與理由
+每次 resolve 成功後呼叫 `opener(handle)`；handle 提供啟動所需資料，repr、str、序列化遮蔽憑證。opener 成功只回 `OpenResult(info: dict)`，info 僅可含呼叫者確認不含秘密的 JSON 值，禁止憑證、env、handle 或私人錯誤原文；這是呼叫者的信任邊界，函式庫無法自動判斷任意內容是否為秘密。結果的 selected 僅含 slot、subscription、model、agent，另含安全的 OpenResult、attempts、最後 skipped、until 和 error；不含 handle。記錄只含識別資訊、分類碼、請求時間及登記狀態。
 
-### D1：切換器放置與邊界（雙層分工）
-- **決定**：Gateway（`lgwd`）負責「確定性選格與可插拔可用性判斷（含修復早退）」；`lgw` 函式庫負責「`open_with_fallback` 迴圈（`resolve_role → opener → 分類 → 登記冷卻 → exclude 重試`）」；sidecar（MLP repo）只負責提供 `opener` callback。
-- **為什麼**：Gateway 不啟動 agent 行程，無法得知拿到 `env` 後開員是否失敗，因此開員後失敗的 fallback 迴圈必須在呼叫端；寫在 `lgw` 可讓所有呼叫端共用同一套確定性狀態機與防風暴邏輯，不把重試邏輯散落在各 sidecar。
-- **被放棄的選項**：(1) 全放 Gateway（無法感知開員失敗）；(2) 全放 sidecar（各呼叫端重複實作且容易漏掉冷卻登記或無限重試）。
+失敗以 `OpenFailed(agent, text)` 表達，text 僅供分類；例外 args、str、repr 不得包含 text，logger 不記原文；處理時不得鏈接含秘密的例外或記錄 traceback locals。非 OpenFailed 的例外視為 unknown，不能讀取或記錄其訊息、traceback；不能讓它作為隱式 exception context 外洩。canary 檢查結果、例外 str/repr、格式化 traceback 與 log。opener 自身亦負責不記秘密。
 
-### D2：`open_with_fallback` 介面與停止條件
-```python
-@dataclass(frozen=True)
-class AttemptRecord:
-    slot: int
-    subscription: str
-    model: str
-    outcome: str               # "ok" | "open_failed" | "resolve_rejected"
-    classification: str | None # 分類碼，不含原文
-    cooldown_registered: bool
-    until: str | None          # RFC 3339 UTC
+迴圈：resolve → opener → 分類 → 有需要時盡力登記 → 將 subscription 加入本輪 exclude → resolve。開員成功即停止；409 原樣帶回其 until/skipped，錯誤為 exhausted_chain；400、401、403、404、503 為 policy_rejected，停止且不登記；傳輸失敗或其他非 409 的服務失敗為 unreachable，停止。達 max_attempts 返回 max_attempts；若服務仍回已試過的 subscription，返回 exhausted_chain 防止重複開員。attempt 數只計實際 opener 呼叫。until 僅轉送 Gateway 值，不自行保證有下一格。
 
-class OpenFailed(Exception):
-    """opener 失敗的唯一契約：拋出此例外。text 只供 classify，不進 AttemptRecord／log／repr。"""
-    def __init__(self, agent: str, text: str): ...
-    def __repr__(self): ...      # 不含 text
+本輪所有失敗（含 unknown、model scope）都排除整把 subscription：agy 一支模型限額會使同訂閱其他模型本輪也被排除。model scope 仍以 model 登記冷卻；下一次獨立 resolve 若 Gateway 已有該模型冷卻即可正確跳過該模型。登記失敗時沒有跨請求的這項緩解。
 
-@dataclass(frozen=True)
-class SlotInfo:                  # 不含 env／金鑰
-    slot: int
-    subscription: str
-    model: str
-    agent: str
+## 分類、時間與節流
 
-@dataclass(frozen=True)
-class FallbackResult:
-    ok: bool
-    selected: SlotInfo | None  # 只回 subscription／model／slot／agent；env 由 opener 取用，不進結果
-    open_output: Any | None
-    error: str | None          # "exhausted_chain" | "max_attempts" | "policy_rejected" | "unreachable"
-    until: str | None          # 鏈走完時下一格最早解除時刻
-    attempts: tuple[AttemptRecord, ...]
-    skipped: list[dict]
+`signals.py` 擴充 agy 額度規則與 `scope=subscription|model`，保留既有 agent 分類；明確單模型限額使用 model，其餘 exhausted 預設 subscription。transient 請求 model scope 的 now+120 秒；exhausted 使用解析重置時刻，無解析值時請求 now+1 小時；unknown/normal 不登記。所有請求期限截斷到 client 注入的 `now + max_ahead`（預設 24 小時）；過去或無效時刻不送登記。此值不是伺服器政策的保證：時鐘偏差、政策較小或舊版不支援都可能拒絕。400 `until_out_of_range`、其他 HTTP 拒絕、舊版不認 model 登記及傳輸失敗均不阻止本輪本地排除並繼續；不得降級成意外的整把登記。記錄失敗狀態但不含 response 原文。Gateway 同層只延長冷卻：120 秒是請求值，該層有效期限為既有與新值較晚者；整把冷卻另行生效，不能保證實際只冷卻 120 秒。
 
-def open_with_fallback(
-    client: Client, role: str, task_length: str,
-    opener: Callable[[ResolvedHandle], Any], *,
-    model: str | None = None, data: str | None = None,
-    exclude: list[str] | None = None, exclude_family: list[str] | None = None,
-    ref: str | None = None, max_attempts: int = 8,
-    tz=None, now_fn: Callable[[], datetime] | None = None,
-) -> FallbackResult: ...
-```
-- **`opener` 契約**：`opener(handle)` 收到 `ResolvedHandle`（持有 `resolve_role` 回傳的 env；`__repr__`／`__str__`／`__reduce__`／`json` 序列化一律拒絕或遮蔽，對齊 #389 `CredentialMaterial`），只有 opener 內部能取 env。成功＝正常回傳（值放 `open_output`）；失敗＝拋 `OpenFailed(agent, text)`；其他例外視為 `unknown`（不登記冷卻、本輪排除該 `(subscription, model)`），且不讀其訊息。
-- **停止條件**：(1) `opener` 成功 → `ok=True`；(2) `resolve_role` 回 409（`cooling`／`not_deployed`／`no_candidate`）→ 鏈走完，回 `error="exhausted_chain"` 並帶 `until` 與 `skipped`；(3) `resolve_role` 回 400／401／403／404／503 → `error="policy_rejected"`（不重試）；(4) 嘗試次數達 `max_attempts` → `error="max_attempts"`；(5) 同一 `(subscription, model)` 已在本輪試過 → 強制停止不重複試。
-- **排除粒度**：`exhausted` 且 `scope=subscription` → `exclude` 加整把訂閱；`scope=model`、`transient`、`unknown` → 本輪只排除該 `(subscription, model)`，經 `resolve_role` 新增的 `exclude_model` 參數（見 D5）；避免 agy 單模型限額把同訂閱其他模型一起排掉。
-- **family 排除**：`open_with_fallback` 預設不帶 `exclude_family`，只在呼叫端明確傳入時轉送。
+process 內節流 key 為 `(subscription, scope, model if scope == model else None)`，成功登記後才快取 `(until, cached_at)`；60 秒內 `new_until <= last_until + 30s` 才略過，否則重送；失敗不快取。不同 scope 不能互相節流，過期後重送以容許外部清除。併發實作須同步檢查與更新以避免風暴；節流是盡力而為，跨 process 不保證去重。
 
-### D3：失敗分類、冷卻時間來源與防風暴
-| 類別 | 範例訊號 | 冷卻範圍 (`scope`) | `until` 來源 | 預設／上限 |
-|---|---|---|---|---|
-| `exhausted` | `claude_limit`、`codex_limit`、`zen_*_limit`、`ollama_limit`、`agy_quota`（內部分類碼） | 依規則（預設 `subscription`，單模型限額如 `agy` 特定模型為 `model`） | 原文解析優先；無則預設 | 預設 `now + 3600s`；上限＝Gateway 提供的 `cooldown_max_ahead_seconds` 減 3600s（見下「上限來源」），不寫死 |
-| `transient` | `at capacity`、`429`、`overloaded`、`in_flight_budget` | 固定 `model`（單模型；登記 `POST /cooldown` 帶 `model`） | 不解析長時刻 | **定案**：登記單模型 `120s` 短冷卻（不套 1 小時） |
-| `unknown` | 無法分類（設定錯、二進位錯等） | **不登記冷卻** | — | **定案**：本輪 `exclude_model` 跳過該 `(subscription, model)`，不登記冷卻 |
+#389 的 Signal 欄位依序交付：本 change PR-1 先加入 scope 與分類，#389 後續 rebase 加白名單 signal；本 change 不給 `Client.cooldown` 加 signal 參數，也不傳 signal。後續 #389 可將 `agy_quota` 映射 `other_quota_signal`；需由 #389 作者同步其 tasks 依存，不假設已完成。
 
-- **上限來源**：`GET /v1/resolve` 角色回應與 409 本體新增加性欄位 `cooldown_max_ahead_seconds`（取自政策 `until_max_ahead_seconds`）；`lgw` 取最近一次回應的值，截斷至 `now + (值 − 3600s)`；`signals.to_cooldown_body(..., max_ahead_seconds=None)` 亦可由呼叫端注入。取不到值時不送長冷卻，退回預設 `3600s`。政策改小（如 1 天）時截斷隨之改小。
-- **訊號白名單映射（對齊 #389）**：送進 `cooldown(signal=...)` 的值只能是 #389 白名單。`agy_quota` 映射為 `other_quota_signal`（**選定此法**，不要求 #389 增項）；`transient`／`unknown` 不是 signal，不送 `signal`。
-- **防風暴**：`lgw` 在 process 內快取 `(subscription, model) -> (last_until, cached_at)`；**相同窗口**（`new_until <= last_until + 30s`，不比較錯誤分類）且 `now - cached_at < 60s`（TTL）時略過 `POST /cooldown`；超過 TTL 即失效並重送，使外部 `cooldown-clear` 後不長期遮蔽。Gateway 端 `register_cooldown` 維持取較晚 `until`（`lgwd/registry.py:428-439`）。
+## MyPMO#634
 
-### D4：可插拔可用性來源（`AvailabilitySource`）
-```python
-class AvailabilityStatus(NamedTuple):
-    state: Literal["available", "cooling", "exhausted", "unknown"]
-    until: datetime | None
-    reason: Literal["subscription_cooling", "model_cooling", "usage_exhausted"] | None
-    # reason 與 evaluate() 現行字串逐字相同；available／unknown 時為 None
+- 私有 repo 的 data：Gateway 缺省為 real 並與 role floor 取較嚴者；呼叫者仍須正確宣告。sidecar／Atelier 應依 repo 能見度帶 data，私有 repo 用 real。Gateway 額外檢查列後續，不在本 change 實作。
+- agy 隊員 harness 回「沒有未完成的工作」：轉 sidecar／harness 查證；換模型重開掉任務脈絡是待驗假設，應確認並保留任務簡報。
+- agy 輪換表的 model 已含後綴、effort 必為 null，載入時驗訂閱 allow；`-high` 來自 sidecar `<model>-<effort>` 轉換只是待驗假設。轉 sidecar 檢查使用 Gateway model 原樣，以及 MLP 的 `review_eligible_models` 與 rev 鏈對齊；Gateway 驗審查清單須先取得權威清單，列後續。
 
-class AvailabilitySource(Protocol):
-    def status(self, subscription: str, model: str, now: datetime) -> AvailabilityStatus: ...
-```
-- **第一版實作（`LocalStateAvailabilitySource`）**：讀現有 `Store` 的 `cooldown`、`model_cooldowns` 與 `UsageService` 的 `exhausted_until(usage, now)`，依優先序回傳狀態與最晚 `until`。
-- **reason 契約**：`skipped[].reason` 與 409 `cooling`／`no_candidate` 的分桶一律取自 `AvailabilityStatus.reason`，字串與現行 `lgwd/registry.py:354-381` 逐字相同（`lgwctl/audit_summary.py`、`lgwctl/c2_metrics.py`、`tests/test_n13a_*.py` 依賴）。
-- **為什麼**：將「冷卻與用量判斷」從 `resolve_role` 內聯邏輯抽成協定，本版零外部依賴。
+## 後續
 
-### D5：`resolve_role` 逐格迴圈與 `exclude_model`
-- 新增選填參數 `exclude_model`（`GET /v1/resolve?exclude_model=<subscription>/<model>`，可重複；以第一個 `/` 切分）；命中該格記 `skipped` reason `excluded_model`（僅使用此參數時才出現，既有 reason 不變）。
-- 迴圈偽碼（取代現行「選出第一個可用格後才檢查 key／authz」）：
-```
-skipped = []
-for n, slot in enumerate(slots):
-    reason = evaluate(slot)          # 含 excluded_model；reason 取自 AvailabilityStatus
-    if reason: skipped.append(n, slot, reason); continue
-    key = None if local-login else keys.get(slot.subscription)
-    if key is None and not local-login: skipped.append(n, slot, "not_deployed"); continue
-    if not authz(slot.agent):         # 僅 enforce 且有 principal 才可能 False
-        skipped.append(n, slot, "forbidden"); continue   # reason 不洩漏權限細節
-    return selected(n, slot, key)
-raise 409/403 依 skipped 分桶（全排光才回；cooling／not_deployed／no_candidate 規則不變；
-    若所有格僅因 forbidden 排除則 403）
-```
+提議 PM 依工單規則另開後續 change／issue，涵蓋 Gateway 逐格容錯、`exclude_model`、`cooldown_max_ahead_seconds`、可插拔 `AvailabilitySource` 與上述 #634 Gateway 檢查。下列為第二輪審查原文需求清單，並非 v1 規格；需重新設計、跨 repo 協調及驗證：
 
-### D6：與 #389 的關係（X1／X2／X3）
-- **兩個概念不同粒度**：#389 的 availability 是 bucket 粒度、唯讀輸出面（`GET /v1/availability`）；#390 的 `AvailabilitySource` 是 `(subscription, model)` 粒度，供 resolve 內部使用。
-- **資料流**：#389 抓取器是 `AvailabilitySource` 的一個**資料來源**——寫入同一份快取／冷卻表（受控冷卻寫入，#389 P3）；#390 的 `LocalStateAvailabilitySource` 讀同一份快取與冷卻表，不重複抓取。#389 不需實作 `AvailabilitySource` 介面。
-- **resolve 變更歸屬**：#389 本身不改 `resolve`；#390 的 `resolve_role` 改動是唯一動 resolve 的 change（#389 design §5 的承諾改為此說法；#389 側對應文字由其作者同步）。
-- **`Signal` 欄位先後**：#390 PR-2（`scope`＋統一分類入口）**先**，#389 5.1（白名單 `signal` 欄位）**後**；兩邊 tasks 寫依存；`Client.cooldown` body 組裝由後者 rebase。
+**H1．授權偽碼不能直接運作，且混合原因會把授權拒絕降為 409。** design:114 原文 `if not authz(slot.agent):`；現行 `http.py:533-537` 的 `authorize_slot` 成功時回 `None`，enforce 拒絕時先 `settle(verdict)` 回應再拋 `_Responded`，不是布林 predicate；warn 下還會 settle 一次，後續不再能對實際選中格正確 settle。逐字實作會把成功視為 false 或仍早退。又 design:117-118「若所有格僅因 forbidden 排除則 403」：先前 cooling／excluded 加上一個未授權但可用格，現行先選該格並 403，新設計則回 409；key 與 authz 順序亦倒置，兩者同時失敗時現行先 403。需明定純判斷、只在最終決策 settle 一次的 off/warn/enforce 回呼契約、混合原因與權限資訊揭露策略，納入 HTTP 整合正負例及稽核。
 
-## 3. 安全
+**H2．理由字串不變不足以保證 409／skipped 原樣。** design:100「依優先序回傳狀態與最晚 `until`」、:117「規則不變」，spec:34「409 分桶與既有行為逐字相同」。現行 `registry.py:345-363` 對 *每格* 先合併 subscription/model/usage 的最晚 until，然後才按 model mismatch、privacy、short_only、exclude、family、not_deployed、三種冷卻的先後取第一 reason；即使 reason 是 excluded 或 privacy 也帶 until。`:374-380` 更用 excluded/short_only 的 until 算 no_candidate。若 AvailabilitySource 只在 availability reason 命中時提供 until，既有 excluded 格會丟 until，409 body 改變；若先檢查 availability 也會改 reason。A-4 僅測各自冷卻，未測同格重疊及非冷卻 reason 的 until。另 reload 競態時舊版直接 409 not_deployed、新版可選後格是刻意改變，不能宣稱所有輸出原樣。請列明原先九項順序、所有格 lift 計算及原 409 優先級，區分刻意變更並加混合表格測試。
 
-- `AttemptRecord`、`FallbackResult`、`lgwd` log 與 audit **只記分類碼（如 `codex_limit`）與 `until`，嚴禁儲存或列印錯誤原文與憑證**。
-- 不新增任何上游 HTTP 請求，完全依賴本地冷卻表、既有 `usage` 快取與 `opener` 回傳錯誤。
+**H3．重複 exclude_model 與正式規格及升級順序衝突。** design:105 原文「`exclude_model=<subscription>/<model>`，可重複」；`openspec/specs/resolve/spec.md:87-88` 要求同一 query 重複 400，`http.py:226-248` 的已知參數均如此，C-902（:256-262）依形狀錯誤跳過授權。必須明確修改既有 resolve 規格及 rolequery/parser、重複／空值／百分比編碼／斜線及畸形值、非 role 請求語意，並定義 C-902 是保留還是例外，覆蓋 off/warn/enforce。舊 Gateway 將未知 query 忽略（resolve spec:80-81），新 client 對舊 server 的 model 排除會被忽略而重選同格，按 D2:74 提前停止，故需要明確伺服器先升級／能力協商與退版測試。此仍是既有 resolve op，`auth_registry.py:55`、`auth_authz.py:64-65,77-84` 看不出需要新增名冊 op；須保留原 principal/role/agent 授權，不應因此加權限。回應欄位也須明定 200 的 meta 或頂層、409 位置與舊端忽略規則。
 
-## 4. 未決與需本人決定的事
+**H4．上限算法對合法政策會產生過去時間，120 秒也可能被拒。** design:85 原文「截斷至 `now + (值 − 3600s)`；取不到值時… `3600s`」，:82「登記單模型 `120s`」。`policy.py:309-311` 只要求正整數：上限 3600 時截到現在、低於 3600 時截到過去；`registry.py:468-480` 拒絕過去或超出上限，且 client/server 時鐘差與傳輸延遲令邊界更脆弱。上限 60 秒時 transient 120 秒也被拒；舊 server 不回欄位而 fallback 3600 不能保證政策允許。需定義有界正安全餘量、小上限／時鐘偏差／未知上限的降級（必要時不登記仍繼續排除）、登記失敗處置及測試。A-10 的 86400 與 A-11 不足。
 
-（#1、#2 已定案，保留表供追溯。）
+**M1．允許非授權 slot 的資料進 skipped 的安全界線未定。** spec:14-16「第 1 格記進 `skipped`（不洩漏權限細節）」但現行記錄含 subscription、model、slot（`registry.py:363`），`forbidden` 本身也暴露權限結果；需定義授權前可否向 caller 回傳這些值，及 403 audit／警告模式行為，測 mixed forbidden 與 success。
 
-| # | 議題 | 選項 | 建議 |
-|---|---|---|---|
-| 1（已定案 b） | `transient` 錯誤是否登記 120s 短冷卻 | (a) 僅本輪 `exclude` 不登記；(b) 登記 120s 短冷卻 | **(b) 登記 120s 短冷卻**：避免多個 concurrent 開員請求同時撞同一把剛 `429` 的訂閱 |
-| 2（已定案 b） | `unknown` 錯誤是否繼續嘗試下一格 | (a) 立即中止；(b) 本輪 `exclude` 跳過但不登記冷卻 | **(b) 跳過但不登記**：部分環境差異只影響特定 agent（如缺某 CLI），讓後續格有機會接手 |
+**M4．#389 資料流與跨分支依存仍未落實。** design:123「#389 抓取器…寫入同一份快取／冷卻表」；#389 design:202-214 的受控冷卻是 POST 補齊，抓取器使用 usage 快取，未規定自動寫冷卻表；#389 design:220-221 又說 #390 自行讀 `/v1/availability`，與本版 Gateway 內部讀取不同。須兩側同步誰寫什麼、bucket 到 model 的映射與有限責任，避免誤認已達成；#389 tasks 5.1 未宣告先後，應轉作者補。
 
-## 5. 與 MyPMO#634 對應
-
-| # | 坑 | Gateway 側（本 repo） | 轉單（非本 repo） |
-|---|---|---|---|
-| 1 | 私有 repo 誤標 `data:public` 而挑到免費模型 | 核對：`lgwd/registry.py:337` `params.get("data") or "real"`，缺省＝`real`（最嚴）已成立，且與 role floor 取較嚴者；Gateway 不意識專案（本人 12-03）。可做：`skipped`／audit 已記 `data_effective`、`data_declared`（`lgwd/store.py:190-191`），保留不改；tasks 加一條缺省測試 A-14。 | sidecar／Atelier：依 repo 能見度（私有→`real`）帶 `data`，不靠 PM 記得；列 PR-3 轉單 3.4 |
-| 2 | role open 的 agy 隊員 harness 回「沒有未完成的工作」不做事 | 無（非 Gateway） | sidecar／harness 轉單。我方觀察：審查隊員被限流換模型後掉任務脈絡（換把重開時任務簡報未帶入）；列 PR-3 轉單 3.5 |
-| 3 | 審查者 effort 與 `review_eligible_models` 對不上（agy 審查者被開成 `gemini-4-hydrogen-high`） | 核對：`policy/role-rotation.default.json` 的 rev 鏈 agy 格 model 已帶後綴（`gemini-4-hydrogen-medium`、`gemini-4-neon-low`、`claude-sonnet-5-5-high`），`effort` 必為 `null`（`lgwd/roletable.py:61` 對 agy 拒絕非 null）；載入時已驗 model 符合訂閱 `models.allow`（`roletable.py:73`）。故 resolve 回傳的 model 已是完整 id，**不該再附 effort 後綴**；`-high` 來自 sidecar 的 `<model>-<effort>` 轉換。`review_eligible_models` 不在本 repo（未核對其內容）。Gateway 可加：表載入驗證「rev 鏈每格 model ∈ 審查可用清單」需先有清單來源（未決）；resolve 回應已帶 `effort`／`model`，不另改。 | sidecar：agy 隊員以 Gateway 回傳 model 原樣開，不再套 `<model>-<effort>`（agy 的 effort 已在 model 內）；MLP 的 `review_eligible_models` 與輪換表 rev 鏈對齊，列 PR-3 轉單 3.6 |
+與 #389 對接須明確指定誰寫 usage cache、誰能 POST cooldown、bucket→model 的映射與責任邊界；現有證據不足以宣稱抓取器自動寫冷卻表。後續需同步 #389 的唯讀 availability 與 resolve 內部來源設計。上面的 H1／H2 需加入授權回呼、混合原因與 skipped/until 逐字測試表；H3 需處理正式 resolve 規格、parser、升級順序；H4 需處理政策上限與降級。
