@@ -575,6 +575,54 @@ class StructuralSignalEdgeCasesTest(unittest.TestCase):
         with self.assertRaises(Exception):
             sig.exhausted = False  # type: ignore
 
+    def test_resets_in_compact_ignores_trailing_upgrade_and_non_compact(self):
+        now = datetime(2026, 12, 5, 10, 0, 0, tzinfo=timezone.utc)
+        # 緊湊格式後接 "Upgrade for 2 more limits."，不該把 "2 m" 當成額外 120 秒
+        out_upgrade = classify(
+            "agy",
+            "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. "
+            "Resets in 143h57m55s. Upgrade for 2 more limits.",
+            now=now,
+        )
+        self.assertEqual(out_upgrade.kind, "exhausted")
+        self.assertEqual(
+            out_upgrade.resets_at,
+            now + timedelta(hours=143, minutes=57, seconds=55),
+        )
+
+        # 非緊湊格式（如 "2 days."、"1 day 3 hours."、"1h 30m."）回 None（由 cooldown 走預設 1 小時）
+        for msg in (
+            "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Resets in 2 days.",
+            "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Resets in 1h 30m.",
+            "RESOURCE_EXHAUSTED: You have exhausted your capacity on this model. Resets in 1 day 3 hours.",
+        ):
+            out_non_compact = classify("agy", msg, now=now)
+            self.assertEqual(out_non_compact.kind, "exhausted")
+            self.assertIsNone(out_non_compact.resets_at)
+
+        # 緊湊格式（含句點與無句點結尾）
+        out_hms_dot = classify(
+            "agy",
+            "RESOURCE_EXHAUSTED: Resets in 1h30m55s.",
+            now=now,
+        )
+        self.assertEqual(out_hms_dot.kind, "exhausted")
+        self.assertEqual(
+            out_hms_dot.resets_at,
+            now + timedelta(hours=1, minutes=30, seconds=55),
+        )
+
+        out_no_dot = classify(
+            "agy",
+            "RESOURCE_EXHAUSTED: Resets in 143h57m55s",
+            now=now,
+        )
+        self.assertEqual(out_no_dot.kind, "exhausted")
+        self.assertEqual(
+            out_no_dot.resets_at,
+            now + timedelta(hours=143, minutes=57, seconds=55),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

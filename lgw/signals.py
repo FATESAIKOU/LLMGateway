@@ -28,6 +28,7 @@ class Classification:
     kind: str  # exhausted | transient | normal
     signal: str | None = None  # design 決定 6 的 signal 列舉
     resets_at: datetime | None = None  # UTC aware；判讀不出為 None
+    scope: str = "subscription"  # subscription | model
 
 
 @dataclass(frozen=True)
@@ -113,8 +114,27 @@ def _parse_reset_in(match: re.Match, now: datetime) -> datetime | None:
     return None
 
 
+_RESETS_IN_COMPACT = re.compile(r"^\s*(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?=\.|$)")
+
+
+def _parse_resets_in(match: re.Match, now: datetime) -> datetime | None:
+    """Resets in 143h57m55s → now＋該長度；只接受完整緊湊 XhYmZs 格式；不符回 None。"""
+    m = _RESETS_IN_COMPACT.match(match.group(1))
+    if not m:
+        return None
+    h, mins, s = m.groups()
+    total = (
+        (int(h) * 3600 if h else 0)
+        + (int(mins) * 60 if mins else 0)
+        + (int(s) if s else 0)
+    )
+    if total:
+        return _to_utc(now + timedelta(seconds=total))
+    return None
+
+
 _RESET_PARSERS = {"claude": _parse_claude, "retrying_in": _parse_retrying_in,
-                  "reset_in": _parse_reset_in}
+                  "reset_in": _parse_reset_in, "resets_in": _parse_resets_in}
 
 # 順序即優先順序：額度標記先，暫時錯誤後；訊息標記優先於狀態碼（design 決定 9）。
 RULES = [
@@ -168,6 +188,14 @@ RULES = [
     {"agent": None,
      "pattern": re.compile(r"(session|weekly)\s+usage\s+limit", re.IGNORECASE),
      "signal": "ollama_limit", "kind": "exhausted", "reset": None},
+    # agy：整把 subscription exhausted（只認 docs/research/quota-signals.md 的樣本字串；
+    # 一般 429 維持通用 transient，不在此判；無 Resets in 時 resets_at 為 None）
+    {"agent": "agy",
+     "pattern": re.compile(
+         r"Individual quota reached|quota reached\.|RESOURCE_EXHAUSTED",
+         re.IGNORECASE),
+     "signal": "agy_limit", "kind": "exhausted", "reset": "resets_in",
+     "reset_pattern": re.compile(r"Resets in\s+(.+)", re.IGNORECASE)},
     # 其他 402／429、rate limit、overloaded：一律暫時錯誤
     {"agent": None,
      "pattern": re.compile(r"\b402\b|\b429\b|rate[-_ ]?limit|overloaded",
@@ -208,8 +236,10 @@ def classify(agent: str, text: str | None, now: datetime | None = None,
             target = sub.search(text) if sub is not None else match
             if target is not None:
                 resets_at = parser(target, now)
+        default_scope = "model" if rule["kind"] == "transient" else "subscription"
+        scope = rule.get("scope", default_scope)
         return Classification(kind=rule["kind"], signal=rule["signal"],
-                              resets_at=resets_at)
+                              resets_at=resets_at, scope=scope)
     return Classification(kind="normal")
 
 
