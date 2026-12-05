@@ -115,7 +115,7 @@ Gateway SHALL 透過內部抓取器（`UsageService`）依「訂閱 map」（`su
 - **THEN** `GET /v1/availability` 立即回 `200`，`ollama-cloud` 為 `"unknown"` 且 `openrouter` 正常回傳 `"available"`
 
 ### Requirement: 多管 Adapter 擴充與錯誤隔離
-`OllamaUsageAdapter` SHALL 同時支援 legacy `included.session`/`weekly` 與新方案 `included.balance_usd`/`allowance_usd`/`period.until`（`allowance_usd <= 0` 或型別無效時回 `parse_error`）。`CodexUsageAdapter`（`codex app-server` `account/rateLimits/read`）與 `OpenCodeGoUsageAdapter`（`/zen/go/v1/usage`）於子行程逾時、憑證過期或端點回 403/404 時，MUST 回傳固定失敗碼並退避，不輸出任何 `auth.json` 或 token 原文。
+`OllamaUsageAdapter` SHALL 同時支援 legacy `included.session`/`weekly` 與新方案 `included.balance_usd`/`allowance_usd`/`period.until`（`allowance_usd <= 0` 或型別無效時回 `parse_error`）。`CodexUsageAdapter`（`codex app-server` `account/rateLimits/read`）與 `OpenCodeGoUsageAdapter`（`/inference/go/v1/usage`）於子行程逾時、憑證過期或端點回 403/404 時，MUST 回傳固定失敗碼並退避，不輸出任何 `auth.json` 或 token 原文。
 
 #### Scenario: Ollama 新方案與無效欄位拒絕
 - **WHEN** `ollama-cloud` 回傳合法 `included.balance_usd=72.5`、`allowance_usd=100` 與 `period.until`，或回傳 `allowance_usd=0`

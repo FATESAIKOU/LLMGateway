@@ -15,7 +15,7 @@
         ├── OpenRouterUsageAdapter (沿用 lgwd/usage_openrouter.py)
         ├── OllamaUsageAdapter     (沿用＋擴充 lgwd/usage_ollama.py)
         ├── CodexUsageAdapter      (新增：codex app-server RPC，待實測)
-        ├── OpenCodeGoUsageAdapter (新增：/zen/go/v1/usage，待實測)
+        ├── OpenCodeGoUsageAdapter (新增：/inference/go/v1/usage，官方文件，第一梯隊候選)
         └── UnsupportedAdapter     (agy / opencode-zen 免費 / groq：回傳 not_applicable)
                  │ (寫入記憶體快取，single-flight、失敗隔離)
                  ▼
@@ -30,13 +30,13 @@
   - `lgwd/usage.py` 已具備 `UsageService`、`FetchResult`、`ProcessGuard`、`PIPE_TABLE`、`build_usage`、指數退避（`max(TTL * 2^(failures-1), Retry-After)`）與記憶體快取機制。
   - 既有 `lgwd/usage_claude.py`（`ClaudeUsageFetcher`）、`lgwd/usage_openrouter.py`（`OpenRouterUsageFetcher`）、`lgwd/usage_ollama.py`（`OllamaUsageFetcher`）直接轉為對應訂閱的 Adapter，保留其已驗證的解析與子行程隔離邏輯。
 
-### 1.2 「訂閱 Map」與命名慣例（`pws-system` 查證與最小提案）
+### 1.2 「訂閱 Map」與命名慣例（最小提案）
 
-- **`pws-system` 查證結果**：經搜尋本 repo 所有程式碼與 `docs/` 文件，**查無 `pws-system` 命名慣例記載**。
+- **既有命名慣例查證結果**：本人另有私有的憑證命名慣例，其內容不在本 repo；經搜尋本 repo 所有程式碼與 `docs/` 文件，**查無該慣例的記載**，故本設計不假設其細節，僅提出與 `lgwd/keys.py` 相容的最小命名，由本人對照既有慣例確認或調整。
 - **最小命名提案（相容既有 `lgwd/keys.py`）**：
   - `lgwd/keys.py:KEY_NAMES` 現行採用 **全大寫蛇形鍵名（`UPPER_SNAKE_CASE`）**，例如 `CLAUDE_PERSONAL_OAUTH_TOKEN`、`CLAUDE_COMPANY_OAUTH_TOKEN`、`OPENROUTER_API_KEY`、`OPENCODE_ZEN_API_KEY`、`OLLAMA_API_KEY`、`GROQ_API_KEY`。
   - 對於**目錄／檔案型登入憑證**（如 `codex` `auth.json`、`agy` 登入目錄），延用同風格的環境參考鍵名與小寫 kebab-case 插槽名（slot name）：
-    - systemd `LoadCredential` / `/etc/llmgateway/credentials/` 插槽名：`kebab-case`（如 `claude-personal-oauth`、`codex-chatgpt-personal`、`agy-local-login`）。
+    - systemd `LoadCredential`（**尚未實作**，見 tasks 1.1）／`/etc/llmgateway/credentials/` 插槽名：`kebab-case`（如 `claude-personal-oauth`、`codex-chatgpt-personal`、`agy-local-login`）。
     - 訂閱 Map 設定鍵名：`UPPER_SNAKE_CASE`（如 `CODEX_PERSONAL_AUTH_DIR`、`AGY_LOGIN_DIR`）。
 - **訂閱 Map（`subscription_map`）結構**：
   - 訂閱 Map 是純設定參考表（可置於政策檔或專用設定檔），**只記錄「哪一管對應哪一份存取資訊的名稱或路徑」**，絕不存放任何 token、key 或密碼實際值。
@@ -48,12 +48,12 @@
 | 訂閱 ID | 建議 `CredentialRef.kind` | 存取資訊名稱／插槽（不含值） | 備註 |
 |---|---|---|---|
 | `claude-personal` | `env_key`（或 `systemd_cred`） | `CLAUDE_PERSONAL_OAUTH_TOKEN` | 1 年期 `setup-token` |
-| `claude-company` | `env_key`（或 `systemd_cred`） | `CLAUDE_COMPANY_OAUTH_TOKEN` | 1 年期 `setup-token`（須實測 `rate_limits`） |
+| `claude-company` | `env_key`（或 `systemd_cred`） | `CLAUDE_COMPANY_OAUTH_TOKEN` | 1 年期 `setup-token`（依官方文件預期不吐 `rate_limits`，實測為確認） |
 | `openrouter` | `env_key` | `OPENROUTER_API_KEY` | Bearer API key |
 | `ollama-cloud` | `env_key` | `OLLAMA_API_KEY` | Bearer API key |
 | `opencode-zen` | `env_key` | `OPENCODE_ZEN_API_KEY` | 僅推論用；免費額度無查詢 API |
-| `opencode-go` | `env_key` | `OPENCODE_ZEN_API_KEY`（或獨立 `OPENCODE_GO_API_KEY`） | 待實測 `/zen/go/v1/usage` |
-| `chatgpt-personal` | `dir`（或 `none`） | `codex-chatgpt-personal`（獨立 `CODEX_HOME`） | **嚴禁與 worker 共用同份 `auth.json`** |
+| `opencode-go` | `env_key` | `OPENCODE_ZEN_API_KEY`（現行 `KEY_NAMES` 已對應；若改獨立 `OPENCODE_GO_API_KEY`，須先改 `lgwd/keys.py`，見 tasks 1.1） | 官方端點 `inference/go/v1/usage`（以實測確認授權） |
+| `chatgpt-personal` | `dir`（或 `none`） | `codex-chatgpt-personal`（獨立 `CODEX_HOME`） | 建議不與 worker 共用同份 `auth.json`（保守操作建議，理由為避免兩處同時 refresh，屬推論，見 §2.2） |
 | `antigravity-gemini` / `antigravity-claude-oss` | `none`（短期） / `dir`（若做探活） | `agy-local-login`（兩者共用） | 嚴禁抽 OAuth token；無官方用量 API |
 
 ### 1.3 Adapter 統一介面與統一輸出格式
@@ -80,22 +80,22 @@
 
 | 管線（訂閱） | 官方／實際可行取得方式 | 所需存取資訊 | 拿得到什麼 / 拿不到什麼 | 「Token 還是 Session/Key」建議 | 失效週期／封鎖風險／ToS | 來源與狀態標記 |
 |---|---|---|---|---|---|---|
-| **Claude 個人** (`claude-personal`) | 跑未修改原版 `claude` CLI（pty + `--settings` statusLine 讀 `rate_limits`） | `CLAUDE_CODE_OAUTH_TOKEN`（`claude setup-token` 產出） | **拿到**：`five_hour`、`seven_day` 已用 % 與 `resets_at`。<br>**拿不到**：官方無獨立公開 REST 額度端點。 | **建議 `setup-token`（LLM OAuth token 放 `keys.env`）**；優於互動 `/login` session（無須頻繁 refresh）。 | **效期**：1 年。<br>**風險／ToS**：官方設計給 CI/headless 使用，透過未修改 CLI 執行風險低；每次探測會消耗極少量 `haiku` turn（建議 TTL ≥ 30m）。 | **已驗**：`lgwd/usage_claude.py` 測試與 2026-10-25 pty 探測。<br>**官方文件**：`code.claude.com/docs/en/authentication`、`statusline`（2026-12-05 讀取）。<br>**待實測**：`setup-token` 在真機 `rate_limits` 是否完整吐出（由本人放憑證後在主機做）。 |
-| **Claude 公司** (`claude-company`) | 同上（`claude` pty + statusLine） | `CLAUDE_CODE_OAUTH_TOKEN`（公司帳號 `setup-token`） | **未知／待實測**：官方 `statusline` 文件僅明寫 Pro/Max 有 `rate_limits`，Team/Enterprise 是否吐出 `rate_limits` 文件未明寫；無獨立公開 REST 端點。 | **建議 `setup-token`（同個人管）**；若實測不吐 `rate_limits`，退回 `no_windows` + `manual_cooldown`。 | **效期**：1 年（依組織政策可能提前撤銷）。<br>**風險／ToS**：須遵守公司組織允許使用 `setup-token` 之規範。 | **官方文件**：`code.claude.com/docs/en/costs`、`statusline`（2026-12-05 讀取）。<br>**待實測**：Team/Enterprise `setup-token` 實機是否回報 `rate_limits`（由本人放憑證後在主機做）。 |
-| **agy Gemini 管** (`antigravity-gemini`) | 無官方用量 API；`/usage` 僅為互動 TUI 面板（headless `stream-json` 不支援 `/usage`）。僅可執行未修改 `agy -p` 試打探活（耗額度且只知過或不過）。 | 本機 `agy` 登入目錄（`agy auth login`） | **拿不到**：剩餘百分比與重置時間（無公開 REST API、無 JSON `/usage` 輸出）；`gemini-pro-orchestrator*` 扣除倍數未知。<br>**僅可得**：發生限流時由呼叫端回報 `RESOURCE_EXHAUSTED`／`Resets in ...` 登錄冷卻。 | **必須用本機 `agy` 登入目錄（若要探活），絕不抽 OAuth token**。短期建議**不放登入到 Gateway 主機**，維持 `manual_cooldown`／`sidecar_report`。 | **效期**：依 Google OAuth session。<br>**風險／ToS**：Antigravity 附加條款第 6 條**明確禁止**抽取 OAuth token 給第三方軟體或跨人共用／彙整配額，違規可停權 Antigravity 存取（不影響一般 Google 帳號）。 | **官方文件**：`antigravity.google/docs/cli/commands/usage/`、`headless/`、Additional Terms §6（2026-12-05 讀取）；`docs/model-rotation.md`。<br>**推論**：PTY 螢幕擷取 `/usage` 脆弱且未驗證，不建議納入正式 adapter。 |
-| **agy Claude 管** (`antigravity-claude-oss`) | 同上（與 Gemini 管共用同一個本機 `agy` 登入，但配額桶獨立為 `agy-claude-shared`） | 同上（共用 `agy-local-login`） | **拿不到**：同上，無公開 API 或 headless JSON `/usage`。 | 同上：**絕不抽 OAuth token**；維持 `manual_cooldown`／`sidecar_report`。 | 同上（Antigravity 附加條款第 6 條）。 | 同上（2026-12-05 讀取）。 |
-| **Codex** (`chatgpt-personal`) | 透過 `codex app-server --listen stdio://` 呼叫 JSON-RPC `account/rateLimits/read` | `CODEX_HOME/auth.json`（`codex login` 產出） | **可拿到（推論／待實測）**：`rateLimits` / `rateLimitsByLimitId`（`primary`／`secondary` 之 `usedPercent`、`windowDurationMins`、`resetsAt`）。<br>**注意**：不同模型是否共用單一桶不可推定。 | **僅可用獨立的 `CODEX_HOME/auth.json`（session 目錄）**，無獨立 API key 可替代訂閱額度。**嚴禁把同一份 `auth.json` 同時複製給 Gateway 與 worker 使用**。 | **效期與重大風險**：`auth.json` 含**單次輪替 `refresh_token`**（約 8 天或 401 觸發刷新）；兩台主機共用同一份 `auth.json` 會觸發 `"Your refresh token was already used"` 導致雙方同時失效！ToS 亦不建議跨多機平行共用單一使用者 `auth.json`。 | **官方文件**：`learn.chatgpt.com/docs/app-server`、`pricing`（2026-12-05 讀取）；`docs/research/usage-data-sources.md`。<br>**待實測**：實際 ChatGPT 帳號 `account/rateLimits/read` 回傳欄位與 refresh 隔離可行性（由本人放憑證後在主機做）。 |
+| **Claude 個人** (`claude-personal`) | 跑未修改原版 `claude` CLI（pty + `--settings` statusLine 讀 `rate_limits`） | `CLAUDE_CODE_OAUTH_TOKEN`（`claude setup-token` 產出） | **拿到**：`five_hour`、`seven_day` 已用 % 與 `resets_at`。<br>**拿不到**：官方文件未提獨立公開 REST 額度端點（只能說文件未提，不能證明不存在）。 | **建議 `setup-token`（LLM OAuth token 放 `keys.env`）**；優於互動 `/login` session（無須頻繁 refresh）。 | **效期**：1 年。<br>**風險／ToS**：官方設計給 CI/headless 使用，透過未修改 CLI 執行風險低；每次探測是否消耗額度、耗多少，官方文件未提（推論：會有少量消耗；建議 TTL ≥ 30m，屬保守建議）；「風險低」亦為推論。 | **已驗**：`lgwd/usage_claude.py` 測試；2026-10-25 pty 探測的證據位置在 repo 內未找到（出處待補，視為未驗）。<br>**官方文件**：`code.claude.com/docs/en/authentication`、`statusline`（2026-12-05 讀取）。<br>**待實測**：`setup-token` 在真機 `rate_limits` 是否完整吐出（由本人放憑證後在主機做）。 |
+| **Claude 公司** (`claude-company`) | 同上（`claude` pty + statusLine） | `CLAUDE_CODE_OAUTH_TOKEN`（公司帳號 `setup-token`） | **依文件預期拿不到**：官方 `statusline` 文件寫 `rate_limits` 只在 claude.ai Pro、Max、Ultra 訂閱者（或有 spend limit 的 Claude apps gateway 後）才有；Team／Enterprise 不在列，預期回 `no_windows`。實測僅為確認。 | **建議 `setup-token`（同個人管）**；列為高機率不可行，不吐 `rate_limits` 時退路為 `no_windows` + `manual_cooldown`（`source_kind="manual_cooldown"`）。 | **效期**：1 年（組織政策是否可提前撤銷，官方頁未提，無法證實）。<br>**風險／ToS**：須遵守公司組織允許使用 `setup-token` 之規範。 | **官方文件**：`code.claude.com/docs/en/authentication`、`statusline`（2026-12-05 讀取；`costs` 頁未提 `rate_limits`，不作為來源）。<br>**待實測（確認用）**：Team/Enterprise `setup-token` 實機是否回報 `rate_limits`（由本人放憑證後在主機做）。 |
+| **agy Gemini 管** (`antigravity-gemini`) | 官方文件未見用量 API；`/usage` 官方頁描述為互動 TUI 面板（官方 headless 頁寫 `stream-json` 受支援，但 `/usage` 在 headless 下是否可用**未確認**，**推論**不可用，列待實測）。僅可執行未修改 `agy -p` 試打探活（耗額度且只知過或不過）。 | 本機 `agy` 登入目錄（`agy auth login`） | **推論拿不到（待實測）**：官方 `/usage` 頁只說面板顯示各模型群組的剩餘額度，未說是否為百分比、有無重置時間；`gemini-pro-orchestrator*` 扣除倍數未知。<br>**僅可得**：發生限流時由呼叫端回報 `RESOURCE_EXHAUSTED`／`Resets in ...` 登錄冷卻。 | **必須用本機 `agy` 登入目錄（若要探活），絕不抽 OAuth token**。短期建議**不放登入到 Gateway 主機**，維持 `manual_cooldown`／`sidecar_report`。 | **效期**：依 Google OAuth session。<br>**風險／ToS**：Antigravity 附加條款第 6 條**明確禁止**抽取 OAuth token 給第三方軟體或跨人共用／彙整配額，違規可停權 Antigravity 存取（是否影響一般 Google 帳號，條款未寫，無法證實）。 | **官方文件**：`antigravity.google/docs/cli/commands/usage/`、`headless/`、Additional Terms §6（2026-12-05 讀取）；`docs/model-rotation.md`。<br>**推論**：PTY 螢幕擷取 `/usage` 脆弱且未驗證，不建議納入正式 adapter；headless `/usage` 可用性與面板內容列入待實測。 |
+| **agy Claude 管** (`antigravity-claude-oss`) | 同上（與 Gemini 管共用同一個本機 `agy` 登入，但配額桶獨立為 `agy-claude-shared`） | 同上（共用 `agy-local-login`） | **推論拿不到（待實測）**：同上。 | 同上：**絕不抽 OAuth token**；維持 `manual_cooldown`／`sidecar_report`。 | 同上（Antigravity 附加條款第 6 條）。 | 同上（2026-12-05 讀取）。 |
+| **Codex** (`chatgpt-personal`) | 透過 `codex app-server --listen stdio://` 呼叫 JSON-RPC `account/rateLimits/read` | `CODEX_HOME/auth.json`（`codex login` 產出） | **方法名為官方文件（`account/rateLimits/read`）；回應欄位（`rateLimits`／`rateLimitsByLimitId`、`primary`／`secondary` 之 `usedPercent`、`windowDurationMins`、`resetsAt`）官方頁未定義，屬推論、待實測。**<br>**注意**：不同模型是否共用單一桶不可推定。 | **僅可用獨立的 `CODEX_HOME/auth.json`（session 目錄）**，無獨立 API key 可替代訂閱額度。**保守操作建議：不要把同一份 `auth.json` 同時複製給 Gateway 與 worker 使用**（理由：避免兩處同時 refresh，屬推論）。 | **效期與風險（推論，未證實）**：有說法稱 `auth.json` 的 `refresh_token` 為單次輪替、約 8 天、共用會出現 `"Your refresh token was already used"`，但官方 app-server 頁與 pricing 頁**皆找不到**這些內容（官方只寫 Codex 自行處理 OAuth 並自動 refresh）；故僅視為未驗的風險假設，不作為拒絕任何方案的依據。ToS 對跨機共用的規定亦未查證。 | **官方文件**：`learn.chatgpt.com/docs/app-server`（方法名；`pricing` 頁僅說明 Codex 與 ChatGPT 共用 limits，不支撐本列 token 輪替與欄位）（2026-12-05 讀取）；`docs/research/usage-data-sources.md`。<br>**推論／待實測**：實際 ChatGPT 帳號 `account/rateLimits/read` 回傳欄位與 refresh 隔離可行性（由本人放憑證後在主機做）。 |
 | **Ollama Cloud** (`ollama-cloud`) | 官方 REST API：`GET https://ollama.com/api/balance`（10 req/min） | Bearer API Key（`OLLAMA_API_KEY`） | **legacy 方案（已支援）**：`included.session`、`included.weekly`（`remaining_percent`、`resets_at`）。<br>**新方案（待擴充）**：`included.balance_usd`、`allowance_usd`、`period.{from,until}`、`purchased.balance_usd`。 | **API Key (`OLLAMA_API_KEY`)**，直接放 `keys.env`／`LoadCredential`。 | **效期**：無自動過期（可手動撤銷）。<br>**風險／ToS**：官方公開 REST API，10 req/min 內無封鎖風險。 | **已驗**：`lgwd/usage_ollama.py`（legacy 欄位）。<br>**官方文件**：`docs.ollama.com/api/balance`（2026-12-05 讀取）。<br>**待實測**：新方案真實 API 回應 JSON 細節（由本人放憑證後在主機做）。 |
-| **OpenCode Zen** (`opencode-zen`) | **無公開官方 REST 餘額／免費額度 API**（Console 僅有 `/console/api/v2/usage/export` 歷史用量與 `/console/api/v1/budgets/members` 需 service-account key；免費 `-free` 模型有 `User-Agent` anti-abuse 閘門） | Inference API Key（`OPENCODE_ZEN_API_KEY`，`oc_sk_...`） | **拿不到**：免費模型剩餘次數與 Zen 預付剩餘額度（用 inference key 無公開查詢端點）。<br>**可得**：呼叫端遇 429 `FreeUsageLimitError`（附 `retry-after`）或 402 `CreditLimitExceeded` 時登錄冷卻。 | **API Key (`OPENCODE_ZEN_API_KEY`)**（僅供派發；不建議用來主動試打免費模型）。 | **效期**：手動管理。<br>**風險／ToS**：非官方 `User-Agent` 試打免費模型會直接被 anti-abuse 擋 429（最長鎖 24h），故禁止探測試打。 | **官方文件**：`opencode.ai/docs/zen/`（2026-12-05 讀取）；`docs/research/quota-signals.md`、`usage-data-sources.md`。 |
-| **OpenCode Go** (`opencode-go`) | 社群／原始碼提及 `GET https://opencode.ai/zen/go/v1/usage`（Bearer `oc_sk_...`），以及本機 server `GET /api/experimental/usage/limits`；**無正式公開穩定 REST 文件** | API Key（`OPENCODE_ZEN_API_KEY` 或 Go 專屬 key `oc_sk_...`） | **推論可得（待實測）**：5 小時（月額度 20%）、週（50%，UTC 週一 00:00 重置）、月（100%）使用百分比；若端點不存在或拒訪則退回 `unavailable` + `manual_cooldown`。 | **API Key (`oc_sk_...`)**。 | **效期**：手動管理。<br>**風險／ToS**：`/zen/go/v1/usage` 未列於正式公開穩定 API 文件，存在端點變更或 403/404 風險（查不到官方保證，見相關 issue 討論）。 | **官方文件**：`opencode.ai/inference/go`（僅載明 5h/週/月比例規則，2026-12-05 讀取）；`packages/schema/src/usage-limits.ts`。<br>**推論／待實測**：`/zen/go/v1/usage` 實機回應格式與授權（由本人放憑證後在主機做）。 |
+| **OpenCode Zen** (`opencode-zen`) | **官方 Zen 頁未見公開 REST 餘額／免費額度 API**（Console 的 `/console/api/v2/usage/export`、`/console/api/v1/budgets/members` 出自非官方整理，官方 Zen 頁無此內容，無法證實；免費 `-free` 模型的 `User-Agent` anti-abuse 閘門出自非官方 issue） | Inference API Key（`OPENCODE_ZEN_API_KEY`，`oc_sk_...`） | **拿不到**：免費模型剩餘次數與 Zen 預付剩餘額度（用 inference key 無公開查詢端點）。<br>**可得**：呼叫端遇 429 `FreeUsageLimitError`（附 `retry-after`）或 402 `CreditLimitExceeded` 時登錄冷卻（此二錯誤碼來源為非官方 issue，見 `docs/research/quota-signals.md`，非官方文件）。 | **API Key (`OPENCODE_ZEN_API_KEY`)**（僅供派發；不建議用來主動試打免費模型）。 | **效期**：手動管理。<br>**風險／ToS**：非官方 `User-Agent` 試打免費模型會直接被 anti-abuse 擋 429（最長鎖 24h），故禁止探測試打。 | **官方文件**：`opencode.ai/docs/zen/`（2026-12-05 讀取，僅確認未列餘額端點）。<br>**非官方 issue**：429／402 錯誤碼與 UA 閘門（`docs/research/quota-signals.md`、`usage-data-sources.md`，`anomalyco/opencode/issues/42074`）。 |
+| **OpenCode Go** (`opencode-go`) | **官方文件列有** `GET https://opencode.ai/inference/go/v1/usage`（Bearer，與 Go 推論同一把 key），回 `rolling`（5 小時）／`weekly`／`monthly` 三個 meter，各含 `status`、`percent`（0–100）、`resetsAt`；另有未查的本機 server `GET /api/experimental/usage/limits`（外部 repo，無法證實） | API Key（現行 `OPENCODE_ZEN_API_KEY`；官方頁寫「use the same key you use for Go」，缺 key 回 401；`oc_sk_` 前綴未證實） | **官方文件可得**：5 小時（月額度 20%）、週（50%，UTC 週一 00:00 重置）、月（100%）三個 meter 的使用百分比與 `resetsAt`；實機授權與欄位以實測確認，若拒訪則退回 `unavailable` + `manual_cooldown`。 | **API Key (`oc_sk_...`)**。 | **效期**：手動管理。<br>**風險／ToS**：端點已列於官方 `docs/go`，但官方未載穩定性承諾，仍須容忍變更或 403/404（退路 `manual_cooldown`）。 | **官方文件**：`opencode.ai/docs/go`（端點、meter 欄位、5h/週/月比例規則，2026-12-05 讀取；註：`opencode.ai/inference/go` 本身回 404，勿引用）。<br>**待實測（確認用）**：實機回應與授權（由本人放憑證後在主機做）。 |
 | **OpenRouter** (`openrouter`) *(參考)* | 官方 REST API：`GET https://openrouter.ai/api/v1/key` | Bearer API Key（`OPENROUTER_API_KEY`） | **已拿到**：`free_model_daily_requests`（`free_daily`）、`limit`/`limit_remaining`（`credits`）、`usage_weekly`（`weekly_used_usd`）。 | **API Key (`OPENROUTER_API_KEY`)**。 | **風險／ToS**：官方文件明確支援，低風險。 | **已驗**：`lgwd/usage_openrouter.py`。<br>**官方文件**：`openrouter.ai/docs/api-reference/limits`（2026-12-05 讀取）。 |
 
 ### 2.2 回答本人「Token 還是 Session／Key」的核心結論
 
-1. **API Key 管（`ollama-cloud`、`openrouter`、`opencode-zen`／`opencode-go`）**：一律使用 **API Key**，安全、無輪替碰撞問題，直接由 Gateway 集中管理與輪替。
+1. **API Key 管（`ollama-cloud`、`openrouter`、`opencode-go`；`opencode-zen` 僅供派發，無查詢端點）**：一律使用 **API Key**，安全、無輪替碰撞問題，直接由 Gateway 集中管理與輪替。
 2. **Claude 管（`claude-personal`、`claude-company`）**：使用 **`claude setup-token` 產出的 1 年期 `CLAUDE_CODE_OAUTH_TOKEN`（Token 形式）** 交給 Gateway 執行未修改 `claude` CLI。比複製互動式 `/login` session 穩定得多，也不會與 worker 互相踢掉 refresh token。
-3. **Codex 管（`chatgpt-personal`）**：沒有訂閱用 API key，只能用 **`auth.json`（Session 目錄）**。**關鍵限制**：因為 `refresh_token` 單次輪替機制，**不可讓 Gateway 與 worker 共用同一份 `auth.json`**。若要讓 Gateway 主動跑 `codex app-server`，Gateway 主機必須持有**獨立登入**的 `auth.json`（或僅單一主機持有並負責派發／查詢）；否則應維持由 worker sidecar 主動登錄冷卻。
-4. **agy 管（`antigravity-gemini`、`antigravity-claude-oss`）**：**嚴禁抽取 OAuth token**（違反 Antigravity ToS 第 6 條）。因為官方既無用量 API 也無非互動 `/usage` 輸出，短期建議**不放 `agy` 憑證進 Gateway 主機**，維持 `manual_cooldown`／`sidecar_report`。
+3. **Codex 管（`chatgpt-personal`）**：沒有訂閱用 API key，只能用 **`auth.json`（Session 目錄）**。**保守操作建議**：**避免讓 Gateway 與 worker 共用同一份 `auth.json`**，理由為避免兩處同時 refresh（**推論**；`refresh_token` 單次輪替等說法未在官方文件找到，見 §2.1）。若要讓 Gateway 主動跑 `codex app-server`，Gateway 主機必須持有**獨立登入**的 `auth.json`（或僅單一主機持有並負責派發／查詢）；否則應維持由 worker sidecar 主動登錄冷卻。
+4. **agy 管（`antigravity-gemini`、`antigravity-claude-oss`）**：**嚴禁抽取 OAuth token**（違反 Antigravity ToS 第 6 條，已證實）。因為官方文件未見用量 API，且 headless 下 `/usage` 是否可用未確認（推論不可用，待實測），短期建議**不放 `agy` 憑證進 Gateway 主機**，維持 `manual_cooldown`／`sidecar_report`。
 
 ---
 
@@ -109,7 +109,7 @@
 
 | 憑證類型 | Gateway 主機路徑 | 擁有者與權限 | 檔名／鍵名規範 | 適用管線 |
 |---|---|---|---|---|
-| **Key / Token 環境檔**（既有） | `/var/lib/llmgateway/keys.env`（或加密來源 `LLMGateway-keys` + `/etc/llmgateway/keys.pass`） | `llmgw:llmgw` `0600`（`keys.pass` 為 `root:llmgw` `0640`） | `UPPER_SNAKE_CASE`（對齊 `lgwd/keys.py:KEY_NAMES`） | `claude-personal`、`claude-company`、`ollama-cloud`、`openrouter`、`opencode-zen`、`opencode-go` |
+| **Key / Token 環境檔**（既有） | `/var/lib/llmgateway/keys.env`（或加密來源：私有鍵庫 + `/etc/llmgateway/keys.pass`） | `llmgw:llmgw` `0600`（`keys.pass` 為 `root:llmgw` `0640`） | `UPPER_SNAKE_CASE`（對齊 `lgwd/keys.py:KEY_NAMES`） | `claude-personal`、`claude-company`、`ollama-cloud`、`openrouter`、`opencode-zen`、`opencode-go` |
 | **獨立檔案／Session 目錄**（新增） | `/etc/llmgateway/credentials/<slot>/` 或 `/var/lib/llmgateway/credentials/<slot>/` | 目錄 `root:llmgw` `0750`（若 CLI 需寫入 refresh token 如 `codex`，則為 `llmgw:llmgw` `0700`）；內含檔案 `0600` | `<slot>` 採小寫 `kebab-case`，如 `codex-chatgpt-personal` | `chatgpt-personal`（`CODEX_HOME`）、選配 `agy-local-login` |
 | **systemd `LoadCredential` 來源**（選配，推薦給只讀單檔憑證） | `/etc/llmgateway/cred-store/<slot>` | `root:root` `0600` | `<slot>` 與訂閱 Map 一致 | 任何唯讀單一 key/token 檔 |
 
@@ -117,7 +117,7 @@
 
 - **方式 A（`keys.env`，相容現行 `deploy/llmgateway-run`）**：
   - `llmgwd` 啟動參數 `--keys /var/lib/llmgateway/keys.env`，由 `KeyStore` 讀入記憶體並支援 `keysync` 原子換檔重載。
-- **方式 B（systemd `LoadCredential=`，最小權限唯讀單檔）**：
+- **方式 B（systemd `LoadCredential=`，最小權限唯讀單檔；**尚未實作**：`deploy/units/llmgateway.service` 目前只有 `keys.pass`，`systemd_cred` 的 `CredentialRef` 為 tasks 1.1 新增）**：
   - 於 `/etc/systemd/system/llmgateway.service.d/credentials.conf` 加入：
     ```ini
     [Service]
@@ -125,13 +125,13 @@
     ```
   - systemd 在啟動 `llmgateway.service` 時會將憑證掛載於唯讀的 `$CREDENTIALS_DIRECTORY/<slot>`，只有該服務行程可讀，服務外 `llmgw` 帳號無權直接讀取 `/etc/llmgateway/cred-store/`。
 - **方式 C（Session 目錄型，如 `codex`）**：
-  - `lgwd` 執行子行程時透過白名單環境變數（如 `CODEX_HOME=/var/lib/llmgateway/credentials/codex-chatgpt-personal`）傳入目錄路徑，**絕不**把 `auth.json` 內容讀入 HTTP 回應或拼進 CLI argv。
+  - `CODEX_HOME` 寫成 systemd 環境設定（drop-in 的 `Environment=CODEX_HOME=/var/lib/llmgateway/credentials/codex-chatgpt-personal`），不寫在指令列，避免 shell history 留下路徑；`lgwd` 執行子行程時透過白名單環境變數傳入目錄路徑，**絕不**把 `auth.json` 內容讀入 HTTP 回應或拼進 CLI argv。
 
 ### 3.3 本人放置、輪替與撤銷逐步驟
 
 1. **初次放置憑證 `[本人單次授權]`**：
-   - API Key / `setup-token`：透過 `LLMGateway-keys`（`keys.env.enc`）新增對應鍵值後於 Gateway 主機執行金鑰同步，或直接以 `root` 寫入 `/etc/llmgateway/cred-store/<slot>`（`chmod 0600`）並設定 systemd drop-in。
-   - 若啟用 `codex`（`chatgpt-personal`）：在 Gateway 主機以 `sudo -u llmgw env CODEX_HOME=/var/lib/llmgateway/credentials/codex-chatgpt-personal codex login` 親自完成一次性登入（**切勿從 worker 複製 `auth.json`**），確認目錄權限 `0700`。
+   - API Key / `setup-token`：透過私有鍵庫（`keys.env.enc`）新增對應鍵值後於 Gateway 主機執行金鑰同步，或直接以 `root` 寫入 `/etc/llmgateway/cred-store/<slot>`（`chmod 0600`）並設定 systemd drop-in。
+   - 若啟用 `codex`（`chatgpt-personal`）：在 Gateway 主機以 `llmgw` 帳號（`CODEX_HOME` 由上述 systemd 環境設定提供）執行 `codex login` 親自完成一次性登入（**切勿從 worker 複製 `auth.json`**），確認目錄權限 `0700`。
    - 設定訂閱 Map 並執行驗證（如 `llmgwctl check` 與實機單次探測檢查 `[本人單次授權]`）。
 2. **輪替（Rotation）`[本人單次授權]`**：
    - 更新 `keys.env`（原子替換後 `KeyStore.reload()` 自動生效）或更新 `/etc/llmgateway/cred-store/<slot>` 後 `systemctl restart llmgateway.service`；對 `setup-token` 建議於到期前（< 1 年）重新執行 `claude setup-token` 替換。
@@ -147,7 +147,7 @@
   - 捕捉網路、子行程與 JSON 解析例外時，**只記錄固定 `reason` 碼與例外型別名稱（`type(exc).__name__`）**，絕不記錄 `str(exc)`、HTTP header、request/response body 或子行程 stdout/stderr 原文。
   - 若有任何防護性日誌組裝，對常見憑證前綴（`sk-`、`oc_sk_`、`Bearer `、`eyJ`）強制套用遮罩函式替換為 `***REDACTED***`。
 - **失敗回報而不洩漏**：
-  - 驗證或憑證讀取失敗時，對外僅回傳固定 `reason` 列舉碼（`no_key`、`upstream_error`、`rate_limited`、`timeout`、`parse_error`、`no_windows`、`stale_expired`、`internal`、`unavailable`）與目標 `subscription_id`，不附帶路徑、帳號名或原始錯誤字串。
+  - 驗證或憑證讀取失敗時，對外僅回傳固定 `reason` 列舉碼（`no_key`、`upstream_error`、`rate_limited`、`timeout`、`parse_error`、`no_windows`、`stale_expired`、`internal`、`unavailable`、`not_fetched_yet`）與目標 `subscription_id`，不附帶路徑、帳號名或原始錯誤字串。
 
 ---
 
@@ -244,7 +244,7 @@
 | `C-15` | `llmgwctl availability` CLI 輸出與結束碼 | 表格與 `--json` 正常回 `0`；參數錯誤回 `2`；連線／401／404 回 `1`。 |
 | `C-16` | 訂閱 Map 驗證與路徑安全（拒絕條件） | 正向：`env_key`／`systemd_cred`／`dir` 合法映射正確解析並傳入 `CredentialMaterial`（`repr` 不含值）。拒絕：含 `..` 路徑穿越、指向不在允許前綴的任意路徑、或指向不存在憑證檔時，啟動或重載拒絕載入該筆（該管標 `no_key` 或啟動檢查失敗），絕不讀取越權檔案。 |
 | `C-17` | `OllamaUsageAdapter` 新方案月 USD 額度解析 | 正向：含 `included.balance_usd`、`allowance_usd`、`period.until` 時，正確計算剩餘百分比並保留 `purchased.balance_usd` 判斷；舊版 `session`/`weekly` 格式維持相容。負例：`allowance_usd <= 0`、負數、非有限 float 或型別錯誤回 `parse_error`，不推測 100%。 |
-| `C-18` | `CodexUsageAdapter` 與 `OpenCodeGoUsageAdapter` 隔離契約 | 正向（mock 子行程／HTTP）：`codex app-server` `account/rateLimits/read` 正確解析 `primary`/`secondary`；`/zen/go/v1/usage` 正確解析百分比。負例：子行程逾時／非 0 退出／`auth.json` 過期（refresh token error）或端點 403/404 時，回傳固定 `upstream_error`／`timeout`／`parse_error` 並啟動退避，不印出任何 `auth.json` 或 token 內容。 |
+| `C-18` | `CodexUsageAdapter` 與 `OpenCodeGoUsageAdapter` 隔離契約 | 正向（mock 子行程／HTTP）：`codex app-server` `account/rateLimits/read` 正確解析 `primary`/`secondary`；`/inference/go/v1/usage` 正確解析 `rolling`／`weekly`／`monthly` 的 `percent` 與 `resetsAt`。負例：子行程逾時／非 0 退出／`auth.json` 過期（refresh token error）或端點 403/404 時，回傳固定 `upstream_error`／`timeout`／`parse_error` 並啟動退避，不印出任何 `auth.json` 或 token 內容。 |
 
 ---
 
@@ -254,8 +254,8 @@
 
 | # | 問題 | 選項與代價 | 建議與實作優先序 |
 |---|---|---|---|
-| **P-Order** | **哪些管先做？**（實作分期） | **第一梯隊（立即可做、官方有穩定方式）**：`claude-personal`（沿用）、`openrouter`（沿用）、`ollama-cloud`（擴充新方案 USD 解析）。<br>**第二梯隊（須本人放憑證並實機驗證後納入）**：`claude-company`（驗 `setup-token` 是否吐 `rate_limits`）、`opencode-go`（驗 `/zen/go/v1/usage`）、`chatgpt-personal`（驗獨立 `auth.json` + `codex app-server`）。<br>**維持被動冷卻**：`antigravity-gemini`、`antigravity-claude-oss`、`opencode-zen`（免費）。 | **建議分兩梯隊**：P1/P2 先做訂閱 Map＋Fetcher 重構＋`ollama-cloud` USD；第二梯隊依實機測試結果決定開啟。 |
-| **Cred-Host** | **本人要在 Gateway 主機放哪些憑證？** | 1. `CLAUDE_PERSONAL_OAUTH_TOKEN`（`setup-token`）與 `CLAUDE_COMPANY_OAUTH_TOKEN`（放 `keys.env`）<br>2. `OLLAMA_API_KEY`、`OPENROUTER_API_KEY`、`OPENCODE_ZEN_API_KEY`（放 `keys.env`）<br>3. `chatgpt-personal`：是否要在 Gateway 主機獨立做一次 `codex login`（**注意不可複製 worker 的 `auth.json`**），還是維持由 worker sidecar 回報？<br>4. `agy`：建議**不放**進 Gateway 主機（無用量 API 且 ToS 嚴禁抽 token）。 | **建議**：1、2 放 `keys.env`；3 視本人是否願意為 Gateway 獨立登入（否則維持 sidecar 冷卻）；4 不放。 |
+| **P-Order** | **哪些管先做？**（實作分期） | **第一梯隊（立即可做、官方有文件）**：`claude-personal`（沿用）、`openrouter`（沿用）、`ollama-cloud`（擴充新方案 USD 解析）、`opencode-go`（官方文件列有 `inference/go/v1/usage`；只需放 key 實測確認，adapter 優先級提高）。<br>**第二梯隊（須本人放憑證並實機驗證後納入）**：`chatgpt-personal`（驗獨立 `auth.json` + `codex app-server`，欄位為推論）。<br>**高機率不可行（實測為確認）**：`claude-company`（依官方文件 Team／Enterprise 不吐 `rate_limits`，退路 `manual_cooldown`）。<br>**維持被動冷卻**：`antigravity-gemini`、`antigravity-claude-oss`、`opencode-zen`（免費）。 | **建議分兩梯隊**：P1/P2 先做訂閱 Map＋Fetcher 重構＋`ollama-cloud` USD＋`opencode-go`；第二梯隊依實機測試結果決定開啟。 |
+| **Cred-Host** | **本人要在 Gateway 主機放哪些憑證？** | 1. `CLAUDE_PERSONAL_OAUTH_TOKEN`（`setup-token`）與 `CLAUDE_COMPANY_OAUTH_TOKEN`（放 `keys.env`）<br>2. `OLLAMA_API_KEY`、`OPENROUTER_API_KEY`、`OPENCODE_ZEN_API_KEY`（放 `keys.env`）<br>3. `chatgpt-personal`：是否要在 Gateway 主機獨立做一次 `codex login`（**注意：建議不複製 worker 的 `auth.json`**，避免兩處同時 refresh，推論），還是維持由 worker sidecar 回報？<br>4. `agy`：建議**不放**進 Gateway 主機（無用量 API 且 ToS 嚴禁抽 token）。 | **建議**：1、2 放 `keys.env`；3 視本人是否願意為 Gateway 獨立登入（否則維持 sidecar 冷卻）；4 不放。 |
 | **Q1** | `LGWD_AUTH_MODE=enforce` 下 `availability` 的授權 `ops` 名稱 | **(A) 新增 `"availability"` 至 `OPS`**：權限邊界清楚，升級須先升 `lgwd` 再裝新名冊，退版須先裝移除名冊再降級 `lgwd`。<br>**(B) 共用 `"usage"` op**：無名冊退版風險，但無法分開授權 `/v1/usage` 與 `/v1/availability`。 | **暫定 (A)** |
 | **Q2** | `antigravity-gemini` 與 `antigravity-claude-oss` 的桶關聯呈現 | **(A) 兩個獨立 `bucket_id` 並附 `shared_account_group: "agy-local-login"`**：對齊官方分組又提示同帳號。<br>**(B) 合併為單一 `bucket_id`**：簡化但與官方分組不符。 | **暫定 (A)** |
 | **Q3** | `ollama-cloud` 新方案（月美金額度）API 解析是否納入 `#389` | **(A) 納入本次 `#389` 後續實作梯隊（P2）**：`docs.ollama.com/api/balance` 官方文件已載明 `included.balance_usd`／`allowance_usd`／`period` 與 `purchased.balance_usd`，可直接納入 `OllamaUsageAdapter`。<br>**(B) 另開子單**：延後支援新方案。 | **暫定 (A)（隨 v2 抓取器一併納入）** |

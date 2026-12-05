@@ -9,16 +9,18 @@
 
 ## 1. P1：訂閱 Map、`CredentialMaterial` 與 Fetcher/Adapter 介面重構（依存 P0）
 
-- [ ] 1.1 `lgwd/keys.py`：新增 `CredentialRef`（`env_key` | `systemd_cred` | `file` | `dir` | `none`）與 `CredentialMaterial`（`__repr__` 恆回 `"<CredentialMaterial>"`）；實作 `SubscriptionMap` 載入與路徑安全驗證（拒收 `..` 與非受控路徑，相容既有 `KEY_NAMES`）。
+- [ ] 1.1 `lgwd/keys.py`：新增 `CredentialRef`（`env_key` | `systemd_cred` | `file` | `dir` | `none`）與 `CredentialMaterial`（`__repr__` 恆回 `"<CredentialMaterial>"`）；實作 `SubscriptionMap` 載入與路徑安全驗證（拒收 `..` 與非受控路徑，相容既有 `KEY_NAMES`）。`lgwd/keys.py:41` 目前拒絕不在 `KEY_NAMES` 的鍵（`unknown key`），若要用獨立 `OPENCODE_GO_API_KEY` 須先擴充 `KEY_NAMES`；`systemd_cred` 與 `deploy/units/llmgateway.service` 的 `LoadCredential` 目前尚未實作，由本項新增。
 - [ ] 1.2 `lgwd/usage.py`、`lgwd/usage_claude.py`、`lgwd/usage_openrouter.py`、`lgwd/usage_ollama.py`：將既有 `UsageFetcher` 統一為接收 `CredentialMaterial` 之 Adapter 介面；新增統一 log 遮罩 helper，確保任何例外、子行程錯誤與回應皆不含憑證值。
 - 驗收契約：`C-8`（Adapter 例外／canary 不洩密）、`C-12`（失敗隔離與快取過期）、`C-16`（訂閱 Map 驗證與路徑安全）。
 
 ## 2. P2：多管 Adapter 擴充（第一梯隊＋第二梯隊，依存 P1）
 
 - [ ] 2.1 **第一梯隊** `lgwd/usage_ollama.py`（＋`PIPE_TABLE`）：擴充解析 `ollama-cloud` 新方案 `included.balance_usd`、`included.allowance_usd`、`included.period.until` 與 `purchased.balance_usd`，同時保留 legacy `session`/`weekly` 相容。
-- [ ] 2.2 **第二梯隊（依本人裁定與實機驗證結果啟用）**：
-  - `[本人單次授權]` 由本人放置憑證於 Gateway 主機後，實測 `claude-company`（`setup-token` `rate_limits`）、`opencode-go`（`/zen/go/v1/usage`）與 `chatgpt-personal`（獨立 `CODEX_HOME/auth.json` + `codex app-server` `account/rateLimits/read`）。
-  - 視實測結果新增 `lgwd/usage_codex.py`（`CodexUsageAdapter`）與 `lgwd/usage_opencode.py`（`OpenCodeGoUsageAdapter`）；未能取得者維持 `UnsupportedAdapter`（`not_applicable`）。
+- [ ] 2.2 **`opencode-go`（官方文件有端點，優先）**：新增 `lgwd/usage_opencode.py`（`OpenCodeGoUsageAdapter`），打 `GET https://opencode.ai/inference/go/v1/usage`（來源 `opencode.ai/docs/go`），解析 `rolling`／`weekly`／`monthly` 的 `percent`／`resetsAt`；`[本人單次授權]` 放 key 後實測確認。
+- [ ] 2.3 **第二梯隊（依本人裁定與實機驗證結果啟用）**：
+  - `[本人單次授權]` 實測 `chatgpt-personal`（獨立 `CODEX_HOME/auth.json` + `codex app-server` `account/rateLimits/read`，回應欄位為推論）與 `claude-company`（`setup-token` `rate_limits`，依官方文件預期不吐，實測為確認）。
+  - 視實測結果新增 `lgwd/usage_codex.py`（`CodexUsageAdapter`）；未能取得者維持 `UnsupportedAdapter`（`not_applicable`）；`agy` 的 headless `/usage` 可用性亦列待實測。
+- [ ] 2.4 **文件更新（本 change 不改 docs 以外檔案，於實作 PR 處理）**：`docs/research/quota-signals.md:151` 與 `docs/research/review-notes-v0.md:96` 把 `/zen/go/v1/usage` 當未確認，須更新為官方 `inference/go/v1/usage`（`docs/go` 已列）；`docs/research/quota-signals.md:123` 同步。
 - 驗收契約：`C-17`、`C-18`、`C-8`、`C-12`。
 
 ## 3. P3：DB Additive 遷移、受控冷卻寫入與 `RegistryService.availability`（可與 P2 並行，依存 P1）
