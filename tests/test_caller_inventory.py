@@ -13,6 +13,8 @@
   http.client、requests 還是別的新寫法都一樣，所以新增一種沒分類的呼叫就會紅。
   `docs` 維持依指令判斷（`DOC_COMMAND_RULES`）：文件是說明文字，純文字提到路由不算
   呼叫方，但 `curl`／`urlopen`／`lgw.client`／路由常數／`path =` 的實際指令算。
+  對外部主機（非本機）的 URL 不屬於 lgwd 呼叫方，不進清冊（外部 URL 的路徑段才略過；
+  它的 query／fragment 裡若又接了本機 URL，本機那一段照算）。
 
 - C-962：`docs/auth-rollout.md` 的跨 repo 清單與三層判定，每一列有「誰簽回、日期、
   依據」；寫「已完成」的列，依據欄不得是空的，也不得是「未」；白話版要照現況寫（D6a
@@ -80,13 +82,52 @@ def _is_comment(line: str) -> bool:
     return line.lstrip().startswith("#")
 
 
+#: URL 的 scheme，以及主機段（到 `/`、`:`、`?`、`#`、引號或空白為止）。
+SCHEME_RE = re.compile(r"https?://")
+HOST_RE = re.compile(r"[^/\s\"'<>?#:]*")
+IP_RE = re.compile(r"[\d.]+")
+
+
+def _is_external_host(host: str) -> bool:
+    """外部主機：含點的網域名。IP、`localhost`、佔位（`<…>`）、變數（`$…`）都不是。"""
+    if "." not in host or any(ch in host for ch in "<>${}"):
+        return False
+    return IP_RE.fullmatch(host) is None
+
+
+def _is_external_route(line: str, start: int, end: int) -> bool:
+    """`line[start:end]` 這段路由是不是緊接在外部主機 URL 的路徑段裡。
+
+    只看同一個 token（中間不能有空白或引號）；離它最近的一個 scheme 決定歸屬，
+    所以外部 URL 的 query／fragment 裡若又接了本機 URL，內層那段照算。
+    """
+    scheme = None
+    for match in SCHEME_RE.finditer(line[:start]):
+        scheme = match
+    if scheme is None:
+        return False
+    if re.search(r"[\s\"'<>]", line[scheme.start():start]):
+        return False
+    host = HOST_RE.match(line, scheme.end()).group(0)
+    if not _is_external_host(host):
+        return False
+    rest = line[scheme.end() + len(host):start]
+    return not any(ch in rest for ch in "?#")
+
+
+def _has_local_route(line: str) -> bool:
+    """這一行有沒有 lgwd 路由不在外部主機 URL 裡（本機、相對、變數都算）。"""
+    return any(not _is_external_route(line, match.start(), match.end())
+               for match in ENDPOINT_RE.finditer(line))
+
+
 def scan_code_text(text: str):
     """程式碼：回 [(行號, "route"), ...]；整行註解不算，其餘含路徑就算候選。"""
     sites = []
     for lineno, line in enumerate(text.splitlines(), 1):
         if _is_comment(line):
             continue
-        if ENDPOINT_RE.search(line):
+        if _has_local_route(line):
             sites.append((lineno, "route"))
     return sites
 
@@ -95,7 +136,7 @@ def scan_docs_text(text: str):
     """文件：回 [(行號, 命中的規則名稱), ...]；要是指令而不是純文字說明。"""
     sites = []
     for lineno, line in enumerate(text.splitlines(), 1):
-        if not ENDPOINT_RE.search(line):
+        if not _has_local_route(line):
             continue
         matched = [name for name, rule in DOC_COMMAND_RULES if rule.search(line)]
         if matched:
@@ -381,6 +422,31 @@ class CallerInventoryTests(unittest.TestCase):
         # 程式碼相反：同樣的純文字行，只要不是註解就是候選。
         self.assertEqual([(1, "route")],
                          scan_code_text("服務提供 GET /v1/subscriptions。\n"))
+
+    def test_c961_external_host_url_is_not_a_route(self):
+        # (a) 對外部主機的請求（診斷 curl 打 opencode.ai）不是 lgwd 路由，文件與程式都不算。
+        line = "curl -sS https://opencode.ai/inference/go/v1/usage\n"
+        self.assertEqual([], scan_docs_text(line))
+        self.assertEqual([], scan_code_text(line))
+        self.assertEqual([], scan_code_text(
+            'requests.get("https://ollama.com/api/v1/usage")\n'))
+
+    def test_c961_local_route_forms_are_still_routes(self):
+        # (b) 本機 IP、本機佔位、shell 變數、相對路徑都照舊算。
+        for line in ("curl -s http://127.0.0.1:4710/v1/usage",
+                     "curl http://<本機埠>/v1/usage",
+                     'curl "$GW/v1/usage"'):
+            self.assertEqual([(1, "curl")], scan_docs_text(line + "\n"), line)
+            self.assertEqual([(1, "route")], scan_code_text(line + "\n"), line)
+
+    def test_c961_local_url_inside_external_url_is_still_a_route(self):
+        # (c) 外部 URL 不能包住本機路由：外部域名含 lgwd、或本機 URL 接在外部 URL 的
+        # query／fragment 之後，內層的本機路由仍算被偵測。
+        for line in ("https://evil.example/x?u=http://127.0.0.1:4710/v1/usage",
+                     "https://lgwd.example/x?u=http://127.0.0.1:4710/v1/usage",
+                     "https://evil.example/x#http://localhost:4710/v1/usage",
+                     "https://evil.example/x?u=/v1/usage"):
+            self.assertEqual([(1, "route")], scan_code_text(line + "\n"), line)
 
     def test_c961_new_call_site_outside_inventory_is_red(self):
         # 變異 8 的最小版：在 ops-scripts 多一行沒在清冊的 curl，掃描要看得到、
