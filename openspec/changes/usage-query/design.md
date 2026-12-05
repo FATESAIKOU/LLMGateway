@@ -13,14 +13,14 @@
 - **方法與路徑**：`GET /v1/availability`（其他 HTTP 方法回 `404 not_found`，與 `/v1/usage` 一致）。
 - **Query 參數（皆選填；沿用 `lgwd/http.py:_query` 的 form 解碼規則：空字串值 `""` 視為沒給（空白字元仍為非空字串）；已知參數重複出現→ `400 bad_request`；未知參數忽略）**：
   - `subscription`：指定單一訂閱 id。若不在 `policy.subscriptions` 中 → `404 not_found`。
-  - `role`：依角色篩選候選訂閱（須同時給 `agent`；若給了 `role` 但未給 `agent` → `400 bad_request` (`missing: ["agent"]`)；若 `role` 不在 `lgwd.policy.ROLES` 或不在 `policy.roles` → `404 not_found`）。
+  - `role`：依角色篩選候選訂閱（須同時給 `agent`；若給了 `role` 但未給 `agent` → `400 bad_request` (`missing: ["agent"]`)；若 `role` 不在 `lgwd.policy.ROLES` 或不在 `policy.roles` → `404 not_found`）。**篩選出的成員集合與 `GET /v1/roles/{role}` 的 `role_candidates` 完全相同（`agent in sub.agents` 且 `sub.privacy` 不低於生效等級），`rank` 為篩選後 `1..n`。**
   - `agent`：只在使用 `role` 時有意義（若未給 `role` 卻給了 `agent` → `400 bad_request`）；必須在 `lgwd.policy.AGENTS` 中（否則 `400 bad_request`）。
   - `data`：只在使用 `role` 時有意義（若未給 `role` 卻給了 `data` → `400 bad_request`）；必須在 `lgwd.policy.PRIVACY_LEVELS` 中（否則 `400 bad_request`）；省略時預設 `"real"`，並與 `policy.roles[role].floor` 取較嚴者。
   - `subscription` 與 `role` 互斥：同時提供兩者 → `400 bad_request`。
 - **業務錯誤碼彙整**：
   - `400 bad_request`：已知參數重複、`agent`/`data` 未搭配 `role`、`role` 缺 `agent`、`subscription` 與 `role` 並用、未知 `agent`、未知 `data`。
   - `404 not_found`：未知 `subscription`、未知 `role`、非 GET 方法。
-  - 驗證 precedence：HTTP 層先驗 query 形狀（`400`）且不判授權（維持 `C-902` 與 `lgwd/http.py:460-464` 一致）→ 路由授權（`enforce` 時為 `403`）→ service 層參數檢查（`400` 先於 `404`）。
+  - 驗證 precedence（對齊 `lgwd/http.py:442-464` 現行行為）：framing → 驗章 →（`PASS` 時）解析 query 形狀並執行 `authorize` → `deny`／`forbidden`／`rate_limited`／`unavailable` 先回應 → 只有授權通過（或 `warn` continue）才回 query 形狀錯的 `400` → service 層參數檢查（`400` 先於 `404`）。
 - **認證與授權（三模式行為表，暫定 Q1 方案 A：新增 `"availability"` op）**：
   - `lgwd/auth_registry.py:OPS` 暫定新增 `"availability"`；`lgwd/auth_authz.py:authorize` 僅檢查 `"availability" in permissions.ops`（不依訂閱或專案設限）。
   - 依 `lgwd/auth.py:403-412` 與 `lgwd/http.py:357-487`，三模式行為如下：
@@ -32,7 +32,7 @@
 | 簽章通過但 `ops` 缺 `"availability"`（`forbidden_op`） | 不適用 | 記 `mode=warn outcome=forbidden` 後 **continue**，回業務結果（若為寫入端點，依 `lgwd/http.py:474-483` 仍傳已驗證 `principal`） | 記 `outcome=forbidden`；回 `403 forbidden` |
 | 超過 per-key 上限（`rate_limited`） | 不適用 | 記 `mode=warn outcome=rate_limited` 後 **continue**，回業務結果 | 記 `outcome=rate_limited`；回 `429 rate_limited` + `Retry-After` |
 | 驗章不可判定／號誌忙（`unavailable`） | 不適用 | 記 `mode=warn outcome=unavailable` 後 **continue**；唯一例外是 body 未讀完（`close_on_warn=True`）直接關閉連線 | 記 `outcome=unavailable`；回 `503 auth_unavailable` |
-| Query 形狀錯（如重複已知參數 `400`） | 回 `400` | 不判授權（`C-902`）；若驗章階段被記 `deny` 仍 continue 回 `400` | 若驗章通過，不判授權直接回 `400`；若驗章未過先回 `401`/`429`/`503` |
+| Query 形狀錯（如重複已知參數 `400`） | 回 `400` | 驗章與授權照跑、記對應認證事件（`deny`/`forbidden` 等）後 **continue**，回 `400` | 驗章未過先回 `401`/`429`/`503`；驗章 `PASS` 但授權失敗（缺 op）**先回 `403 forbidden`**；驗章與授權皆通過才回 `400` |
 
 - **背景取用量觸發語意**：
   - 與 `GET /v1/subscriptions` 及 `GET /v1/usage` 相同：查詢路徑只讀記憶體快取與 SQLite `cooldowns`/`model_cooldowns`，**不做同步網路或子行程 I/O**；若該訂閱有啟用且已部署的 fetcher 且快取已過 TTL、不在退避期、無 in-flight，才在背景執行緒非同步觸發一次（single-flight）。
@@ -170,7 +170,10 @@
 
 ### 2.2 `availability_status` 四態完整互斥判定（訂閱層級保守提示）
 
-`availability_status` 為**訂閱層級的保守提示**（呼叫方依特定模型或管線選格時，須再結合 `model_cooldowns` 與 `pipe_statuses`）。依序判定，第一個命中者生效（完全互斥、覆蓋 0 pipe、混合 pipe、未觀測管線、stale 與缺窗）：
+`availability_status` 為**訂閱層級的保守提示**（呼叫方依特定模型或管線選格時，須再結合 `model_cooldowns` 與 `pipe_statuses`）。
+先定義單一機械謂詞：**`is_multi_pipe(sub) := (bucket_for(sub).scope == "multi_pipe")`**（fallback 桶 `sub:<id>` 之 `scope` 為 `"unknown"`，故 `is_multi_pipe` 為 `False`）。
+
+依序判定，第一個命中者生效（完全互斥、覆蓋 0 pipe、混合 pipe、未觀測管線、stale 與缺窗）：
 
 1. **`deployed == False`**：
    - `availability_status = "unknown"`，`availability_reason = "no_key"`
@@ -183,12 +186,16 @@
 5. **`usage.status == "ok"` 且 `usage.stale == False`**：
    - **5a. 來源不在 `PIPE_TABLE`（或 `pipe_statuses` 為空）**：無法以管線確認覆蓋度 → `"unknown"`（`availability_reason = "no_pipes"`）。
    - **5b. 存在任一 `"unobserved"` 管線**：
-     - 若為**非 `multi_pipe`**（共享時間窗，任一核心窗歸零會阻擋全部模型）且**至少一個**已觀測管線為 `"exhausted"` → `"exhausted"`（`availability_reason = "usage_exhausted"`）。
-     - 其他所有含 `"unobserved"` 情況（包含 `multi_pipe` 如 OpenRouter 僅觀測到 `credits=0` 而 `free_daily="unobserved"`、或僅 `free_daily="available"` 而 `credits="unobserved"`、或非 `multi_pipe` 僅單窗 `available` 另一窗 `"unobserved"`）→ 一律保守回 `"unknown"`（`multi_pipe` 原因 `"partial_pipes"`，非 `multi_pipe` 原因 `"partial_windows"`）。
+     - 若 `not is_multi_pipe(sub)`（共享時間窗，任一核心窗歸零會阻擋全部模型）且**至少一個**已觀測管線為 `"exhausted"` → `"exhausted"`（`availability_reason = "usage_exhausted"`）。
+     - 其他所有含 `"unobserved"` 情況（包含 `is_multi_pipe(sub)` 如 OpenRouter 僅觀測到 `credits=0` 而 `free_daily="unobserved"`、或僅 `free_daily="available"` 而 `credits="unobserved"`、或 `not is_multi_pipe(sub)` 僅單窗 `available` 另一窗 `"unobserved"`）→ 一律保守回 `"unknown"`（`is_multi_pipe(sub)` 時原因 `"partial_pipes"`，否則 `"partial_windows"`）。
    - **5c. 所有應有管線皆已觀測（無 `"unobserved"`）**：
-     - 全部為 `"exhausted"` → `"exhausted"`（`availability_reason = "usage_exhausted"`）
-     - 部分 `"exhausted"` 且部分 `"available"`（`multi_pipe` 混合情境）→ `"available"`（`availability_reason = "partial_pipe_exhausted"`；呼叫方依 `pipe_statuses` 判讀）
-     - 全部為 `"available"` → `"available"`（`availability_reason = null`）
+     - 若 `is_multi_pipe(sub)`：
+       - 全部為 `"exhausted"` → `"exhausted"`（`availability_reason = "usage_exhausted"`）
+       - 部分 `"exhausted"` 且部分 `"available"` → `"available"`（`availability_reason = "partial_pipe_exhausted"`；呼叫方依 `pipe_statuses` 判讀）
+       - 全部為 `"available"` → `"available"`（`availability_reason = null`）
+     - 若 `not is_multi_pipe(sub)`（共享時間窗模型，如 `claude-personal`、`ollama-cloud`）：
+       - **任一**管線為 `"exhausted"`（包含例如 `five_hour=0` 且 `seven_day=50`）→ `"exhausted"`（`availability_reason = "usage_exhausted"`）
+       - 全部為 `"available"` → `"available"`（`availability_reason = null`）
 
 > **不猜測原則**：`not_applicable`、`unknown`、未部署、`stale=true`、或未觀測完整（含 `multi_pipe` 缺任一管）且無整把冷卻時一律回 `"unknown"` 並附原因，絕不猜測可用或補 `100%`。
 
@@ -229,16 +236,18 @@
    - **`audit.claimed_reporter` 一致語意**：只要請求有帶合法 `reporter`（不論驗章是否通過），`audit.claimed_reporter` 一律記該 `reporter`；未帶則為 `NULL`。
 2. **DB Schema 與防 ABA 機制（`writer_gen` + `context_seq`）**：
    - `cooldowns`／`model_cooldowns` 新增可選欄：`recorded_by TEXT`、`recorded_at TEXT`、`signal TEXT`、`context_seq INTEGER`。
-   - `audit` 新增可選欄：`signal TEXT`、`claimed_reporter TEXT`、`writer_gen TEXT`。
+   - `audit` 新增可選欄：`signal TEXT`、`claimed_reporter TEXT`、`writer_gen TEXT`；並新增索引 `CREATE INDEX IF NOT EXISTS idx_audit_sub_action_seq ON audit (subscription, action, seq)`（additive），避免 `EXISTS` 查詢隨 `audit` 成長退化為全表掃描。
    - **寫入規則（同一個 `BEGIN IMMEDIATE` 交易）**：
      - 每次新版 `lgwd`（`register_cooldown`）與新版 `llmgwctl cooldown-clear` 寫入 `audit` 時，**恆設 `writer_gen = 'v2'`**（即使未帶 `signal`/`reporter` 亦然），取得該列 `audit_seq = last_insert_rowid()`。
      - 狀態表（`cooldowns`／`model_cooldowns`）僅當 `excluded.until > existing.until`（或原無列／`cooldown-clear --until` replace）時更新 `until`、`recorded_by`、`recorded_at`、`signal` 並設 **`context_seq = audit_seq`**。
    - **舊版寫入偵測（根治 A→B→A、同值 replace 與併發競態）**：
      - 舊版 `lgwd` 與舊版 `llmgwctl cooldown-clear` 寫入 `audit` 時不填 `writer_gen`（恆為 `NULL`），且不更新 `context_seq`。
-     - `/v1/availability` 讀取專用投影（`cooldown_detail`／`model_cooldowns_detail`）檢查：若 `context_seq IS NULL`，或 `audit` 中存在 `seq > context_seq` 且 `subscription = S`（整把：`model IS NULL`；單模型：`model = M`）且 `action IN ('cooldown', 'cooldown_replace', 'cooldown_clear')` 且 `writer_gen IS NULL` 的列，則表示自該次上下文建立後已有舊版寫入（無論改成 B 再改回 A 或同值 replace），**一律將該筆 `recorded_by`、`recorded_at`、`signal` 投影為 `null`**。
+     - `/v1/availability` 讀取專用投影（`cooldown_detail`／`model_cooldowns_detail`）**必須在同一個 `Store.txn()`（`BEGIN IMMEDIATE`）或同一句 JOIN／EXISTS SQL 快照內完成**狀態列讀取與 `EXISTS` 檢查（禁止拆成兩筆獨立交易或無鎖兩次查詢，以免在兩次讀取之間被外部舊版 CLI 寫入而漏偵測）：若 `context_seq IS NULL`，或 `audit` 中存在 `seq > context_seq` 且 `subscription = S`（整把：`model IS NULL`；單模型：`model = M`）且 `action IN ('cooldown', 'cooldown_replace', 'cooldown_clear')` 且 `writer_gen IS NULL` 的列，則表示自該次上下文建立後已有舊版寫入（無論改成 B 再改回 A 或同值 replace），**一律將該筆 `recorded_by`、`recorded_at`、`signal` 投影為 `null`**。
    - **讀取投影分離**：保留 `Store.model_cooldowns_of`（`SELECT subscription, model, until`）給舊端點，確保舊端點投影零變更。
 3. **`lgw.signals` 與 `lgw.client.Client.cooldown`**：
-   - `lgw/signals.py` 的 `Classification` 已有 `signal` 欄位、`Signal` 已有 `source`／`exhausted`／`resets_at`；增量為 `Signal` 可選攜帶白名單 `signal: str | None = None` 並於 `to_cooldown_body` 輸出（只傳白名單 `signal`，不輸出自由文字）。
+   - `lgw/signals.py` 的 `Classification` 已有 `signal` 欄位、`Signal` 已有 `source`／`exhausted`／`resets_at`；本次增量為：
+     - `Signal` 新增選填欄位 `signal: str | None = None`，`to_cooldown_body()` 於 `signal` 非 `None` 時在回傳字典帶出 `"signal": self.signal`（不輸出自由文字）。
+     - 結構化事件工廠函式預設填入對應白名單 `signal`：`from_opencode_status`（`free_tier_limit`）填 `signal="zen_free_limit"`；`from_claude_rate_limit_event` 填 `signal="claude_limit"`。
    - `Client.cooldown(id, until, model=None, *, reporter=None, signal=None)`：未傳 `reporter`/`signal` 時不帶出多餘鍵。
 
 ### 2.5 資料新鮮度（`freshness`）
@@ -298,18 +307,18 @@
 |---|---|---|
 | `C-1` | `GET /v1/availability` 預設全量回傳 | 正向：無參數回 `200`，含 `schema=1`、`as_of`、`filter`（全 `null`）、`buckets`、`subscriptions`（依 `priority, id` 排序，每筆 `rank=null`）。拒絕：`POST`/`PUT`/`DELETE` 回 `404`。 |
 | `C-2` | Query 參數篩選、空字串、互斥與反向一致性 | 正向：`?subscription=claude-personal` 只回該筆；`?role=impl&agent=opencode&data=public` 依 `order` 排序並附 `rank=1..n`；`?subscription=`（空字串）視為未給；未知參數忽略；`set(buckets.keys()) == {s["bucket_id"] for s in subscriptions}`。拒絕：`?subscription=%20`（空白字元）→ `404`；`?subscription=nope` 或 `?role=unknown&agent=opencode` → `404`；`?role=impl`（缺 `agent`）、`?agent=opencode`（無 `role`）、`?data=public`（無 `role`）、`?subscription=a&role=impl&agent=opencode`、重複參數、未知 `agent`/`data` → `400`；篩選結果為空時 `subscriptions=[]`、`buckets={}`。 |
-| `C-3` | `pipe_statuses` 三態與保守 `availability_status` | 正向：`deployed=true`＋無冷卻＋`stale=false`＋全管 `available` → `available`；整把冷卻 → `cooling`；`multi_pipe` `free_daily=0`＋`credits=80` → `available (partial_pipe_exhausted)` 且 `pipe_statuses` 標 `exhausted`/`available`；`free_daily=0`＋`credits=0` → `exhausted`；非 `multi_pipe` 雙窗任一歸零 → `exhausted`。拒絕／邊界：`deployed=false` → `unknown (no_key)`；`not_applicable` → `unknown (unavailable)`；`stale=true` → `unknown (stale_usage)` 且應有管線 `pipe_statuses` 全為 `unobserved`；`multi_pipe` 僅有 `credits=0` 而 `free_daily` 缺失 → `unknown (partial_pipes)`（`credits: exhausted`, `free_daily: unobserved`）；非 `multi_pipe` 單窗 `> 0` 另一窗缺失 → `unknown (partial_windows)`；`0.2` 不算用盡。 |
+| `C-3` | `pipe_statuses` 三態與保守 `availability_status` | 正向：`deployed=true`＋無冷卻＋`stale=false`＋全管 `available` → `available`；整把冷卻 → `cooling`；`multi_pipe` `free_daily=0`＋`credits=80` → `available (partial_pipe_exhausted)` 且 `pipe_statuses` 標 `exhausted`/`available`；`free_daily=0`＋`credits=0` → `exhausted`；非 `multi_pipe` 雙窗任一歸零（含 `claude-personal` `five_hour=0`＋`seven_day=50`）→ `exhausted (usage_exhausted)`。拒絕／邊界：`deployed=false` → `unknown (no_key)`；`not_applicable` → `unknown (unavailable)`；`stale=true` → `unknown (stale_usage)` 且應有管線 `pipe_statuses` 全為 `unobserved`；來源不在 `PIPE_TABLE`（`pipe_statuses={}`）→ `unknown (no_pipes)`；`multi_pipe` 僅有 `credits=0` 而 `free_daily` 缺失 → `unknown (partial_pipes)`（`credits: exhausted`, `free_daily: unobserved`）；非 `multi_pipe` 單窗 `> 0` 另一窗缺失 → `unknown (partial_windows)`；`0.2` 不算用盡。 |
 | `C-4` | 同桶共用關係、命名空間 fallback 與反向一致性 | 正向：`antigravity-gemini` 回 `bucket_id="agy-gemini-shared"`（含 `orchestrator*` 未知註記），模型冷卻時 `cooling_models` 含該模型；`set(buckets.keys()) == {s["bucket_id"] for s in subscriptions}`。邊界／負例：`chatgpt-personal` 標 `scope="unknown"`；未收錄固定表的新訂閱 fallback 為 `bucket_id="sub:<id>"`、`scope="unknown"`，即使 `<id>` 恰好與固定桶名相似亦不碰撞。 |
 | `C-5` | 資料新鮮度（`freshness`） | 正向：`gateway_probe` 且快取有效時 `age_seconds >= 0`、`ttl_seconds > 0`、`stale=false`；無 fetcher 但有有效冷卻時 `source_kind="manual_cooldown"`、`fetched_at=null`。負例：無 fetcher 且無冷卻（或冷卻已過期）→ `source_kind="none"`、`age_seconds=null`、`ttl_seconds=null`、`stale=null`。 |
 | `C-6` | 受控冷卻欄位寫入與驗證順序 | 正向：`POST /cooldown` 帶合法 `{until, reporter: "sidecar", signal: "claude_limit"}` 回 `204`；純 `{until}` 仍回 `204`；較晚 `until` 覆寫上下文與 `context_seq`。拒絕／負例：未知 id 帶壞 `reporter` 先回 `404`；缺 `until` 先回 `400`；壞 `until` 先於壞 `signal` 回 `400 invalid_until`；非白名單 `reporter`／`signal` 回 `400 bad_request`；較早 `until` 不覆寫較晚狀態表上下文，但 `audit` 仍追加一列記本次 `signal`/`claimed_reporter`/`writer_gen='v2'`。 |
 | `C-7` | `recorded_by`、`audit.principal` 與 `claimed_reporter` | 正向：`enforce` 驗章通過且帶 `reporter="sidecar"` 時，`audit.principal="<id>"`、`recorded_by="principal:<id>"`、`audit.claimed_reporter="sidecar"`；未帶 `reporter` 時 `audit.claimed_reporter=NULL`；`warn` 驗章通過但授權失敗仍繼續寫入時，依 `lgwd/http.py:474-483` 同樣寫入 `audit.principal`。負例：`off` 模式或 `warn` 無簽／壞簽帶 `reporter="sidecar"` 時，`recorded_by="claimed:sidecar"`、`audit.claimed_reporter="sidecar"`，但 `audit.principal` 必為 `NULL`。 |
 | `C-8` | 受控輸入白名單與不洩密邊界 | 正向：傳入白名單 `reporter="sidecar"`、`signal="claude_limit"` 成功落盤並可由 `/v1/availability` 讀回，且回應／DB／audit／CLI 輸出不含任何憑證、`env` 或測試 canary。負例：於 `reporter` 或 `signal` 傳入 `sk-secret`、`10.0.0.1`、`my-project`、`/var/lib/secret`、`\n` 皆回 `400 bad_request` 且不寫入 DB。 |
-| `C-9` | `llmgwctl cooldown-clear` 與防 ABA（`writer_gen` + `context_seq`） | 正向：`cooldown-clear <id> --until ...` 寫入 `recorded_by="cli:<os_user>"`（不符合字元約束之帳號名降級為 uid）、`signal="cli_replace"`、`writer_gen="v2"`、`context_seq`；clear 刪列。負例／ABA 邊界：模擬舊版 `lgwd`/`cooldown-clear`（`writer_gen=NULL`）進行 (a) `A→B→A` 寫回原值、(b) 同值 `A→A` replace、(c) 整把與單模型交錯，`/v1/availability` 皆因 `EXISTS (seq > context_seq AND writer_gen IS NULL)` 將該筆上下文投影為 `null`；新版再覆寫更晚 `until` 後恢復有效上下文。 |
+| `C-9` | `llmgwctl cooldown-clear` 與防 ABA（`writer_gen` + `context_seq`） | 正向：`cooldown-clear <id> --until ...` 寫入 `recorded_by="cli:<os_user>"`（不符合字元約束之帳號名降級為 uid）、`signal="cli_replace"`、`writer_gen="v2"`、`context_seq`；clear 刪列。負例／ABA 邊界：模擬舊版 `lgwd`/`cooldown-clear`（`writer_gen=NULL`）進行 (a) `A→B→A` 寫回原值、(b) 同值 `A→A` replace、(c) 整把與單模型交錯、(d) 於兩次讀取之間注入舊版寫入（驗證同一個 `Store.txn()`／單句 SQL 快照下不會漏偵測），`/v1/availability` 皆將該筆上下文投影為 `null`；新版再覆寫更晚 `until` 後恢復有效上下文。 |
 | `C-10` | 既有端點零破壞與讀取投影分離 | 正向：既有端點回傳結構不變。負向對照：寫入帶 `reporter="sidecar"`、`signal="claude_limit"` 的冷卻後，比對 `GET /v1/subscriptions`、`GET /v1/usage`（仍恰 12 鍵）、`GET /v1/roles/{role}`、`GET /v1/resolve` 的輸出鍵集與值，確認新欄位完全不出現於舊端點，且 `Store.model_cooldowns_of` 仍只回 3 欄。 |
 | `C-11` | `llm.db` additive 遷移與重複開啟冪等 | 正向：開啟無新欄的舊 `llm.db`，自動補齊欄位且舊冷卻列可讀（上下文為 `null`）；重複建 `Store` 冪等。負例：模擬唯讀權限或毀損 DB 照既有行為失敗，不吞掉非 `duplicate column name` 錯誤。 |
 | `C-12` | 正常快取命中與故障隔離 | 正向：正常 fetcher 快取未過期時直接回 `200` 且不重觸發背景執行緒。負例／故障：fetcher 阻塞逾時或拋例外時，`GET /v1/availability` 仍立即回 `200`，該筆落為 `unknown`（`not_fetched_yet` 或 `internal`），其餘訂閱正常回傳。 |
 | `C-13` | `off` / `warn` / `enforce` 三模式與名冊退版 | 正向：`off` 無簽回 `200`；`warn` 無簽／缺 op 記事件後仍回 `200`；`enforce` 帶有效簽章且含 `"availability"` op 回 `200`。拒絕：`enforce` 無簽／壞簽 → `401`；`enforce` 缺 `"availability"` op → `403`；`enforce` 超限 → `429`；`enforce` framing 逾時／號誌忙 → `503`；`warn` body 未讀完關閉連線；含 `"availability"` 之名冊交給舊版 `lgwd` 載入時被拒。 |
-| `C-14` | `lgw.client.Client.availability` 與 `cooldown` 擴充 | 正向：`Client.availability(role="impl", agent="opencode")` 正確編碼 query 回 `Result(ok=True)`；`Client.cooldown(id, until)` 不帶 `reporter`/`signal` 鍵。負例：連線失敗回 `unreachable=True`；打到不支援 `/v1/availability` 的舊 server 回 `Result(ok=False, status=404, error="not_found")`；`enforce` 401 不重試無簽請求。 |
+| `C-14` | `lgw.client.Client.availability`、`cooldown` 與 `signals` 擴充 | 正向：`Client.availability(role="impl", agent="opencode")` 正確編碼 query 回 `Result(ok=True)`；`Client.cooldown(id, until)` 不帶 `reporter`/`signal` 鍵；`from_opencode_status`（`free_tier_limit`）帶 `signal="zen_free_limit"`、`from_claude_rate_limit_event` 帶 `signal="claude_limit"` 且 `to_cooldown_body()` 輸出 `"signal"`。負例：連線失敗回 `unreachable=True`；打到不支援 `/v1/availability` 的舊 server 回 `Result(ok=False, status=404, error="not_found")`；`enforce` 401 不重試無簽請求。 |
 | `C-15` | `llmgwctl availability` CLI 輸出與結束碼 | 正向：預設印表格、`--json` 印合法 JSON、回結束碼 `0`。負例：參數錯誤（`--role` 缺 `--agent`、`--subscription` 與 `--role` 並用、`--agent` 無 `--role`）回結束碼 `2`；服務 unreachable、401（非 root 提示 sudo）、404 回結束碼 `1`。 |
 
 ---
@@ -320,7 +329,7 @@
 
 | # | 問題 | 選項與代價 | 暫定建議 |
 |---|---|---|---|
-| Q1 | `LGWD_AUTH_MODE=enforce` 下 `availability` 的授權 `ops` 名稱 | **(A) 新增 `"availability"` 至 `OPS`**：權限邊界最清楚，但升級須「先升 `lgwd`、再裝新名冊」，退版須「先裝移除 `"availability"` 的更高世代名冊、再降級 `lgwd`」，漏做會導致 `enforce` 拒絕啟動。<br>**(B) 共用 `"usage"` op**：無名冊新舊互通與退版風險，但無法分開授權精簡 `/v1/usage` 與完整 `/v1/availability`。 | **暫定 (A)** |
+| Q1 | `LGWD_AUTH_MODE=enforce` 下 `availability` 的授權 `ops` 名稱 | **(A) 新增 `"availability"` 至 `OPS`**：權限邊界最清楚，但升級須「先升 `lgwd`、再裝新名冊」，退版須「先裝移除 `"availability"` 的更高世代名冊、再降級 `lgwd`」；漏做時舊版 `lgwd` 會拒絕含 `"availability"` 的名冊（若信任庫已有舊快照則沿用舊快照，否則認證不可用）。<br>**(B) 共用 `"usage"` op**：無名冊新舊互通與退版風險，但無法分開授權精簡 `/v1/usage` 與完整 `/v1/availability`。 | **暫定 (A)** |
 | Q2 | `antigravity-gemini` 與 `antigravity-claude-oss` 的桶關聯呈現 | **(A) 兩個獨立 `bucket_id` 並附 `shared_account_group`**：對齊官方 `/usage` 文件（Gemini 組與 Claude/GPT 組分開計額度），同時提示共用同一個本機 `agy` 帳號；缺點是消費端須同時看兩個欄位。<br>**(B) 合併為單一 `bucket_id`**：簡化但與官方分組不符，可能誤導 `#390` 在 Gemini 耗盡時誤避開 Claude。 | **暫定 (A)** |
 | Q3 | `ollama-cloud` 新方案（月美金額度）API 解析是否納入 `#389` | **(A) 本次標「缺口」，另開 d 級子單實作**：不阻塞 `#389` 與 `#390` 上線，但子單完成前 `#390` 對新方案 `ollama-cloud` 會長期看到 `unknown (no_windows / parse_error)`，須靠 `#390` 自己的 unknown 策略決定是否嘗試。<br>**(B) 納入 `#389` 一併實作**：須先對實機 `/api/balance` 抓真實回應確認欄位，會拖延 `#389` 設計定案與實作時程。 | **暫定 (A)** |
 | Q4 | `sidecar_report` 主動上報餘額端點是否納入 `#389` | **(A) 本次僅預留 `source_kind: "sidecar_report"` 語意**：不增加未驗證的寫入面與安全負擔（未來開端點須另定上報者身分驗證、資料可信度邊界、新鮮度 TTL 與覆寫治理）；代價是 `agy`/`codex`/`opencode` 短期無剩餘百分比，僅靠冷卻登錄。<br>**(B) 本次同步新增 `POST /v1/subscriptions/{id}/usage`**：須一併設計上述認證與覆寫治理，大幅擴大 `#389` 範圍。 | **暫定 (A)** |

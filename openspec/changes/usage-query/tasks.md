@@ -9,7 +9,7 @@
 
 ## 1. P1：DB Additive 遷移與受控冷卻寫入補齊（依存 P0）
 
-- [ ] 1.1 `lgwd/store.py`：`cooldowns`、`model_cooldowns` 新增 `recorded_by`、`recorded_at`、`signal`、`context_seq`（additive `ALTER TABLE ADD COLUMN`）；`audit` 新增 `signal`、`claimed_reporter`、`writer_gen`。新增專用讀取方法（`cooldown_detail`、`model_cooldowns_detail`），檢查 `context_seq IS NULL` 或 `EXISTS (seq > context_seq AND writer_gen IS NULL)` 時將過時上下文投影為 `null`；保留 `model_cooldowns_of` 3 欄投影不變。
+- [ ] 1.1 `lgwd/store.py`：`cooldowns`、`model_cooldowns` 新增 `recorded_by`、`recorded_at`、`signal`、`context_seq`（additive `ALTER TABLE ADD COLUMN`）；`audit` 新增 `signal`、`claimed_reporter`、`writer_gen` 並建索引 `CREATE INDEX IF NOT EXISTS idx_audit_sub_action_seq ON audit (subscription, action, seq)`。新增專用讀取方法（`cooldown_detail`、`model_cooldowns_detail`），在同一個 `Store.txn()`（或同一句 SQL 快照）內讀取狀態列並檢查 `context_seq IS NULL` 或 `EXISTS (seq > context_seq AND writer_gen IS NULL)`，命中時將過時上下文投影為 `null`；保留 `model_cooldowns_of` 3 欄投影不變。
 - [ ] 1.2 `lgwd/registry.py`：`register_cooldown` 驗證選填白名單 `reporter`（`("sidecar", "pm", "pmo", "operator", "other")`）與 `signal`（有限訊號列舉），不收自由文字；依是否通過 SSHSIG 驗章決定 `recorded_by`（`"principal:<id>"` 或 `"claimed:<reporter>"`），絕不將未驗章 `reporter` 寫入 `audit.principal`；`audit` 每次請求皆記本次 `signal`、`claimed_reporter`（有帶才記，否則 `NULL`）與 `writer_gen="v2"`，狀態表僅在新 `until` 較晚時更新上下文與 `context_seq = audit.seq`。
 - [ ] 1.3 `lgwctl/cooldown_clear.py`：`--until`（replace）先驗 `os_user`（`^[a-zA-Z0-9._-]{1,64}$`，不合降級為 uid），寫入 `audit`（含 `writer_gen="v2"`）與狀態表（`recorded_by="cli:<os_user>"`、`recorded_at`、`signal="cli_replace"`、`context_seq=audit.seq`）。
 - 驗收範圍（DB 層與寫入端）：`C-6`（寫入驗證與 DB 狀態）、`C-7`（DB `audit.principal`、`claimed_reporter` 與 `recorded_by`）、`C-8`（寫入端拒收非白名單與 canary）、`C-9`（DB 層寫入、`writer_gen`＋`context_seq` 防 ABA）、`C-10`（`Store.model_cooldowns_of` 3 欄不變）、`C-11`（DB 遷移與冪等），**不依賴 P3 HTTP 路由**。
@@ -29,7 +29,7 @@
 ## 4. P4：`lgw.client` 與 `lgw.signals` 擴充（可與 P3 並行，依存 P1/P2）
 
 - [ ] 4.1 `lgw/client.py`：新增 `Client.availability(...)`；擴充 `Client.cooldown(..., reporter=None, signal=None)`（不帶出多餘鍵）。
-- [ ] 4.2 `lgw/signals.py`：`Signal` 可選攜帶白名單 `signal` 名稱轉入 `to_cooldown_body`，不輸出自由文字。
+- [ ] 4.2 `lgw/signals.py`：`Signal` 新增選填白名單 `signal: str | None = None` 並於 `to_cooldown_body` 輸出（不輸出自由文字）；`from_opencode_status`（`free_tier_limit`）預設填 `signal="zen_free_limit"`、`from_claude_rate_limit_event` 預設填 `signal="claude_limit"`。
 - 驗收契約：`C-14`（含打到舊版 server 回 404 之預期行為）。
 
 ## 5. P5：`llmgwctl availability` CLI（依存 P3、P4）
