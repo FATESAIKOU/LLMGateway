@@ -30,6 +30,10 @@ CREATE TABLE IF NOT EXISTS availability_snapshots (
     reason TEXT,
     cooldown_until TEXT
 );
+CREATE TABLE IF NOT EXISTS availability_probe_stats (
+    subscription TEXT NOT NULL, checked_at TEXT NOT NULL, outcome TEXT NOT NULL,
+    attempt_count INTEGER NOT NULL, input_tokens INTEGER, output_tokens INTEGER, cost_usd REAL
+);
 CREATE TABLE IF NOT EXISTS cooldowns (
     subscription TEXT PRIMARY KEY,
     until TEXT NOT NULL

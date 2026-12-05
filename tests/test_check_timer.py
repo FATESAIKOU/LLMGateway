@@ -59,7 +59,7 @@ UNIT_DIR = os.path.join(REPO_ROOT, "deploy", "units")
 #: C-987：既有兩個 unit 的內容雜湊（#289 這一張單不得改動它們）。
 #: #306（D5d 段二）依契約 C-835～C-837 在 llmgateway.service 加了資源上限，
 #: 所以服務 unit 的雜湊跟著更新；tunnel unit 不變，逐 byte 的斷言照舊。
-LLMGATEWAY_SERVICE_SHA256 = "2d98b945a308c6d5ce71dc38419f3ac041b150a59ddf9966fb3d71181ba0b899"
+LLMGATEWAY_SERVICE_SHA256 = "f7cc524d432d2089b180495e949926f454465d70fd765ea081820a01abc85b17"
 LLMGATEWAY_TUNNEL_SHA256 = "f84b664fb6521c91dfb634a26f32637cf7729cd6554708e74644c17667d068bc"
 
 

@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import os
 
-from . import capability, check, mode_history, probe, release, run as runmod, units
+from . import install, capability, check, mode_history, probe, release, run as runmod, units
 from .layout import CHECK_TIMER_NAME, SERVICE_NAME, TAG_PATTERN, TAG_RE
 from .report import Report
 
@@ -133,6 +133,9 @@ def upgrade(layout, *, tag: str, repo: str | None = None,
         return report.exit_code(todo_ok=True)
     if not TAG_RE.match(tag or ""):
         report.fail("tag", f"格式不符（要 {TAG_PATTERN}）：{tag}")
+        return report.exit_code(todo_ok=True)
+
+    if not install.availability_preflight(layout, report):
         return report.exit_code(todo_ok=True)
 
     tag_dir = release.fetch(layout, tag, repo, report)
