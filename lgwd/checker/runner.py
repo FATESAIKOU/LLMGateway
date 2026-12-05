@@ -38,7 +38,8 @@ def _acquire_lock(lock_path: str) -> int | None:
     parent = os.path.dirname(lock_path)
     if parent:
         os.makedirs(parent, mode=0o700, exist_ok=True)
-    fd = os.open(lock_path, os.O_CREAT | os.O_RDWR, 0o600)
+    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(lock_path, flags, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         return fd

@@ -10,6 +10,7 @@ import http.client
 import json
 import math
 import socket
+import time
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
@@ -29,6 +30,7 @@ ALLOWED_ENDPOINTS = frozenset({
 
 TIMEOUT_SECONDS = 10.0
 MAX_BODY = 65536
+_READ_CHUNK_SIZE = 4096
 
 _GO_METERS = ("rolling", "weekly", "monthly")
 _GO_OK_STATUSES = frozenset({"ok", "available", "active", "normal"})
@@ -89,16 +91,58 @@ def validate_allowed_url(url: str) -> tuple[str, str]:
     return parsed.hostname, parsed.path
 
 
-def default_http_get(url: str, headers: dict[str, str], timeout: float) -> tuple[int, dict[str, str], bytes]:
-    """Standard-library HTTPS GET: whitelist-enforced, no redirects."""
+def default_http_get(
+    url: str,
+    headers: dict[str, str],
+    timeout: float,
+    *,
+    clock=time.monotonic,
+    connection_factory=http.client.HTTPSConnection,
+) -> tuple[int, dict[str, str], bytes]:
+    """Standard-library HTTPS GET: whitelist-enforced, no redirects, total deadline."""
     host, path = validate_allowed_url(url)
-    conn = http.client.HTTPSConnection(host, timeout=timeout)
+    deadline = clock() + timeout
+
+    def _remaining() -> float:
+        rem = deadline - clock()
+        if rem <= 0:
+            raise TimeoutError("request_deadline_exceeded")
+        return rem
+
+    conn = connection_factory(host, timeout=_remaining())
     try:
+        rem = _remaining()
+        if hasattr(conn, "timeout"):
+            conn.timeout = rem
         conn.request("GET", path, headers=headers)
+
+        rem = _remaining()
+        sock = getattr(conn, "sock", None)
+        if sock is not None and hasattr(sock, "settimeout"):
+            sock.settimeout(rem)
+        elif hasattr(conn, "timeout"):
+            conn.timeout = rem
         resp = conn.getresponse()
-        body = resp.read(MAX_BODY + 1)
-        if len(body) > MAX_BODY:
-            raise _BodyTooLargeError("body_too_large")
+
+        read_fn = getattr(resp, "read1", None) or resp.read
+        chunks: list[bytes] = []
+        total = 0
+        while True:
+            rem = _remaining()
+            sock = getattr(conn, "sock", None)
+            if sock is not None and hasattr(sock, "settimeout"):
+                sock.settimeout(rem)
+            to_read = min(_READ_CHUNK_SIZE, MAX_BODY + 1 - total)
+            chunk = read_fn(to_read)
+            if clock() > deadline:
+                raise TimeoutError("request_deadline_exceeded")
+            if not chunk:
+                break
+            chunks.append(chunk)
+            total += len(chunk)
+            if total > MAX_BODY:
+                raise _BodyTooLargeError("body_too_large")
+        body = b"".join(chunks)
         return resp.status, {k.lower(): v for k, v in resp.getheaders()}, body
     finally:
         conn.close()
@@ -249,6 +293,8 @@ def _fetch_and_parse(url: str, key: str | None, parser, http_get=None) -> Adapte
         return AdapterResult(False, "parse")
     except (socket.timeout, TimeoutError):
         return AdapterResult(False, "timeout")
+    except ValueError:
+        return AdapterResult(False, "auth")
     except (OSError, http.client.HTTPException):
         return AdapterResult(False, "network")
     if status in (401, 403):

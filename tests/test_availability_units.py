@@ -59,7 +59,7 @@ class AvailabilityServiceUnitTests(unittest.TestCase):
             "RuntimeDirectoryMode": "0700",
             "WorkingDirectory": "/opt/llmgateway/current",
             "ExecStart": "/usr/bin/python3 -m lgwd.checker",
-            "EnvironmentFile": "/etc/llmgateway/checker-keys.env",
+            "EnvironmentFile": "-/etc/llmgateway/checker-keys.env",
             "SyslogIdentifier": "llmgateway-availability",
             "TimeoutStartSec": "2min",
             "NoNewPrivileges": "true",
