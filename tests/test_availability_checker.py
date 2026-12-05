@@ -662,6 +662,147 @@ def test_credential_and_upstream_canary_never_leaks(tmp_path, caplog, capsys):
         case.doCleanups()
 
 
+def test_auth_diagnostics_are_fixed_tokens_only():
+    cases = [
+        ((401, {}, b'{"error":{"type":"AuthenticationError"}}'), 401, None),
+        (
+            (403, {}, b'{"type":"error","error":{"type":"EntitlementError","message":"OpenCode Go subscription required."}}'),
+            403,
+            "EntitlementError",
+        ),
+        ((403, {}, b'{"error":{"type":"PermissionError"}}'), 403, "PermissionError"),
+        ((403, {}, b'{"error":{"type":"SomethingElse"}}'), 403, "other"),
+        ((403, {}, b"<html>forbidden</html>"), 403, "none"),
+        ((403, {}, b"[" * 100000), 403, "none"),
+    ]
+    for response, status, error_type in cases:
+        http_get, _ = _fake_http({adapters.GO_URL: response})
+        res = adapters.check_go("k-go", http_get=http_get)
+        assert res.available is False
+        assert res.reason == "auth"
+        assert res.cooldown_until is None
+        assert res.http_status == status
+        assert res.error_type == error_type
+
+
+def _go_only_round(tmp_path, caplog, name, go_response, env):
+    round_dir = tmp_path / name
+    round_dir.mkdir()
+    cfg_path = str(round_dir / "checker.json")
+    sock_path = str(round_dir / "avail.sock")
+    lock_path = str(round_dir / "checker.lock")
+    with open(cfg_path, "w", encoding="utf-8") as fh:
+        json.dump({"subscriptions": {"opencode-go": {"probe_enabled": True}}}, fh)
+    case = RegistryCase(methodName="runTest")
+    case.setUp()
+    server, thread = start(
+        case.service,
+        sock_path,
+        os.geteuid(),
+        grp.getgrgid(os.getgid()).gr_name,
+    )
+    try:
+        http_get, _ = _fake_http({adapters.GO_URL: go_response})
+        with caplog.at_level(logging.INFO):
+            run_once(
+                config_path=cfg_path,
+                socket_path=sock_path,
+                lock_path=lock_path,
+                env=env,
+                http_get=http_get,
+            )
+        item = {i["id"]: i for i in case.service.availability()["items"]}["opencode-go"]
+        return item, caplog.text
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join(2)
+        case.tearDown()
+        case.doCleanups()
+
+
+def test_journal_line_carries_http_status_and_error_type(tmp_path, caplog):
+    env = {"OPENCODE_ZEN_API_KEY": "k-go"}
+    item, log = _go_only_round(tmp_path, caplog, "r401", (401, {}, b"{}"), env)
+    assert item["reason"] == "auth"
+    assert "checker_committed subscription=opencode-go available=false reason=auth http_status=401\n" in log
+
+    caplog.clear()
+    item, log = _go_only_round(
+        tmp_path,
+        caplog,
+        "r403ent",
+        (403, {}, b'{"type":"error","error":{"type":"EntitlementError","message":"x"}}'),
+        env,
+    )
+    assert item["reason"] == "auth"
+    assert "reason=auth http_status=403 error_type=EntitlementError\n" in log
+
+    caplog.clear()
+    item, log = _go_only_round(tmp_path, caplog, "r403other", (403, {}, b'{"error":{"type":"Nope"}}'), env)
+    assert "reason=auth http_status=403 error_type=other\n" in log
+
+    caplog.clear()
+    item, log = _go_only_round(tmp_path, caplog, "r403html", (403, {}, b"<html>"), env)
+    assert "reason=auth http_status=403 error_type=none\n" in log
+
+
+def test_403_message_and_type_canary_never_reach_surfaces(tmp_path, caplog, capsys):
+    msg_canary = "CANARY_403_MSG_3319"
+    key_canary = "CANARY_GO_KEY_3320"
+    type_canary = "CANARY_TYPE_3321"
+    msg_body = json.dumps({
+        "type": "error",
+        "error": {"type": "EntitlementError", "message": f"{msg_canary} {key_canary}"},
+    }).encode()
+    type_body = json.dumps({"error": {"type": f"{type_canary} {key_canary}"}}).encode()
+    env = {"OPENCODE_ZEN_API_KEY": key_canary}
+    for name, body in (("msg", msg_body), ("type", type_body)):
+        round_dir = tmp_path / name
+        round_dir.mkdir()
+        cfg_path = str(round_dir / "checker.json")
+        sock_path = str(round_dir / "avail.sock")
+        lock_path = str(round_dir / "checker.lock")
+        with open(cfg_path, "w", encoding="utf-8") as fh:
+            json.dump({"subscriptions": {"opencode-go": {"probe_enabled": True}}}, fh)
+        case = RegistryCase(methodName="runTest")
+        case.setUp()
+        server, thread = start(
+            case.service,
+            sock_path,
+            os.geteuid(),
+            grp.getgrgid(os.getgid()).gr_name,
+        )
+        try:
+            http_get, _ = _fake_http({adapters.GO_URL: (403, {"x-debug": msg_canary}, body)})
+            with caplog.at_level(logging.DEBUG):
+                run_once(
+                    config_path=cfg_path,
+                    socket_path=sock_path,
+                    lock_path=lock_path,
+                    env=env,
+                    http_get=http_get,
+                )
+            captured = capsys.readouterr()
+            avail_json = json.dumps(case.service.availability())
+            with case.service._store.txn() as cur:
+                snap_rows = json.dumps([dict(r) for r in cur.execute("SELECT * FROM availability_snapshots").fetchall()])
+                stat_rows = json.dumps([dict(r) for r in cur.execute("SELECT * FROM availability_probe_stats").fetchall()])
+                audit_rows = json.dumps([dict(r) for r in cur.execute("SELECT * FROM audit").fetchall()])
+            assert "http_status=403" in caplog.text
+            for surface in (caplog.text, captured.out, captured.err, avail_json, snap_rows, stat_rows, audit_rows):
+                assert msg_canary not in surface
+                assert key_canary not in surface
+                assert type_canary not in surface
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(2)
+            case.tearDown()
+            case.doCleanups()
+        caplog.clear()
+
+
 def test_cli_entrypoint_missing_config(tmp_path):
     sock_path = str(tmp_path / "avail.sock")
     lock_path = str(tmp_path / "checker.lock")

@@ -63,6 +63,15 @@ def _handle_special(client: SocketClient, sub: str, source: str, reason: str) ->
         _LOG.info("checker_committed subscription=%s available=false reason=%s", sub, reason)
 
 
+def _diag_suffix(result) -> str:
+    """Fixed-token diagnostics for 401／403 only; never carries upstream text."""
+    if result.http_status is None:
+        return ""
+    if result.error_type is None:
+        return f" http_status={result.http_status}"
+    return f" http_status={result.http_status} error_type={result.error_type}"
+
+
 def _check_one(
     sub: str,
     entry: object,
@@ -114,10 +123,11 @@ def _check_one(
             _LOG.warning("checker_commit_failed subscription=%s reason=%s", sub, err)
         return
     _LOG.info(
-        "checker_committed subscription=%s available=%s reason=%s",
+        "checker_committed subscription=%s available=%s reason=%s%s",
         sub,
         "true" if result.available else "false",
         result.reason or "none",
+        _diag_suffix(result),
     )
 
 
