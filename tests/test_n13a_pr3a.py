@@ -521,6 +521,19 @@ def test_cooling_min_of_cell_maxima(service):
     assert exc.value.extra['until'] == '2026-10-11T01:00:00Z'
     assert exc.value.extra['skipped'][0]['until'] == '2026-10-11T03:00:00Z'
 
+def test_role_409_cooling_wins_over_not_deployed(service):
+    from unittest.mock import patch
+    subs = sorted({s.subscription for s in service._roles_provider().roles['impl']})
+    undeployed, cooled = subs[0], subs[1:]
+    for sub in cooled:
+        service.register_cooldown(sub, {'until':'2026-10-11T01:00:00Z'})
+    with patch.object(service, '_deployed', side_effect=lambda name: name != undeployed):
+        with pytest.raises(ApiError) as exc:
+            service.resolve_role(_resolve_query('role=impl&task_length=short&data=public'))
+    assert exc.value.code == 'cooling'
+    assert exc.value.extra['until'] == '2026-10-11T01:00:00Z'
+    assert 'not_deployed' in {x['reason'] for x in exc.value.extra['skipped']}
+
 def test_verification_time_permissions_snapshot(service):
     import threading
     from lgwd import auth
