@@ -164,7 +164,7 @@ def upgrade(layout, *, tag: str, repo: str | None = None,
 
     # unit 是版本的一部分：換新版的 unit 再 daemon-reload（中-2）；之後任何一步
     # 失敗，link 與 unit 檔都回到切換前的狀態。
-    saved_units = units.snapshot_units(layout)
+    saved_units = units.snapshot_units(layout, tag_dir)
     if not units.install_unit_files(layout, tag_dir, report):
         return _rollback_after_switch(layout, saved_units, old_current, old_previous,
                                       restart=False, report=report)
@@ -227,7 +227,9 @@ def rollback(layout, *, report: Report | None = None, no_remote: bool = False) -
                                 "（請手動處理或裝別的版）")
         return 1
 
-    saved_units = units.snapshot_units(layout)
+    # #404：換掉的那一版（old_current）探索到的 unit 也要備份、也可能要移除（它新增的 timer）。
+    outgoing_dir = layout.tag_dir(old_current) if old_current else None
+    saved_units = units.snapshot_units(layout, previous_dir, outgoing_dir)
     # #246 K-3：回滾是救急，旗標壞掉**不擋**（照樣切回），探針一律照這一版的
     # 旗標決定模式；損毀時是 old，之後 check 的 list-local 會照實報 fail。
     cap = capability.read(previous_dir)
@@ -254,7 +256,9 @@ def rollback(layout, *, report: Report | None = None, no_remote: bool = False) -
                                       restart=False, report=report)
     # #289 C-985：目標版本沒有的可選 unit（例如新版留下的 check timer）先
     # disable --now 再刪檔；目標版本有就照上面的 install 裝。
-    if not units.remove_missing_optional_units(layout, previous_dir, report):
+    # #404：換掉的那一版新增的 unit（它不在 previous 的 deploy/units）也一起移除。
+    if not units.remove_missing_optional_units(layout, previous_dir, report,
+                                               from_dirs=(outgoing_dir,) if outgoing_dir else ()):
         return _rollback_after_switch(layout, saved_units, old_current, previous,
                                       restart=False, report=report)
     if not units.daemon_reload(layout):

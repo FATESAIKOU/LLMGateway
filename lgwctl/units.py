@@ -10,12 +10,62 @@ from __future__ import annotations
 
 import os
 import pwd
+import re
 
 from . import atomic
-from .layout import AVAILABILITY_UNIT_NAMES, CHECK_UNIT_NAMES, ENV_RUNUSER, SERVICE_NAME, UNIT_NAMES
+from .layout import (AVAILABILITY_UNIT_NAMES, CHECK_UNIT_NAMES, ENV_RUNUSER, SERVICE_NAME,
+                     TUNNEL_SERVICE_NAME, UNIT_NAMES)
 from .run import RunError, run
 
 UNITS_REL_DIR = os.path.join("deploy", "units")
+
+#: #404：版本目錄 ``deploy/units/`` 探索用的名稱格式（嚴格：只有小寫字母、數字、``-``，
+#: 副檔名只能是 service 或 timer；不接受路徑分隔、空白或其他字元）。
+UNIT_DISCOVER_PATTERN = r"^llmgateway[a-z0-9-]*\.(service|timer)$"
+UNIT_DISCOVER_RE = re.compile(UNIT_DISCOVER_PATTERN)
+
+
+def is_unit_name(name) -> bool:
+    """這個名字是不是可以探索／安裝的 llmgateway unit 檔名（#404）。"""
+    return isinstance(name, str) and UNIT_DISCOVER_RE.fullmatch(name) is not None
+
+
+def version_unit_names(tag_dir: str | None) -> list:
+    """版本目錄 ``deploy/units/`` 裡符合 :data:`UNIT_DISCOVER_RE` 的一般檔名（排序）。
+
+    沒有 tag 目錄、沒有 deploy/units 或讀不到就回空。符號連結不算（版本目錄是我們
+    自己發佈的，連結只會是意外或攻擊，一律不裝）。
+    """
+    if not tag_dir:
+        return []
+    unit_dir = os.path.join(tag_dir, UNITS_REL_DIR)
+    try:
+        entries = os.listdir(unit_dir)
+    except OSError:
+        return []
+    return sorted(name for name in entries
+                  if is_unit_name(name)
+                  and os.path.isfile(os.path.join(unit_dir, name))
+                  and not os.path.islink(os.path.join(unit_dir, name)))
+
+
+def _names_for(*tag_dirs) -> tuple:
+    """固定的 UNIT_NAMES ＋各目錄探索到的名字（去重；固定名在前）。
+
+    #404：舊版 lgwctl 的 UNIT_NAMES 沒有新增的 unit，所以安裝、備份與回滾都要把
+    版本目錄裡探索到的名字一起算進來，不能只靠固定名單。
+    """
+    names = list(UNIT_NAMES)
+    for tag_dir in tag_dirs:
+        for name in version_unit_names(tag_dir):
+            if name not in names:
+                names.append(name)
+    return tuple(names)
+
+
+def _timers_first(names) -> list:
+    """timer 排在 service 前面（先停計時器、再動 service，免得計時器指向消失的 unit）。"""
+    return sorted(names, key=lambda name: (not name.endswith(".timer"), name))
 
 
 def copy_file(src: str, dst: str, mode: int = 0o644) -> None:
@@ -29,14 +79,14 @@ def unit_source(tag_dir: str, name: str) -> str:
 
 
 def install_unit_files(layout, tag_dir: str, report) -> bool:
-    """安裝必要 unit，以及版本內存在的可選 unit。"""
+    """安裝必要 unit，以及版本內存在的可選 unit ＋版本目錄探索到的 llmgateway unit（#404）。"""
     for name in (SERVICE_NAME,):
         if not os.path.isfile(unit_source(tag_dir, name)):
             report.fail("units", f"版本裡缺 {UNITS_REL_DIR}/{name}")
             return False
     installed = []
     try:
-        for name in UNIT_NAMES:
+        for name in _names_for(tag_dir):
             if os.path.isfile(unit_source(tag_dir, name)):
                 copy_file(unit_source(tag_dir, name), layout.unit_file(name), 0o644)
                 installed.append(name)
@@ -47,10 +97,13 @@ def install_unit_files(layout, tag_dir: str, report) -> bool:
     return True
 
 
-def snapshot_units(layout) -> dict:
-    """換 unit 之前的備份（unit 名 → 檔案內容；原本沒有那個檔是 ``None``）。"""
+def snapshot_units(layout, *tag_dirs) -> dict:
+    """換 unit 之前的備份（unit 名 → 檔案內容；原本沒有那個檔是 ``None``）。
+
+    ``tag_dirs`` 是這次會裝（或會移除）的版本目錄；它們探索到的名字也備份，回滾才還原得到。
+    """
     saved: dict = {}
-    for name in UNIT_NAMES:
+    for name in _names_for(*tag_dirs):
         try:
             with open(layout.unit_file(name), "rb") as fh:
                 saved[name] = fh.read()
@@ -64,10 +117,10 @@ def restore_units(layout, saved: dict) -> bool:
 
     升級失敗回復時用：unit 檔要跟 current 一起回到切換前的樣子（中-2）。
     #289：要刪的 unit 先 ``disable --now`` 再刪，免得留下計時器指向已經刪掉的
-    unit 檔（C-984）。
+    unit 檔（C-984）。#404：名單來自 ``saved`` 本身（含探索到的 unit）。
     """
     ok = True
-    for name in UNIT_NAMES:
+    for name in _timers_first(saved):
         path = layout.unit_file(name)
         try:
             if saved.get(name) is None:
@@ -83,15 +136,23 @@ def restore_units(layout, saved: dict) -> bool:
     return ok
 
 
-def remove_missing_optional_units(layout, tag_dir: str, report) -> bool:
+def remove_missing_optional_units(layout, tag_dir: str, report, *, from_dirs=()) -> bool:
     """移除「這一版沒有」的 check／availability unit：先 ``disable --now``、刪檔（C-985）。
 
     unit 是版本的一部分：回滾到沒有 timer 的版本時，新版的計時器不該留在系統上。
-    只處理 :data:`CHECK_UNIT_NAMES` 與 :data:`AVAILABILITY_UNIT_NAMES`（timer 先於 service）；
-    **隧道不在這裡**——沒有任何發行版本是「有 service、沒有隧道 unit」，而且誤刪會直接斷線。
+    只處理 :data:`CHECK_UNIT_NAMES`、:data:`AVAILABILITY_UNIT_NAMES` 與 ``from_dirs``
+    （通常是換掉的那一版）探索到的 llmgateway unit（#404）；timer 先於 service。
+    **隧道與核心 service 不在這裡**——沒有任何發行版本是「有 service、沒有隧道 unit」，
+    而且誤刪會直接斷線。
     """
+    candidates = list(CHECK_UNIT_NAMES + AVAILABILITY_UNIT_NAMES)
+    for name in _names_for(*from_dirs):
+        if name not in candidates:
+            candidates.append(name)
+    candidates = [name for name in candidates
+                  if name not in (SERVICE_NAME, TUNNEL_SERVICE_NAME)]
     removed = []
-    for name in CHECK_UNIT_NAMES + AVAILABILITY_UNIT_NAMES:
+    for name in _timers_first(candidates):
         if os.path.isfile(unit_source(tag_dir, name)):
             continue
         path = layout.unit_file(name)

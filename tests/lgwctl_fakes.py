@@ -550,6 +550,17 @@ class Sandbox:
             self.symlink(self.make_release(previous), self.previous_link)
         return dest
 
+    def install_version_units(self) -> None:
+        """#404：把 current 版本的 llmgateway unit 逐 byte 照裝到 unit 目錄（等於 install 跑過）。
+
+        check 的 unit-files 項目要求版本內的 unit 都在 ``/etc/systemd/system`` 且內容一致；
+        只有需要「機器已裝好 unit」前提的測試才呼叫它，要測缺漏的測試自己刪檔。
+        """
+        src_dir = os.path.join(self.current_link, "deploy", "units")
+        for name in sorted(os.listdir(src_dir)):
+            if name.startswith("llmgateway"):
+                self.write(self.unit(name), self.read(os.path.join(src_dir, name)))
+
     # -- 跑指令 -------------------------------------------------------------
 
     def run_cli(self, argv, env: dict | None = None) -> tuple:

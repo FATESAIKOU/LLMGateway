@@ -702,6 +702,7 @@ class CheckNotifyItemTests(unittest.TestCase):
         self.box = Sandbox()
         self.addCleanup(self.box.close)
         self.box.install_state(FAKE_TAG)
+        self.box.install_version_units()
         self.box.write(self.box.etc("llmgateway.env"), 'LGW_API_PORT="8480"\n')
         self.box.set_active("llmgateway.service")
         self.box.set_active("llmgateway-tunnel.service")
@@ -1041,14 +1042,15 @@ class LabelFormatTests(ScriptFixture):
         box = Sandbox()
         self.addCleanup(box.close)
         box.install_state(FAKE_TAG)
+        box.write(os.path.join(box.opt(FAKE_TAG), "deploy", "units", CHECK_NOTIFY),
+                  f"[Unit]\n# {CHECK_NOTIFY}\n")
+        box.install_version_units()
         box.write(box.etc("llmgateway.env"), 'LGW_API_PORT="8480"\n')
         box.set_active("llmgateway.service")
         box.set_active("llmgateway-tunnel.service")
         box.write(box.state("keys.env"), "X=FakeKeyValue_DoNotUse\n", 0o600)
         box.write(box.state(".keysync.status"),
                   json.dumps({"ts": time.time(), "ok": True, "reason": "ok"}), 0o644)
-        box.write(os.path.join(box.opt(FAKE_TAG), "deploy", "units", CHECK_NOTIFY),
-                  f"[Unit]\n# {CHECK_NOTIFY}\n")
         box.write(box.etc("check-notify.env"),
                   "LGW_NOTIFY_CHANNEL=c\nLGW_NOTIFY_TO=t\n"
                   "LGW_NOTIFY_LABEL=gw prod\n")

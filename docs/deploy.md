@@ -369,7 +369,7 @@ llmgwctl upgrade --tag lgw-vX.Y.Z [--repo <repo>]
 
 **升級後驗證**
 
-執行 `llmgwctl check`：結束碼 `0` 或 `2` 通過；`2` 表示有待人工處理的 `todo`（例如 `check-notify` 未設定），應確認並處理。結束碼 `1` 才是失敗（見 §5.1）。探針只看狀態碼：`/v1/subscriptions` 預期 `200`、舊路徑 `resolve?agent=agy&provider=google` 預期 `200`、`resolve?role=impl&data=public&task_length=short` 預期 `200`、`resolve?role=PM…` 預期 `400`。
+執行 `llmgwctl check`：結束碼 `0` 或 `2` 通過；`2` 表示有待人工處理的 `todo`（例如 `check-notify` 未設定），應確認並處理。結束碼 `1` 才是失敗（見 §5.1）。升級後 `llmgwctl check` 會檢查版本內 unit 是否都已安裝（`unit-files`）：版本內有、`/etc/systemd/system/` 缺的或內容不一致，該項為 `fail`，訊息會列出名字與補裝指令，例如 `sudo install -m 0644 /opt/llmgateway/current/deploy/units/<名> /etc/systemd/system/ && sudo systemctl daemon-reload`。探針只看狀態碼：`/v1/subscriptions` 預期 `200`、舊路徑 `resolve?agent=agy&provider=google` 預期 `200`、`resolve?role=impl&data=public&task_length=short` 預期 `200`、`resolve?role=PM…` 預期 `400`。
 
 執行 `llmgwctl audit-summary --since <起> --until <迄>`，不加其他旗標，確認輸出含 `"c2": null`（不帶 --sidecar-events 時；時間格式見 §8.17.1b）。驗證失敗時使用 `llmgwctl rollback` 回滾，見 [§5.4](#54-手動版本回滾rollback)。
 
