@@ -2,17 +2,17 @@
 
 ## 現況與範圍
 
-`Client.resolve_role` 已透傳 409 的 `until` 與 `skipped`，`Client.cooldown(id, until, model=None)` 已支援整把與單模型。Gateway 選格後授權失敗會早退 403；取 key 與 deployed 檢查一致，取 key 失敗主要是 reload 競態。v1 不改此行為，因此 403 不代表後續格不可用。事故原因仍待原始證據，不能推定本方案必然解決事故。
+`Client.resolve_role` 已透傳 409 的 `until` 與 `skipped`，`Client.cooldown(id, until, model=None)` 已支援整把與單模型。Gateway 選格後授權失敗會早退 403；取 key 與 deployed 檢查一致，取 key 失敗主要是 reload 競態。v1 不改此行為，因此 403 不代表後續格不可用。若事故發生在第一次 resolve 之前且 Gateway 已知 subscription 冷卻，現行 resolve 本來就會跳過冷卻格；需有符合模型、隱私、部署及授權條件的下一格。`open_with_fallback` 處理的是冷卻在 opener 之後才被發現的情況，並提供呼叫端自行重試的迴圈。事故原因仍待原始證據，不能宣稱本方案已解決事故。
 
 ## 客戶端契約
 
 `open_with_fallback(client, role, task_length, opener, *, model=None, data=None, exclude=None, exclude_family=None, ref=None, max_attempts=8, max_ahead=24h, now_fn=...)` 使用現有介面。`max_attempts` 必須為正整數，`max_ahead` 為正的 timedelta；無效值在任何網路呼叫前拒絕。初始 exclude 保留並在每次失敗後加入選中 subscription，明確傳入的 exclude_family 原樣轉送，預設不傳。
 
-每次 resolve 成功後呼叫 `opener(handle)`；handle 提供啟動所需資料，repr、str、序列化遮蔽憑證。opener 成功只回 `OpenResult(info: dict)`，info 僅可含呼叫者確認不含秘密的 JSON 值，禁止憑證、env、handle 或私人錯誤原文；這是呼叫者的信任邊界，函式庫無法自動判斷任意內容是否為秘密。結果的 selected 僅含 slot、subscription、model、agent，另含安全的 OpenResult、attempts、最後 skipped、until 和 error；不含 handle。記錄只含識別資訊、分類碼、請求時間及登記狀態。
+每次 resolve 成功後呼叫 `opener(handle)`；handle 提供啟動所需資料，repr、str、序列化遮蔽憑證。opener 成功只回 `OpenResult(info: dict)`，info 僅可含呼叫者確認不含秘密的 JSON 值，禁止憑證、env、handle 或私人錯誤原文；這是呼叫者的信任邊界，函式庫無法自動判斷任意內容是否為秘密。結果的 selected 僅含 slot、subscription、model、agent，另含安全的 OpenResult、attempts、最後 skipped、until、error 和 `gateway_error`；`gateway_error` 為 Gateway 原始安全錯誤碼，無 Gateway 409 時為 None，不含回應原文或秘密；不含 handle。記錄只含識別資訊、分類碼、請求時間及登記狀態。
 
 失敗以 `OpenFailed(agent, text)` 表達，text 僅供分類；例外 args、str、repr 不得包含 text，logger 不記原文；處理時不得鏈接含秘密的例外或記錄 traceback locals。非 OpenFailed 的例外視為 unknown，不能讀取或記錄其訊息、traceback；不能讓它作為隱式 exception context 外洩。canary 檢查結果、例外 str/repr、格式化 traceback 與 log。opener 自身亦負責不記秘密。
 
-迴圈：resolve → opener → 分類 → 有需要時盡力登記 → 將 subscription 加入本輪 exclude → resolve。開員成功即停止；409 原樣帶回其 until/skipped，錯誤為 exhausted_chain；400、401、403、404、503 為 policy_rejected，停止且不登記；傳輸失敗或其他非 409 的服務失敗為 unreachable，停止。達 max_attempts 返回 max_attempts；若服務仍回已試過的 subscription，返回 exhausted_chain 防止重複開員。attempt 數只計實際 opener 呼叫。until 僅轉送 Gateway 值，不自行保證有下一格。
+迴圈：resolve → opener → 分類 → 有需要時盡力登記 → 將 subscription 加入本輪 exclude → resolve。開員成功即停止；409 原樣帶回其 until/skipped，頂層 error 為 exhausted_chain，並以結構化 `gateway_error` 保留原始 Gateway 錯誤碼（如 cooling、no_candidate、not_deployed）；400、401、403、404、503 為 policy_rejected，停止且不登記；傳輸失敗或其他非 409 的服務失敗為 unreachable，停止。達 max_attempts 返回 max_attempts；若服務仍回已試過的 subscription，返回 exhausted_chain 防止重複開員。attempt 數只計實際 opener 呼叫。until 僅轉送 Gateway 值，不自行保證有下一格。
 
 本輪所有失敗（含 unknown、model scope）都排除整把 subscription：agy 一支模型限額會使同訂閱其他模型本輪也被排除。model scope 仍以 model 登記冷卻；下一次獨立 resolve 若 Gateway 已有該模型冷卻即可正確跳過該模型。登記失敗時沒有跨請求的這項緩解。
 
@@ -22,7 +22,7 @@
 
 process 內節流 key 為 `(subscription, scope, model if scope == model else None)`，成功登記後才快取 `(until, cached_at)`；60 秒內 `new_until <= last_until + 30s` 才略過，否則重送；失敗不快取。不同 scope 不能互相節流，過期後重送以容許外部清除。併發實作須同步檢查與更新以避免風暴；節流是盡力而為，跨 process 不保證去重。
 
-#389 的 Signal 欄位依序交付：本 change PR-1 先加入 scope 與分類，#389 後續 rebase 加白名單 signal；本 change 不給 `Client.cooldown` 加 signal 參數，也不傳 signal。後續 #389 可將 `agy_quota` 映射 `other_quota_signal`；需由 #389 作者同步其 tasks 依存，不假設已完成。
+#390 PR-1（分類 scope）先於 #389 5.1：在 `lgw/signals.py` 的 `Classification` 新增具預設值的 `scope`，由 `classify` 填入；保留既有建構方式與呼叫相容。`Signal` 是另一個型別，#390 PR-1 暫不修改；#389 5.1 後續在 `Signal` 新增具預設值的選填白名單 `signal`，不破壞既有建構。本 change 不給 `Client.cooldown` 加 signal 參數，也不傳 signal；後續 #389 可將 `agy_quota` 映射 `other_quota_signal`。
 
 ## MyPMO#634
 

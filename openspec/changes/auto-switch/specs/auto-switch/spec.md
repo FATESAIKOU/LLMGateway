@@ -18,11 +18,19 @@
 
 #### Scenario: 停止與拒絕
 - **WHEN** opener 成功、resolve 回 409、回 400／401／403／404／503、到達 max_attempts，或服務重選已嘗試的 subscription
-- **THEN** 立即停止；409 回 exhausted_chain 並透傳 until/skipped，指定拒絕回 policy_rejected，上限回 max_attempts，重選回 exhausted_chain；不再重試或登記
+- **THEN** 立即停止；409 頂層回 exhausted_chain、透傳 until/skipped，並以結構化 `gateway_error` 保留不含秘密的 Gateway 原始錯誤碼（非 409 時為 None）；指定拒絕回 policy_rejected，上限回 max_attempts，重選回 exhausted_chain；不再重試或登記
+
+#### Scenario: A-11 首次 resolve 前已有整把冷卻
+- **WHEN** 與現行 Gateway 整合，預先登記 codex（chatgpt-personal）整把冷卻，同角色下一管符合權限、隱私及其他選格條件
+- **THEN** 第一次 resolve 的 skipped 含 subscription_cooling，opener 恰呼叫一次且只開下一管；無下一管時 409 停止、opener 不呼叫；下一管授權拒絕 403 時停止並回 policy_rejected、opener 不呼叫
+
+#### Scenario: A-6 保留 Gateway 409 原因
+- **WHEN** Gateway 分別回 409 cooling、no_candidate 或 not_deployed
+- **THEN** 頂層停止類別均為 exhausted_chain，`gateway_error` 分別保留對應原始安全碼，並透傳 until/skipped
 
 ### Requirement: 分類與冷卻
 
-`lgw` MUST 支援 agy 及既有 agent 分類，區分 subscription 與 model scope。exhausted 無解析時間時預設請求一小時，transient 請求 model scope 120 秒，unknown 或 normal MUST NOT 登記。請求時間 MUST 受可注入 max_ahead（預設 24 小時）截斷；此上限不保證 Gateway 政策接受。Gateway 同層有效期限為既有與新值較晚者，subscription 冷卻亦獨立生效。
+`lgw` MUST 支援 agy 及既有 agent 分類，區分 subscription 與 model scope。#390 PR-1 MUST 在 `Classification` 加具預設值的 `scope` 並由 `classify` 填入，維持既有建構相容，暫不修改 `Signal`；#389 5.1 後續在 `Signal` 加具預設值的選填 `signal`，維持既有建構相容。exhausted 無解析時間時預設請求一小時，transient 請求 model scope 120 秒，unknown 或 normal MUST NOT 登記。請求時間 MUST 受可注入 max_ahead（預設 24 小時）截斷；此上限不保證 Gateway 政策接受。Gateway 同層有效期限為既有與新值較晚者，subscription 冷卻亦獨立生效。
 
 #### Scenario: 上限與拒絕降級
 - **WHEN** 解析時刻超過 max_ahead，或 Gateway 因政策上限、舊版不支援、其他錯誤或傳輸失敗而拒絕登記
