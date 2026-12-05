@@ -1,0 +1,13 @@
+# LLMGateway availability checker timer（#389）：開機 2 分鐘後第一次，之後每 30 分鐘一次。
+# 不用 Persistent=（它只對 OnCalendar= 有效）。
+[Unit]
+Description=Run LLMGateway availability checker every 30 minutes
+
+[Timer]
+Unit=llmgateway-availability.service
+OnBootSec=2min
+OnUnitActiveSec=30min
+AccuracySec=1min
+
+[Install]
+WantedBy=timers.target

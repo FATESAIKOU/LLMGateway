@@ -52,9 +52,13 @@ CHECK_NOTIFY_NAME = "llmgateway-check-notify.service"
 #: 跟著版本進出（它沒有 [Install]，安裝只需要放檔＋daemon-reload；移除時
 #: ``disable --now`` 對它是 no-op）。
 CHECK_UNIT_NAMES = (CHECK_TIMER_NAME, CHECK_SERVICE_NAME, CHECK_NOTIFY_NAME)
+AVAILABILITY_SERVICE_NAME = "llmgateway-availability.service"
+AVAILABILITY_TIMER_NAME = "llmgateway-availability.timer"
+AVAILABILITY_UNIT_NAMES = (AVAILABILITY_TIMER_NAME, AVAILABILITY_SERVICE_NAME)
 CORE_UNIT_NAMES = (SERVICE_NAME,)
 OPTIONAL_UNIT_NAMES = (TUNNEL_SERVICE_NAME, CHECK_SERVICE_NAME, CHECK_TIMER_NAME,
-                       CHECK_NOTIFY_NAME)
+                       CHECK_NOTIFY_NAME, AVAILABILITY_SERVICE_NAME,
+                       AVAILABILITY_TIMER_NAME)
 UNIT_NAMES = CORE_UNIT_NAMES + OPTIONAL_UNIT_NAMES
 
 ENV_FILE_NAME = "llmgateway.env"

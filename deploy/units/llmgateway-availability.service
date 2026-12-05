@@ -1,0 +1,23 @@
+# LLMGateway availability checker（#389）：由 llmgateway-availability.timer 啟動，不單獨 enable。
+# llmgwctl install／upgrade 會把當版目錄的這個檔裝到 /etc/systemd/system/。
+[Unit]
+Description=LLMGateway availability checker
+After=llmgateway.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=llmgw-checker
+Group=llmgw-checker
+SupplementaryGroups=llmgw-avail
+RuntimeDirectory=llmgateway-checker
+RuntimeDirectoryMode=0700
+WorkingDirectory=/opt/llmgateway/current
+ExecStart=/usr/bin/python3 -m lgwd.checker
+EnvironmentFile=/etc/llmgateway/checker-keys.env
+SyslogIdentifier=llmgateway-availability
+TimeoutStartSec=2min
+NoNewPrivileges=true
+ProtectSystem=strict
+PrivateTmp=true
+ProtectHome=read-only

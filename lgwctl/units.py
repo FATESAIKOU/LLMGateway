@@ -12,7 +12,7 @@ import os
 import pwd
 
 from . import atomic
-from .layout import CHECK_UNIT_NAMES, ENV_RUNUSER, SERVICE_NAME, UNIT_NAMES
+from .layout import AVAILABILITY_UNIT_NAMES, CHECK_UNIT_NAMES, ENV_RUNUSER, SERVICE_NAME, UNIT_NAMES
 from .run import RunError, run
 
 UNITS_REL_DIR = os.path.join("deploy", "units")
@@ -84,14 +84,14 @@ def restore_units(layout, saved: dict) -> bool:
 
 
 def remove_missing_optional_units(layout, tag_dir: str, report) -> bool:
-    """移除「這一版沒有」的 check unit：先 ``disable --now``、刪檔（C-985）。
+    """移除「這一版沒有」的 check／availability unit：先 ``disable --now``、刪檔（C-985）。
 
     unit 是版本的一部分：回滾到沒有 timer 的版本時，新版的計時器不該留在系統上。
-    只處理 :data:`CHECK_UNIT_NAMES`（timer 先於 service）；**隧道不在這裡**——
-    沒有任何發行版本是「有 service、沒有隧道 unit」，而且誤刪會直接斷線。
+    只處理 :data:`CHECK_UNIT_NAMES` 與 :data:`AVAILABILITY_UNIT_NAMES`（timer 先於 service）；
+    **隧道不在這裡**——沒有任何發行版本是「有 service、沒有隧道 unit」，而且誤刪會直接斷線。
     """
     removed = []
-    for name in CHECK_UNIT_NAMES:
+    for name in CHECK_UNIT_NAMES + AVAILABILITY_UNIT_NAMES:
         if os.path.isfile(unit_source(tag_dir, name)):
             continue
         path = layout.unit_file(name)
