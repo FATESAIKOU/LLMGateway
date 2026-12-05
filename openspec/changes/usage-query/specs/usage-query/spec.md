@@ -57,25 +57,29 @@ checker 的 HTTP 請求 MUST 僅限白名單目的地（`ollama.com` `/api/balan
 - **THEN** HTTP 不跟隨轉址且不連出白名單以外主機；子行程環境僅含白名單變數與該管單一憑證，不包含其他管憑證
 
 ### Requirement: 成功清除冷卻
-checker 開始檢查某管前 SHALL 向 `lgwd` 取得當下 `audit` 表最大序號 `start_seq`。檢查成功提交時，若 `audit` 表存在同 `subscription`、`action = 'cooldown'` 且 `seq > start_seq` 的較新限流登記（含 model scope 登記），`lgwd` MUST 本輪不清冷卻並將快照寫為 `available: false`、`reason: "rate_limit"`；人為的 `cooldown_clear` 與 `cooldown_replace` 不計入「有新登記」，探測期間有人為清除時 `commit` 仍照常處理。若無較新 `action = 'cooldown'` 登記，SHALL 同交易清除該管整把與所有 model 冷卻、寫入 `audit`（`cooldown_clear`）並更新快照為 `available: true`、`reason: null`。其他管不受影響。
+checker 開始檢查某管前 SHALL 向 `lgwd` 取得當下 `audit` 表最大序號 `start_seq`。檢查成功提交時，若 `audit` 表存在同 `subscription`、`action IN ('cooldown', 'cooldown_replace')` 且 `seq > start_seq` 的較新冷卻登記（含 model scope 登記與人為設定冷卻），`lgwd` MUST 本輪不清冷卻並將快照寫為 `available: false`、`reason: "rate_limit"`；人為的 `cooldown_clear` 不計入「有新登記」，探測期間有人為清除時 `commit` 仍照常處理。若無較新 `action IN ('cooldown', 'cooldown_replace')` 登記，SHALL 同交易清除該管整把與所有 model 冷卻、寫入 `audit`（`cooldown_clear`）並更新快照為 `available: true`、`reason: null`。其他管不受影響。
 
 #### Scenario: 冷卻與並行登記
 - **WHEN** 某管已有冷卻、checker 取得 `start_seq` 後、檢查完成前又有新的限流冷卻登記（`action = 'cooldown'`，整把或 model scope），檢查隨後成功完成
 - **THEN** 本輪不清該管冷卻（既有與新冷卻均保留），快照寫為 `available: false` 與 `reason: "rate_limit"`，其他管不變
 
 #### Scenario: 探測期間人為清除冷卻
-- **WHEN** 某管已有冷卻、checker 取得 `start_seq` 後、檢查完成前操作者透過 `lgwctl` 寫入 `cooldown_clear`，期間無新的 `action = 'cooldown'`，檢查隨後成功完成
-- **THEN** `lgwd` 不將 `cooldown_clear` 視為新限流登記，仍照常清除剩餘冷卻並將快照更新為 `available: true`、`reason: null`
+- **WHEN** 某管已有冷卻、checker 取得 `start_seq` 後、檢查完成前操作者透過 `lgwctl` 寫入 `cooldown_clear`，期間無新的 `action IN ('cooldown', 'cooldown_replace')`，檢查隨後成功完成
+- **THEN** `lgwd` 不將 `cooldown_clear` 視為新冷卻登記，仍照常清除剩餘冷卻並將快照更新為 `available: true`、`reason: null`
+
+#### Scenario: 探測期間人為設定冷卻
+- **WHEN** 某管已有或無冷卻、checker 取得 `start_seq` 後、檢查完成前操作者透過 `lgwctl` 寫入 `cooldown_replace`（人為設定冷卻），檢查隨後成功完成
+- **THEN** `lgwd` 將 `cooldown_replace` 計入「有新登記」，本輪不清該管冷卻（保留人為設定之冷卻），快照寫為 `available: false` 與 `reason: "rate_limit"`，其他管不變
 
 #### Scenario: 無並行登記時成功清除冷卻
-- **WHEN** 某管已有整把或 model 冷卻、checker 取得 `start_seq` 後無較新 `audit` `action = 'cooldown'` 登記，檢查成功完成
+- **WHEN** 某管已有整把或 model 冷卻、checker 取得 `start_seq` 後無較新 `audit` `action IN ('cooldown', 'cooldown_replace')` 登記，檢查成功完成
 - **THEN** 在同一交易內清除該管整把與所有 model 冷卻並寫入 `audit` 清除紀錄，快照更新為 `available: true`
 
 ### Requirement: 憑證與錯誤保護
-checker MUST NOT 將憑證、上游回應內容或 CLI stdout／stderr 原文寫入公開輸出、log、快照或 probe 統計紀錄；錯誤僅記固定碼、管 id 與時間，probe 統計僅記時間、管 id、結果碼、次數與數值扣額。快照與統計寫入介面 MUST 僅透過本機 Unix domain socket（`/run/llmgateway/availability.sock`，權限 `0660`、`owner llmgw:llmgw-checker`）提供，不開任何 HTTP 寫入端點，並以 `SO_PEERCRED` 驗證對端 `uid`，依契約只接受 `start` 與 `commit` 兩種 JSON 訊息並由 `lgwd` 於 `commit` 蓋章 `checked_at`：`llmgw-checker` uid 僅可提交 `api`／`probe`，`manual` 提交 MUST 僅允許 `uid == 0`（`llmgw` uid 其他服務行程亦不得提交）。
+checker MUST NOT 將憑證、上游原文或 CLI 輸出寫入公開輸出、log、快照或 probe 統計；錯誤僅記固定碼、管 id 與時間。寫入介面 MUST 僅為本機 Unix domain socket（`/run/llmgateway/availability.sock`，`0660`、`llmgw:llmgw-avail`；`llmgw` 與 `llmgw-checker` 加入 `llmgw-avail`，`llmgw` MUST NOT 加入 `llmgw-checker`），不開 HTTP 寫入，並以 `SO_PEERCRED` 驗 `uid` 且由 `lgwd` 蓋章 `checked_at`：`start`／`commit` 僅接受 `llmgw-checker`（`api`／`probe`），`manual` 僅允許 `uid == 0`，同為 `llmgw` uid 之 `tunnel`／`check-notify` 均拒。
 
 #### Scenario: 上游注入秘密與未授權寫入拒絕
-- **WHEN** 測試憑證及上游錯誤輸出均包含不同 canary 字串，且有未授權 `uid`（含 `llmgw` uid 行程嘗試提交 `manual`、`llmgw-checker` 嘗試提交 `manual`）或非法訊息類型／欄位嘗試寫入 Unix domain socket
+- **WHEN** 測試憑證及上游錯誤輸出均包含不同 canary 字串，且有未授權 `uid`（含同為 `User=llmgw` 且在 `llmgw-avail` 群組之 `llmgateway-tunnel.service`／`llmgateway-check-notify.service` 嘗試提交 `manual` 或 `start`／`commit`、`llmgw-checker` 嘗試提交 `manual`）或非法訊息類型／欄位嘗試寫入 Unix domain socket
 - **THEN** availability、log、持久快照與 probe 統計均不含兩字串，未授權寫入回 `unauthorized`、非法訊息回 `invalid_request` 並拒絕且不更動 DB
 
 ### Requirement: 與 auto-switch 邊界
