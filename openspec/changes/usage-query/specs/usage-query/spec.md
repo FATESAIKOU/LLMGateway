@@ -99,3 +99,24 @@ Gateway SHALL 提供 `GET /v1/availability` 唯讀端點，回傳 `schema: 1`、
 #### Scenario: CLI JSON 輸出與錯誤分類
 - **WHEN** 執行 `llmgwctl availability --json` 成功、`--role impl` 缺 `--agent`、或打到不支援端點回 404
 - **THEN** 分別回結束碼 `0`、`2`、`1`
+
+### Requirement: Gateway 內建抓取器與訂閱 Map 憑證隔離
+Gateway SHALL 透過內部抓取器（`UsageService`）依「訂閱 map」（`subscription_id -> CredentialRef`，僅含名稱或受控插槽路徑，不含實際值）驅動各管 Adapter 非同步更新記憶體快取；`GET /v1/availability` 請求路徑 MUST NOT 執行同步網路或子行程 I/O。`CredentialRef` MUST 拒絕 `..` 路徑穿越與非受控路徑；所有憑證值與 `CredentialMaterial` MUST NOT 出現在 HTTP 回應、SQLite `audit`、log 或例外訊息中。
+
+#### Scenario: 訂閱 Map 路徑安全與憑證不洩漏
+- **WHEN** 訂閱 map 含有 `..` 路徑穿越、或模擬 Adapter 拋出含測試 canary 憑證字串之例外
+- **THEN** 越權映射被拒絕載入；例外被隔離為固定 `reason` 碼，HTTP 回應、log 與 `audit` 皆不含測試 canary 字串
+
+### Requirement: Adapter 失敗隔離與快取過期處理
+單一訂閱 Adapter 逾時、拋例外、回傳非 `FetchResult` 或解析失敗時，MUST 僅將該訂閱標為 `unknown` 並啟動退避，不得影響其他訂閱與 `GET /v1/availability` 回應 `200`。當快取超過 TTL 時，`freshness.stale` MUST 為 `true`、`pipe_statuses` 全為 `"unobserved"`、`availability_status` 為 `"unknown"`（`stale_usage`）；超過 `EXPIRE_AFTER`（6 小時）時 `usage.status` MUST 轉為 `"unknown"`（`stale_expired`）。
+
+#### Scenario: 單一 Adapter 故障不影響其餘管線
+- **WHEN** `ollama-cloud` Adapter 逾時或拋例外而 `openrouter` 快取有效
+- **THEN** `GET /v1/availability` 立即回 `200`，`ollama-cloud` 為 `"unknown"` 且 `openrouter` 正常回傳 `"available"`
+
+### Requirement: 多管 Adapter 擴充與錯誤隔離
+`OllamaUsageAdapter` SHALL 同時支援 legacy `included.session`/`weekly` 與新方案 `included.balance_usd`/`allowance_usd`/`period.until`（`allowance_usd <= 0` 或型別無效時回 `parse_error`）。`CodexUsageAdapter`（`codex app-server` `account/rateLimits/read`）與 `OpenCodeGoUsageAdapter`（`/zen/go/v1/usage`）於子行程逾時、憑證過期或端點回 403/404 時，MUST 回傳固定失敗碼並退避，不輸出任何 `auth.json` 或 token 原文。
+
+#### Scenario: Ollama 新方案與無效欄位拒絕
+- **WHEN** `ollama-cloud` 回傳合法 `included.balance_usd=72.5`、`allowance_usd=100` 與 `period.until`，或回傳 `allowance_usd=0`
+- **THEN** 合法者計算為 `72.5%` 可用；`allowance_usd=0` 回傳 `parse_error` 而不推測 `100%`
