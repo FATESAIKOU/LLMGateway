@@ -14,7 +14,7 @@
 
 ## 0. 全貌與架構
 
-服務只做這幾件事：list、resolve、登錄冷卻（`GET /v1/subscriptions`、`GET /v1/resolve?agent=&provider=…`、`POST /v1/subscriptions/{id}/cooldown`）。單筆取回 key 的 `GET /v1/subscriptions/{id}?agent=` 已於 #48 移除，現在一律 404；要拿 key 改用 resolve 回的 `env`。冷卻只是提示，resolve 不因冷卻拒絕（冷卻資訊在 `meta`／`list` 的 `cooldown`、`model_cooldowns`；要不要等、換哪個模型由呼叫方決定）。**預設不做應用層認證**（`LGWD_AUTH_MODE=off`），存取控制只靠 SSH 與本機綁定；`warn`／`enforce` 見第 8 節：
+服務只做這幾件事：list、resolve、登錄冷卻（`GET /v1/subscriptions`、`GET /v1/resolve?agent=&provider=…`、`POST /v1/subscriptions/{id}/cooldown`）。單筆取回 key 的 `GET /v1/subscriptions/{id}?agent=` 已於 #48 移除，現在一律 404；要拿 key 改用 resolve 回的 `env`。冷卻只是提示，舊路徑的 resolve（`agent=&provider=`）不因冷卻拒絕（冷卻資訊在 `meta`／`list` 的 `cooldown`、`model_cooldowns`；要不要等、換哪個模型由呼叫方決定）。角色路徑（`resolve?role=`）沒有可選格時會回 409（`cooling` 帶 `until`、`not_deployed`、`no_candidate`），見 `openspec/specs/registry-errors`「角色路徑的 409」。**預設不做應用層認證**（`LGWD_AUTH_MODE=off`），存取控制只靠 SSH 與本機綁定；`warn`／`enforce` 見第 8 節：
 
 - `lgwd` 只綁放服務那台的 `127.0.0.1:<API 埠>`（預設 8480），不綁任何對外或容器網路的介面。
 - 隧道守護 `llmgateway-tunnel.service`（**可選**：沒有它 `lgwd` 照常運作，`llmgwctl start`／`stop`／`restart`／`check`／`upgrade` 都不依賴它）用自己的金鑰 `ssh -R` 到會合點，把兩個埠公開在**會合點的 127.0.0.1**：

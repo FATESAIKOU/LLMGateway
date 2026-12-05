@@ -326,6 +326,7 @@ resolve SHALL 依序挑 subscription，並依斷在哪一步回錯誤（步驟 1
 
 ### Requirement: 冷卻不參與選把
 冷卻 MUST NOT 參與選把：任何候選 MUST NOT 因為整把或模型的冷卻被排除，排序也 MUST NOT 因冷卻改變（`priority` 與 id 是唯二的排序鍵）。冷卻只影響回覆附帶的資訊（見「resolve」的 `meta`）。
+本 Requirement 只適用舊路徑（`agent`／`provider`）。角色路徑（`role=`）把冷卻格當跳過條件，沒有可選格時回 409，見 `registry-errors`「角色路徑的 409」。
 
 #### Scenario: 同 provider 兩把，一把冷卻中
 - **WHEN** `claude-personal`（priority 10）在冷卻中，以 `agent=claude-code&provider=anthropic` resolve（未釘住）

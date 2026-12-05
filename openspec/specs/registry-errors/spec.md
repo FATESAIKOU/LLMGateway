@@ -9,8 +9,8 @@
 所有錯誤 SHALL 以 `{"error": "<碼>"}` 的 JSON 回覆，訊息不得回顯請求裡的值；resolve 的錯誤回覆 MUST NOT 含 `env`。
 
 #### Scenario: 錯誤 body 只有 error
-- **WHEN** resolve 回任何錯誤
-- **THEN** body 只有 `error` 鍵，沒有 `env`、沒有 `usage`、沒有 `until`
+- **WHEN** 舊路徑（`resolve?agent=…&provider=…`）回任何錯誤
+- **THEN** body 只有 `error` 鍵，沒有 `env`、沒有 `usage`、沒有 `until`（角色路徑的 409 另見「角色路徑的 409」）
 
 ### Requirement: 400 bad_request 的輸入形狀
 `400 bad_request` SHALL 用於 JSON 解析失敗、body 不是物件、缺必填（帶 `missing: [...]`）；resolve 的輸入形狀錯（缺 `agent`／`provider`、`agent` 不是 `claude-code`／`opencode`／`agy`、`data` 有給但不在 `public`／`general`／`real` 之內、`subscription` 與 `provider` 不一致、`subscription` 與 `exclude` 同時給、同一 query 參數重複）。
@@ -109,18 +109,52 @@ resolve 的 409（`cooling`、`no_candidate`）MAY 帶加性欄位，舊客戶�
 - **THEN** 回 409 `no_candidate`，`available_again_at` 與 `until_if_unexcluded` 省略，不加 `Retry-After`
 
 ### Requirement: 不回 409 cooling
-新 Gateway MUST NOT 回 409 `cooling`：冷卻不是錯誤（見 `resolve`「resolve 的選把規則」），錯誤回覆也不再有 `until`。
+舊路徑（`GET /v1/resolve?agent=…&provider=…`）MUST NOT 回 409 `cooling`：冷卻不是錯誤（見 `resolve`「resolve 的選把規則」），舊路徑的錯誤回覆也不帶 `until`。角色路徑（`GET /v1/resolve?role=…`）的 409 `cooling` 不在此限，見「角色路徑的 409」。
 
-#### Scenario: 候選全部冷卻中
-- **WHEN** resolve 的所有候選都在冷卻中
+#### Scenario: 候選全部冷卻中（舊路徑）
+- **WHEN** 舊路徑的所有候選都在冷卻中
 - **THEN** 回 200（冷卻不是錯誤），`meta` 附 `cooldown`／`model_cooldowns`，不會出現 `error` 或 `until`
 
+### Requirement: 角色路徑的 409
+角色路徑沒有可選格時 MUST 回 409，依序取第一個成立的碼：`cooling`（`skipped` 有冷卻類 reason `subscription_cooling`、`model_cooling`、`usage_exhausted`；帶 `until`＝冷卻類格的最小值）、`not_deployed`（沒有冷卻類格，且有 `not_deployed`；不帶 `until`）、`no_candidate`（其餘情形；`until` 欄位一定存在，取 `short_only`／`excluded`／`excluded_family` 且有 `until` 的格的最小值，沒有時為 null）。冷卻在角色路徑是跳過條件：有未冷卻的格就選它，不回 409。
+
+#### Scenario: 角色路徑全部冷卻 → cooling 帶 until
+- **WHEN** 角色的所有格都在冷卻中（各自的 until 不同）
+- **THEN** 回 409 `cooling`，`until` 為冷卻類格的最小值，`skipped` 每一項的 `reason` 都非 null
+
+#### Scenario: 角色路徑沒有冷卻但有未部署 → not_deployed
+- **WHEN** 角色的格沒有冷卻類的 reason，且至少一格 key 未部署
+- **THEN** 回 409 `not_deployed`，body 有 `skipped` 且沒有 `until`
+
+#### Scenario: 冷卻與未部署並存 → cooling 先於 not_deployed
+- **WHEN** 一格未部署，其餘格都在冷卻中
+- **THEN** 回 409 `cooling`（不是 `not_deployed`），`skipped` 仍含那一格的 `not_deployed`
+
+#### Scenario: 角色路徑排除後沒有候選 → no_candidate
+- **WHEN** `exclude` 排除了角色的所有格
+- **THEN** 回 409 `no_candidate`，`until` 欄位存在（被排除且有 `until` 的格取最小值，沒有時為 null），不回顯 `exclude` 清單
+
+#### Scenario: 角色路徑有未冷卻的格
+- **WHEN** 角色的第 1 格在冷卻中、第 2 格未冷卻且可用
+- **THEN** 回 200 選第 2 格，第 1 格以 `subscription_cooling` 等 reason 留在 `meta.skipped`，不回 409
+
+### Requirement: 角色路徑的 409 的 body
+角色路徑的 409（`cooling`、`not_deployed`、`no_candidate`）的 body MUST 只含 `error`、`skipped` 與各碼規定的欄位，再加 #408 的加性欄位（`available_again_at`、`until_if_unexcluded`、`Retry-After`，規則同「409 恢復時刻欄位」）。`skipped` 每一項是 `slot`、`subscription`、`model`、`reason`、`until`。`skipped` 的 `reason` 為 null 只出現在選中後才發現未部署的 `not_deployed`（沿用同一輪判讀的結果）。**不回顯** `exclude`／`exclude_family` 清單，排除只以 `reason` 表示。
+
+#### Scenario: 不回顯 exclude
+- **WHEN** 角色路徑的 409 由 `exclude` 造成（`no_candidate`）
+- **THEN** body 不含 `exclude` 或 `exclude_family` 的值，被排除的格只以 `reason`（`excluded`／`excluded_family`）出現在 `skipped`
+
 ### Requirement: 舊版 cooling 的判讀保留
-舊版 Gateway 仍可能回 409 `cooling`（body 帶 `until`）；`lgw.client` 與側車 MUST 保留對這個碼的判讀，直到所有 Gateway 都升到不回它的版本。
+409 `cooling` 有兩個來源：舊版 Gateway 的舊路徑（歷史行為，body 帶 `until`），以及現行 Gateway 的角色路徑（見「角色路徑的 409」）。`lgw.client` 與側車 MUST 保留對這個碼的判讀；只要仍有 Gateway 會回它（角色路徑現行就會），判讀就不得移除。
 
 #### Scenario: 舊版 Gateway 回 cooling
 - **WHEN** 客戶端收到舊版 Gateway 的 409 `cooling`（body 帶 `until`）
 - **THEN** `lgw.client` 與側車仍照判讀，不把它當成未知錯誤
+
+#### Scenario: 角色路徑回 cooling
+- **WHEN** 客戶端收到現行 Gateway 角色路徑的 409 `cooling`（body 帶 `until`）
+- **THEN** `lgw.client` 與側車照同一判讀，不把它當成未知錯誤
 
 ### Requirement: 客戶端的兩種判讀結果
 客戶端（`lgw.client`）MUST 另外判讀兩種結果，不是服務回的碼：`unreachable`（連不上或逾時，呼叫方不會拿到例外）、`bad_response`（回覆不是 JSON 物件）。
@@ -130,7 +164,7 @@ resolve 的 409（`cooling`、`no_candidate`）MAY 帶加性欄位，舊客戶�
 - **THEN** 結果的 `error` 為 `unreachable`，呼叫方沒有拿到例外
 
 ### Requirement: 錯誤的優先序
-多個錯誤同時成立時 SHALL 回優先序最前者：輸入形狀（400 `bad_request`）先於查無（404 `not_found`）先於政策拒絕（403，與 400 `no_model`）先於候選狀態（409 `no_candidate`／`not_deployed`）——與 `resolve`「resolve 的選把規則」的步驟同一軸。
+多個錯誤同時成立時 SHALL 回優先序最前者：輸入形狀（400 `bad_request`）先於查無（404 `not_found`）先於政策拒絕（403，與 400 `no_model`）先於候選狀態（409 `no_candidate`／`not_deployed`）——與 `resolve`「resolve 的選把規則」的步驟同一軸。角色路徑的 409 另有次序 `cooling` 先於 `not_deployed` 先於 `no_candidate`，見「角色路徑的 409」。
 
 #### Scenario: 輸入形狀錯誤先於查無
 - **WHEN** 以 `provider=NoSuchProvider&subscription=claude-personal` resolve（`claude-personal` 存在、其 provider 是 `anthropic`，與請求的 `provider` 不一致；`NoSuchProvider` 也不是政策裡的 provider）

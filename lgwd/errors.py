@@ -20,15 +20,21 @@
 - 401 unauthorized：應用層認證失敗（warn／enforce；所有 reason 的 body 逐 byte 相同，
   不加 WWW-Authenticate；#222 D2 PR-6）
 - 404 not_found：不存在的 id 或未知路徑（resolve 的未知 provider／未知 subscription 同用）
-- 409 not_deployed：key 尚未部署（local-login 的訂閱恆視為已部署，resolve 不會因它回此碼）
-- 409 no_candidate：resolve 的 exclude 排除後沒有候選（沒有恢復時刻）
+- 409 not_deployed：key 尚未部署（local-login 的訂閱恆視為已部署，resolve 不會因它回此碼）；
+  角色路徑（`resolve?role=`）也回，帶 `skipped`（見 registry-errors「角色路徑的 409」）
+- 409 no_candidate：resolve 的 exclude 排除後沒有候選（舊路徑沒有恢復時刻）；角色路徑的
+  同名碼帶 `skipped` 與 `until`（欄位存在、可為 null）
+- 409 cooling：只有角色路徑（`resolve?role=`）在沒有可選格、且有冷卻類格時回，帶 `until`
+  與 `skipped`（見 registry-errors「角色路徑的 409」）；舊路徑不回
 - 413 body_too_large：body 超過 1 MB
 - 429 rate_limited：已驗簽但超過該 key 的防重放配額（HTTP 層另加 Retry-After）
 - 503 auth_unavailable：認證相依不可用（驗章工具／allowed_signers／防重放庫）
 - 500 internal：伺服器內部非預期錯誤
 
-沒有冷卻相關的錯誤碼：冷卻只是提示，不是閘門，resolve 不再因冷卻拒絕（design 決定 4）。
-舊版 Gateway 仍可能在錯誤回覆裡帶它（body 帶 until）；消費端要保留對那個碼的判讀
+舊路徑（resolve?agent=&provider=）沒有冷卻相關的錯誤碼：冷卻只是提示，不是閘門，舊路徑
+不再因冷卻拒絕（design 決定 4）。角色路徑（resolve?role=）是例外：沒有可選格時回 409 cooling，
+規則見 openspec/specs/registry-errors「角色路徑的 409」。
+舊版 Gateway 的舊路徑仍可能在錯誤回覆裡帶 cooling（body 帶 until）；消費端要保留對那個碼的判讀
 （見 lgw/client.py 的 legacy 註記）。
 """
 
