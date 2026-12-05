@@ -6,7 +6,16 @@
 
 `GET /v1/availability` 回 `{"schema":1,"items":[{"id":"…","available":false,"checked_at":null,"source":"probe","reason":"not_checked"}]}`。id 為政策訂閱 id；agy 另以兩個明確管 id 表示；不彙總其他模型。`checked_at` 為最後一次嘗試的 UTC RFC3339，未曾檢查為 null；`source` 為配置的 `api`、`probe`，Zen 為必要例外 `manual`。可選 `reason` 僅固定碼，`cooldown_until` 僅非 Zen 且已知時回 UTC 時間。初始、停用、認證、網路、逾時、解析不確定均 false，分別給 `not_checked`、`disabled`、`auth`、`network`、`timeout`、`parse`；限流為 `rate_limit`，成功無 reason。**推論**：fail closed 防止舊的 true 偽裝為新鮮；布林是最近觀察的保守判斷，不保證下一次模型呼叫成功。Zen 本人手動標記後 checked_at 是手動寫入時間，不推斷是否過期；無標記 false。reason 與 manual 是處理失敗和 Zen 不探測的必要例外。
 
-checker 透過僅本機、具系統帳號權限的內部寫入介面，原子提交單管結果及清除冷卻。成功變 true 時清掉該管所有在該次檢查開始時或更早登記的手動／限流冷卻，包括尚未到期者；原因是新成功證據比舊估計可靠。以單調版本或交易序號比較，檢查開始後新登記的冷卻保留，且當次結果不得覆蓋新限流導致的 false。其他管和模型的冷卻不動；無法安全映射至管的冷卻不清。Zen 不送 cooldown，手動標記 true 不清其他既有冷卻。現有登記權限與 API 契約不擴大。持久化快照與登記的交易需跨重啟一致，避免舊結果覆蓋；敏感資料不落地。
+checker 是**獨立的 systemd service／timer 行程**（以專用低權限服務帳號執行），**不跑在 `lgwd` 行程內**。所有新增的外部 HTTP（如 Go）與本機 CLI 子行程（Claude、agy、Codex）皆由 checker 行程發出，`lgwd` 行程本身的外連範圍仍嚴格維持 `openspec/specs/usage-reporting/spec.md:456-458`（僅 `ollama.com` 與 `openrouter.ai`），`:581-582` 的出廠 `unavailable` 分類亦維持不變。此解讀依賴「獨立行程邊界」（若未來併入 `lgwd` 行程內則會衝突），列為 **reviewer 確認點**。
+
+快照與單調序號存在 **`lgwd` 既有 SQLite DB（`Store`）的新表**（例如 `availability_snapshots`），並採用 **checker 經由僅本機、具系統帳號權限的內部寫入介面（由 `lgwd` 執行交易）**，而非由 checker 直接開啟同一個 SQLite 檔，以避免跨行程寫鎖競爭並避免將主 DB 寫權限開放給 checker 帳號。`lgwd/registry.py` 的 `register_cooldown` 已在 `Store.txn()`（`BEGIN IMMEDIATE`）內更新 `cooldowns` 並寫入單調遞增 `seq`。checker 開始檢查某管前先向 `lgwd` 取得當下單調序號 `start_seq`（與 `register_cooldown` 共用同一 SQLite 序號／交易來源）；檢查完成提交時，`lgwd` 在同一 `BEGIN IMMEDIATE` 交易內比對該管最近一次冷卻登記序號：僅當 `cooldown_seq <= start_seq` 時原子更新快照並清除該管冷卻；若檢查開始後已有較新登記（`cooldown_seq > start_seq`），則保留新冷卻，且當次結果不得覆寫新限流導致的 false。其他管和模型的冷卻不動；無法安全映射至管的冷卻不清。Zen 不送 cooldown，手動標記 true 不清其他既有冷卻。現有登記權限與 API 契約不擴大。持久化快照與登記的交易需跨重啟一致，避免舊結果覆蓋；敏感資料不落地。
+
+**冷卻歸零語意（需本人確認的決定點）**：
+- **選項 A（預設，依本人原話）**：成功變 true 時清掉該管所有在該次檢查開始時或更早登記的手動與限流冷卻，包括尚未到期者；原因是新成功證據比舊估計可靠。代價：若本人在主機手動登記了一個長冷卻（例如 7 天維護或預算凍結），最多 30 分鐘後的自動化 checker 若探測成功就會把該手動長冷卻清掉；若需長期停用，必須改以政策或設定停用該管。
+- **選項 B（可選變更）**：只清「限流自動登記」的冷卻，保留人工手動登記的長冷卻。代價：需要冷卻登記介面與 `cooldowns`／稽核表帶來源標記欄位（區分手動與自動限流），會改動既有冷卻登記契約、DB schema 與 `llmgwctl`／呼叫端。
+- **建議**：維持 **選項 A 為預設**（符合本人原話且零改動既有冷卻契約與 schema），長維護改由停用管處理；僅在本人裁定手動長冷卻必須優先於自動探測成功時才改採選項 B。
+
+**`/v1/usage` 與 `/v1/availability` 職責邊界**：`GET /v1/usage` 維持既有契約不變，來源是 `lgwd` 內建探測（僅 `ollama.com` 與 `openrouter.ai`）；`GET /v1/availability` 為新增唯讀快照，來源是獨立 checker 行程。兩者目前對 Ollama 與 OpenRouter 會各自查詢而並存重複；**建議** v1 先保持兩條獨立並存以免影響既有呼叫者，之後視實際需求再評估收斂（例如由 checker 複用 `lgwd` 的既有探測結果或快取以減少重複請求）。
 
 ### 排程與 adapter
 
