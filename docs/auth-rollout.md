@@ -184,3 +184,5 @@ V-0 已通過（附缺口 #331、#332，見上）。開 warn 前仍需 P-D4、X1
 >   憑證（B 的預設權限就是這樣）。
 > - 打開強制之後如果降回去，在降回去的期間就等於沒有認證；系統會在降級滿 1 小時時
 >   告警。
+
+`availability` 是獨立授權 op；管理 principal 需具備此權限才能在 enforce 模式使用 `llmgwctl availability`。

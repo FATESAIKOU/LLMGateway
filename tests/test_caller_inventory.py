@@ -45,7 +45,7 @@ SCAN_ROOTS = CODE_ROOTS + DOC_ROOTS
 CATEGORIES = ("簽章", "healthz", "只限 off 的本機", "舊版")
 
 #: lgwd 的路由（寫出來才算；`/v1/subscriptions/{id}` 的舊 get 也算在 subscriptions）。
-ENDPOINT_RE = re.compile(r"/(?:v1/(?:subscriptions|usage|resolve|roles)|healthz)(?![\w-])")
+ENDPOINT_RE = re.compile(r"/(?:v1/(?:subscriptions|usage|availability|resolve|roles)|healthz)(?![\w-])")
 
 #: 文件裡「真的在發請求」的寫法（程式碼不需要這張表，預設就是候選）。
 DOC_COMMAND_RULES = (
@@ -172,6 +172,8 @@ def unexplained(sites, inventory=None, mentions=None):
 INVENTORY = (
     Entry("lgw/client.py", 'self._send("GET", "/v1/subscriptions"', "簽章",
           "R1 list"),
+    Entry("lgw/client.py", 'self._send("GET", "/v1/availability"', "簽章",
+          "availability 快照"),
     Entry("lgw/client.py", 'self._send("GET", "/v1/usage"', "簽章",
           "R1 usage（lgwctl/usage.py 只呼叫 list 與 roles，不呼叫這一條）"),
     Entry("lgw/client.py", 'self._send("GET", "/v1/resolve?"', "簽章",

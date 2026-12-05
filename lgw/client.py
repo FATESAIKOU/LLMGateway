@@ -282,6 +282,9 @@ class Client:
         )
         return self._send("GET", "/v1/resolve?" + query, None, error_data=True)
 
+    def availability(self) -> Result:
+        return self._send("GET", "/v1/availability", None)
+
     def resolve_role(self, role: str, task_length: str, *,
                      exclude: list[str] | None = None,
                      exclude_family: list[str] | None = None,

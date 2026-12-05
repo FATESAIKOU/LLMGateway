@@ -728,3 +728,9 @@ class PublicKeyBlobAndFingerprintTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def test_availability_op_registry():
+    raw = _registry_obj(principals={"w1-worker": _principal(ops=["availability"], resolve_agents=[], roles={})})
+    registry = parse_registry(json.dumps(raw).encode())
+    assert registry.principals["w1-worker"].ops == frozenset({"availability"})

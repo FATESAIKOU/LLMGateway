@@ -46,6 +46,7 @@ RESOLVE = "/v1/resolve?agent=opencode&provider=opencode-zen"
 ROUTES = (
     ("list", "GET", "/v1/subscriptions", b"", 200),
     ("usage", "GET", "/v1/usage", b"", 200),
+    ("availability", "GET", "/v1/availability", b"", 200),
     ("resolve", "GET", RESOLVE, b"", 200),
     ("roles", "GET", "/v1/roles/impl?agent=opencode", b"", 200),
     ("cooldown", "POST", COOLDOWN, JSON_BODY, 204),
@@ -67,6 +68,10 @@ class RecordingService:
     def list_subscriptions(self):
         self.calls.append(("list_subscriptions",))
         return self.real.list_subscriptions()
+
+    def availability(self):
+        self.calls.append(("availability",))
+        return self.real.availability()
 
     def list_usage_summary(self):
         self.calls.append(("list_usage_summary",))
@@ -218,9 +223,22 @@ def no_resolve() -> dict:
 class C901RouteOpTests(HttpAuthzCase):
     """C-901：路由與操作的對應固定；`/healthz` 與 404 不經授權。"""
 
+    def test_availability_auth_modes(self):
+        target = "/v1/availability"
+        principal = principal_all(ops=["list"], resolve_agents=[], roles={})
+        runtime, service, port = self.server_for(principal=principal)
+        self.assertEqual(self.call(port, "GET", target)[0], 401)
+        self.assertEqual(service.calls, [])
+        self.assertEqual(self.call(port, "GET", target, self.sign(target=target))[:2], (403, FORBIDDEN))
+        self.assertEqual(service.calls, [])
+        runtime, service, port = self.server_for(mode="warn", principal=principal)
+        self.assertEqual(self.call(port, "GET", target)[0], 200)
+        self.assertEqual(self.call(port, "GET", target, self.sign(target=target))[0], 200)
+        self.assertEqual(len(service.calls), 2)
+
     def test_C901_each_route_requires_its_own_op(self):
         for missing, _, _, _, _ in ROUTES:
-            ops = [op for op in ("list", "usage", "resolve", "roles", "cooldown")
+            ops = [op for op in ("list", "usage", "availability", "resolve", "roles", "cooldown")
                    if op != missing]
             principal = principal_all(
                 ops=ops,
@@ -239,7 +257,7 @@ class C901RouteOpTests(HttpAuthzCase):
                     else:
                         self.assertEqual(status, expected, payload)
             # 成功的那四條各呼叫一次 service；被拒的那一條 0 次。
-            self.assertEqual(len(service.calls), 4)
+            self.assertEqual(len(service.calls), len(ROUTES) - 1)
 
     def test_C901_empty_ops_forbids_every_business_route(self):
         empty = principal_all(ops=[], resolve_agents=[], roles={})

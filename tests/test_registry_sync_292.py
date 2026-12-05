@@ -330,6 +330,8 @@ class RegistrySyncTests(unittest.TestCase):
         self.assertIsNotNone(candidate)
         self.assertEqual(candidate["generation"], 13)
         self.assertEqual(candidate["principals"]["mlp-w9"], b_principal())
+        self.assertIn("availability", candidate["principals"]["mlp-w9"]["ops"])
+        self.assertNotIn("availability", candidate["principals"]["local-admin"]["ops"])
         row = next(key for key in candidate["keys"] if key["key_id"]
                    == "mlp-w9-" + fp12(new_key))
         self.assertEqual(row["principal"], "mlp-w9")
