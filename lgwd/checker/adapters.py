@@ -11,7 +11,7 @@ import json
 import math
 import socket
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from urllib.parse import urlparse
 
 OLLAMA_HOST = "ollama.com"
@@ -35,6 +35,8 @@ _READ_CHUNK_SIZE = 4096
 _GO_METERS = ("rolling", "weekly", "monthly")
 _GO_OK_STATUSES = frozenset({"ok", "available", "active", "normal"})
 _GO_RATE_LIMIT_STATUSES = frozenset({"rate-limited", "rate_limited", "exhausted", "limited"})
+# 403 body 的 error.type 白名單；不在內的一律記 "other"，不印原文。
+_AUTH_ERROR_TYPES = frozenset({"EntitlementError", "PermissionError", "AuthenticationError"})
 
 
 class DisallowedHostError(ValueError):
@@ -50,6 +52,9 @@ class AdapterResult:
     available: bool
     reason: str | None = None
     cooldown_until: str | None = None
+    # 僅供 journal 固定碼日誌使用：不參與相等比較，也不進 commit 或 probe_stats。
+    http_status: int | None = field(default=None, compare=False)
+    error_type: str | None = field(default=None, compare=False)
 
 
 def _parse_rfc3339_utc(text: str) -> _dt.datetime:
@@ -279,6 +284,19 @@ def _parse_go_usage(body: bytes) -> AdapterResult:
     return AdapterResult(True, None, None)
 
 
+def _auth_error_type(body: bytes) -> str:
+    """Classify a 403 body into a fixed token; never returns the raw body or message."""
+    try:
+        data = json.loads(body.decode("utf-8"))
+    except (ValueError, UnicodeError, RecursionError):
+        return "none"
+    err = data.get("error") if isinstance(data, dict) else None
+    etype = err.get("type") if isinstance(err, dict) else None
+    if isinstance(etype, str) and etype in _AUTH_ERROR_TYPES:
+        return etype
+    return "other"
+
+
 def _fetch_and_parse(url: str, key: str | None, parser, http_get=None) -> AdapterResult:
     if not isinstance(key, str) or not key.strip():
         return AdapterResult(False, "auth")
@@ -297,8 +315,10 @@ def _fetch_and_parse(url: str, key: str | None, parser, http_get=None) -> Adapte
         return AdapterResult(False, "auth")
     except (OSError, http.client.HTTPException):
         return AdapterResult(False, "network")
-    if status in (401, 403):
-        return AdapterResult(False, "auth")
+    if status == 401:
+        return AdapterResult(False, "auth", http_status=401)
+    if status == 403:
+        return AdapterResult(False, "auth", http_status=403, error_type=_auth_error_type(body))
     if status == 429:
         return AdapterResult(False, "rate_limit")
     if 300 <= status < 400:

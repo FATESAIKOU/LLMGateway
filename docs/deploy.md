@@ -1813,3 +1813,30 @@ sudo llmgwctl install --tag <tag>
   ```bash
   sudo systemctl disable --now llmgateway-availability.timer llmgateway-availability.service
   ```
+
+- **診斷 Go 用量 auth**：checker 對 `opencode-go` 回 `available:false, reason:auth` 時，journal 的 `checker_committed` 行會多帶 `http_status=401|403`；403 另帶 `error_type=<白名單字串|other|none>`（白名單：`EntitlementError`、`PermissionError`、`AuthenticationError`；非 JSON 為 `none`）。reason 碼不變，仍是 `auth`，回應原文與金鑰值都不進日誌。
+  - **401**＝key 不被接受（打錯、已撤銷，或不是 Go 訂閱者的 personal key）。
+  - **403 `EntitlementError`**＝key 有效，但 workspace 沒有有效的 Go 訂閱。
+  - 唯讀診斷：金鑰值不經 AI、不上命令列。以 root 從 `checker-keys.env` 讀出 key，寫進 `umask 077` 的暫存設定檔，由 `curl -K -` 從 stdin 讀入（header 不進 argv），回應寫進暫存檔；腳本只印 `http=<狀態碼>` 與 `error.type`，最後把兩個暫存檔 `shred -u` 掉：
+
+  ```bash
+  sudo bash <<'EOF'
+  set -eu
+  umask 077
+  cfg=$(mktemp)
+  body=$(mktemp)
+  trap 'shred -u "$cfg" "$body" 2>/dev/null; rm -f "$cfg" "$body"' EXIT
+  {
+    printf 'header = "Authorization: Bearer '
+    grep -E '^OPENCODE_ZEN_API_KEY=' /etc/llmgateway/checker-keys.env | head -n1 | cut -d= -f2- | tr -d '\r\n'
+    printf '"\n'
+  } > "$cfg"
+  code=$(curl -sS -K - -o "$body" -w '%{http_code}' https://opencode.ai/inference/go/v1/usage < "$cfg")
+  etype=$(sed -n 's/.*"error":{"type":"\([A-Za-z]*\)".*/\1/p' "$body" | head -n1)
+  echo "http=$code"
+  echo "error.type=${etype:-none}"
+  EOF
+  ```
+
+  - 結果判讀：`http=401` → 依上一條的 401 處理，與本人確認 Go personal key 的名稱與放置，不要自行改鍵名；`http=403` 且 `error.type=EntitlementError` → 沒有 Go 訂閱，把 checker.json 的 `opencode-go` 設為 `{"probe_enabled": false}`，不要硬查。
+  - 診斷不寫任何檔案到 repo，也不改 checker 設定；改設定由本人或 PMO 決定。
