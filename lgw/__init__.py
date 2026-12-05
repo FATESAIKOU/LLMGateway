@@ -7,6 +7,7 @@
 - `lgw.signer`：用本機 `ssh-keygen -Y sign -n llmgateway` 簽五個 `X-LGW-*` 標頭
   （#222 D4a；私鑰檔或公鑰檔＋ssh-agent；不新增 Python 相依）。
 - `lgw.signals`：額度訊號規則，給 sidecar 的 AgentDriver 當函式庫用。
+- `lgw.fallback`：客戶端自動切換 `open_with_fallback`（#390 PR-2；選用 API，不改既有呼叫路徑）。
 
 規格：openspec/changes/gateway-v0/（design 決定 6、9；v5 拿掉客戶端連線程式）、openspec/changes/agent-provider-model-interface/（resolve）、openspec/changes/lgw-resolve-auth/（D4 簽章）。
 """
@@ -15,7 +16,7 @@ from __future__ import annotations
 
 import importlib
 
-_SUBMODULES = ("client", "signals", "signer")
+_SUBMODULES = ("client", "fallback", "signals", "signer")
 
 __all__ = list(_SUBMODULES)
 
