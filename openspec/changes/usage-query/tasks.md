@@ -5,7 +5,7 @@
 ## 0. P0：本設計（文件）
 
 - [x] 0.1 產出 `openspec/changes/usage-query/`（`proposal.md`、`design.md`、`specs/usage-query/spec.md`、`tasks.md`）。
-- [ ] 0.2 非作者審查（第三回）與本人定案開放問題 Q1～Q4（暫定 A）。
+- [ ] 0.2 非作者審查與本人定案開放問題 Q1～Q4（暫定 A）。
 
 ## 1. P1：DB Additive 遷移與受控冷卻寫入補齊（依存 P0）
 
@@ -16,15 +16,15 @@
 
 ## 2. P2：桶定義表與 `RegistryService.availability`（依存 P1）
 
-- [ ] 2.1 `lgwd/providers.py`（或 `lgwd/policy.py`）：定義靜態 `QUOTA_BUCKETS` 對應表（含 `agy-gemini-shared`（標明 `orchestrator*` 扣除倍數未知）、`agy-claude-shared`、`chatgpt-personal` 標 `unknown`，以及任意未收錄訂閱 `"sub:<id>"` 命名空間 fallback）。
-- [ ] 2.2 `lgwd/registry.py`：實作 `availability(subscription=None, role=None, agent=None, data=None)`，先獨立計算逐管三態 `pipe_statuses`（`available`/`exhausted`/`unobserved`），再算保守四態 `availability_status`／`availability_reason`、`freshness`、`buckets`（僅含回傳訂閱之桶、支援 `context_seq` 過時上下文抑制），不改變 `resolve` 與既有端點。
+- [ ] 2.1 `lgwd/providers.py`（或 `lgwd/policy.py`）：定義靜態 `QUOTA_BUCKETS` 對應表與 `bucket_for(sub)`（含 `agy-gemini-shared`、`agy-claude-shared`、`chatgpt-personal` 標 `unknown`，以及任意未收錄訂閱 `"sub:<id>"` 命名空間 fallback），並提供機械謂詞 `is_multi_pipe(sub) := (QUOTA_BUCKETS[bucket_for(sub)].scope == "multi_pipe")`（fallback `sub:<id>` 為 `False`，不得以 `PIPE_TABLE` 管線數推導）。
+- [ ] 2.2 `lgwd/registry.py`：實作 `availability(subscription=None, role=None, agent=None, data=None)`，先獨立計算逐管三態 `pipe_statuses`（`available`/`exhausted`/`unobserved`），再依 `is_multi_pipe(sub)` 計算保守四態 `availability_status`／`availability_reason`、`freshness`、`buckets`（僅含回傳訂閱之桶、支援 `context_seq` 過時上下文抑制），不改變 `resolve` 與既有端點。
 - 驗收契約（Service 層）：`C-3`、`C-4`、`C-5`、`C-9`（Service 層防 ABA 投影）、`C-10`、`C-12`。
 
 ## 3. P3：HTTP 路由 `GET /v1/availability` 與認證授權（依存 P2）
 
 - [ ] 3.1 `lgwd/auth_registry.py`、`lgwd/auth_authz.py`：暫定 Q1 方案 A——`OPS` 新增 `"availability"`，授權檢查 `op == "availability"`。
-- [ ] 3.2 `lgwd/http.py`：新增 `_ROUTE_TEMPLATES["availability"] = "/v1/availability"`、`_match_route`、`_availability_query`（參數互斥、空字串與空白字元區分）與 `_respond` 分派，納入 `off`/`warn`/`enforce` 三模式處理。
-- 驗收契約（HTTP 端到端）：`C-1`、`C-2`、`C-6`（HTTP 寫入後由 `/v1/availability` 讀回）、`C-8`（HTTP 端到端不洩密）、`C-9`（新舊版本交錯寫入／`A→B→A`／同值 replace 後端到端讀回）、`C-10`（舊端點與新寫入負向對照）、`C-13`（含三模式與名冊退版驗證）。
+- [ ] 3.2 `lgwd/http.py`：新增 `_ROUTE_TEMPLATES["availability"] = "/v1/availability"`、`_match_route`、`_availability_query`（參數互斥、空字串與空白字元區分）與 `_respond` 分派，納入 `off`/`warn`/`enforce` 三模式處理；本輪設計固定現行 `403` 先於 `400` 行為，實作時一併修正 `lgwd/http.py:460` 與 `_route_params` docstring 的「形狀錯不判授權」過時註解。
+- 驗收契約（HTTP 端到端）：`C-1`、`C-2`、`C-6`（HTTP 寫入後由 `/v1/availability` 讀回）、`C-8`（HTTP 端到端不洩密）、`C-9`（新舊版本交錯寫入／`A→B→A`／同值 replace 後端到端讀回）、`C-10`（舊端點與新寫入負向對照）、`C-13`（含三模式、`enforce`＋有效簽章＋缺 op＋query 形狀錯 → `403` 先於 `400` 且 service 未被呼叫、與名冊退版驗證）。
 
 ## 4. P4：`lgw.client` 與 `lgw.signals` 擴充（可與 P3 並行，依存 P1/P2）
 

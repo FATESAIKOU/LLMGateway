@@ -59,11 +59,11 @@ Gateway SHALL 提供 `GET /v1/availability` 唯讀端點，回傳 `schema: 1`、
 - **THEN** 缺窗者回 `"unknown"`（`partial_windows`）；`0.2` 者不視為用盡
 
 ### Requirement: 同桶共用關係揭露與防碰撞閉合
-每個訂閱 MUST 帶有 `bucket_id`，且頂層 `buckets` MUST 列出每個出現的 `bucket_id` 成員、`scope`（`shared_models`、`subscription`、`multi_pipe`、`unknown`）、`note`、`any_cooling`、`cooling_subscriptions` 與 `cooling_models`。僅具官方實證者標示共用（`gemini-pro-orchestrator*` 扣除倍數未明示，明註未知）；`chatgpt-personal` 與未收錄固定表之訂閱 MUST fallback 為 `bucket_id="sub:<id>"` 與 `scope="unknown"`，避免鍵名碰撞。
+每個訂閱 MUST 帶有 `bucket_id`，且頂層 `buckets` MUST 列出每個出現的 `bucket_id` 成員、`scope`（`shared_models`、`subscription`、`multi_pipe`、`unknown`）、`note`、`any_cooling`、`cooling_subscriptions` 與 `cooling_models`。僅具官方實證者標示共用（`gemini-pro-orchestrator*` 扣除倍數未明示，明註未知）；未收錄固定表之訂閱（`chatgpt-personal` 已列固定表 `bucket_id="chatgpt-personal"`、`scope="unknown"`，不在此列）MUST fallback 為 `bucket_id="sub:<id>"` 與 `scope="unknown"`，避免鍵名碰撞。
 
 #### Scenario: agy 共用桶與命名空間 fallback
 - **WHEN** `antigravity-gemini` 有單模型冷卻 `gemini-4-neon-low`，且政策含未收錄固定表的新訂閱
-- **THEN** `buckets["agy-gemini-shared"].cooling_models` 包含 `"gemini-4-neon-low"`；`chatgpt-personal` 之 `scope` 為 `"unknown"`；未收錄訂閱回 `bucket_id="sub:<id>"` 且不與固定桶碰撞
+- **THEN** `buckets["agy-gemini-shared"].cooling_models` 包含 `"gemini-4-neon-low"`；`chatgpt-personal` 回 `bucket_id="chatgpt-personal"` 且 `scope="unknown"`；未收錄訂閱回 `bucket_id="sub:<id>"` 且不與固定桶碰撞
 
 ### Requirement: 資料新鮮度欄位
 每個訂閱 MUST 包含 `freshness` 物件（`fetched_at`、`age_seconds`、`ttl_seconds`、`stale`、`source_kind`），其中 `source_kind` 為 `gateway_probe`、`sidecar_report`、`manual_cooldown` 或 `none`。
@@ -80,7 +80,7 @@ Gateway SHALL 提供 `GET /v1/availability` 唯讀端點，回傳 `schema: 1`、
 - **THEN** 合法者回 `204` 且 `/v1/availability` 讀回上下文；非白名單字串一律回 `400 bad_request` 不落盤（未知 id 仍先回 `404`）
 
 ### Requirement: 冷卻信任邊界與防 ABA 快照檢查
-`audit` 每次請求皆記本次 `signal`、`claimed_reporter` 與 `writer_gen="v2"`；未經驗章 `reporter` MUST NOT 寫入 `audit.principal`。讀取時 MUST 在同一個 `Store.txn()`（或同一句 SQL 快照）內讀取狀態列並檢查 `context_seq IS NULL` 或 `EXISTS (seq > context_seq AND writer_gen IS NULL)`，命中時將上下文投影為 `null`。
+`audit` 每次請求皆記本次 `signal`、`claimed_reporter`（有帶才記，否則 `NULL`）與 `writer_gen="v2"`；未經驗章 `reporter` MUST NOT 寫入 `audit.principal`。狀態表僅在新 `until` 較晚（或原無列／CLI replace）時更新 `until`、`recorded_by`、`recorded_at`、`signal` 並綁定 `context_seq = audit.seq`。讀取時 MUST 在同一個 `Store.txn()`（或同一句 SQL 快照）內讀取狀態列並檢查 `context_seq IS NULL` 或 `EXISTS (seq > context_seq AND writer_gen IS NULL)`，命中時將上下文投影為 `null`。
 
 #### Scenario: 防 ABA 與既有端點不變
 - **WHEN** 舊版程式（`writer_gen=NULL`）將冷卻從 A 改為 B 再改回 A 或同值覆寫，或呼叫既有 `GET /v1/subscriptions`、`GET /v1/usage`、`GET /v1/resolve`
