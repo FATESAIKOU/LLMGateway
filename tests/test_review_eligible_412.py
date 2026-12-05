@@ -62,6 +62,17 @@ EXPECTED_ELIGIBLE_SNAPSHOT = frozenset({
     'openai/gpt-6.1-terra',
 })
 
+# 已知例外分兩類（PMO 12-05 裁定，#414）。兩類合起來才是 rev 鏈裡「不在名單內」的全部格。
+# 永久例外：merge_check 對私有 repo 拒絕免費模型審查，這是規矩；PMO 裁定不加進 merge_rules。
+# 除非該規矩改變，否則不要把它加進 REVIEW_ELIGIBLE_MODELS 或快照。
+PERMANENT_EXCEPTIONS = frozenset({
+    ('opencode-zen', 'deepseek-v4.1-flash-free', None),
+})
+# 暫時例外：等 MyPMO#674 把它加進 merge_rules 後移除，並同步名單常數與快照（PMO 會通知）。
+TEMPORARY_EXCEPTIONS = frozenset({
+    ('antigravity-gemini', 'gemini-4-neon-low', None),
+})
+
 ROOT =Path(__file__).resolve().parents[1]
 POLICY = load_policy(str(ROOT / 'policy/default.json'))
 RAW = (ROOT / 'policy/role-rotation.default.json').read_bytes()
@@ -92,16 +103,32 @@ def test_rev_ineligible_slots_are_known_exceptions():
     slots = parse(RAW, POLICY).roles['rev']
     ineligible = {(slot.subscription, slot.model, slot.effort)
                   for slot in slots if not eligible(slot)}
-    expected = {
-        ('opencode-zen', 'deepseek-v4.1-flash-free', None),
-        ('antigravity-gemini', 'gemini-4-neon-low', None),
-    }
+    expected = PERMANENT_EXCEPTIONS | TEMPORARY_EXCEPTIONS
     assert ineligible == expected, (
-        'PMO 要裁：加進 merge_rules 或從 rev 鏈移除；改了其中一邊請同步另一邊\n'
+        'rev 鏈的不合格集合與已知例外不同（兩類處理方式不同，請對照下列）：\n'
+        '  永久例外（PERMANENT_EXCEPTIONS）：merge_check 對私有 repo 拒絕免費模型審查，'
+        'PMO 裁定不加進 merge_rules；不要加進名單，除非該規矩改變。\n'
+        '  暫時例外（TEMPORARY_EXCEPTIONS）：等 MyPMO#674 加進 merge_rules 後，'
+        '從這裡與名單常數、快照一起拿掉（PMO 會通知）。\n'
         f'實際不合格集合：{sorted(ineligible, key=str)}\n'
         f'預期例外集合：{sorted(expected, key=str)}\n'
         f'多出（實際有、預期沒有）：{sorted(ineligible - expected, key=str)}\n'
         f'缺少（預期有、實際沒有）：{sorted(expected - ineligible, key=str)}')
+
+
+def test_known_exception_sets_are_disjoint_and_well_formed():
+    assert not (PERMANENT_EXCEPTIONS & TEMPORARY_EXCEPTIONS), (
+        '永久與暫時例外不可重疊；同一格只能屬於其中一類')
+    for subscription, model, effort in PERMANENT_EXCEPTIONS | TEMPORARY_EXCEPTIONS:
+        assert subscription in PROVIDERS, f'未知訂閱：{subscription}'
+        assert model and '/' not in model and not model.isspace(), f'模型名格式錯：{model}'
+        assert effort is None or effort in {'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'}, (
+            f'推理強度格式錯：{effort}')
+    # 永久例外的模型不能在名單內（名單是「合格」清單，放進去就等於改了規矩）。
+    for subscription, model, effort in PERMANENT_EXCEPTIONS:
+        assert not any(m.endswith('/' + model) for m in REVIEW_ELIGIBLE_MODELS), (
+            f'永久例外 {subscription}/{model} 不應出現在 REVIEW_ELIGIBLE_MODELS；'
+            '除非 merge_rules 的規矩改變，否則請移除')
 
 
 def test_review_eligible_models_are_unique_and_well_formed():
