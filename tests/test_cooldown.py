@@ -436,6 +436,77 @@ class TestA4Throttling(unittest.TestCase):
         self.assertEqual(len(client.calls), 2)
         self.assertEqual(sorted(o.status for o in outcomes), ["registered", "registered"])
 
+    def test_keyboard_interrupt_clears_in_flight_and_allows_retry(self):
+        t0 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+        c = Classification(kind="exhausted", scope="subscription")
+
+        class InterruptOnceClient:
+            def __init__(self):
+                self.calls = []
+                self._raised = False
+
+            def cooldown(self, subscription_id, until, *, model=None):
+                if not self._raised:
+                    self._raised = True
+                    raise KeyboardInterrupt("simulated ctrl-c")
+                self.calls.append((subscription_id, until, model))
+                from types import SimpleNamespace
+                return SimpleNamespace(ok=True, status=200)
+
+        client = InterruptOnceClient()
+        throttler = CooldownThrottler()
+
+        with self.assertRaises(KeyboardInterrupt):
+            throttler.register(client, "sub-1", c, now=t0)
+
+        self.assertEqual(throttler._in_flight, set())
+        out = throttler.register(client, "sub-1", c, now=t0)
+        self.assertEqual(out.status, "registered")
+        self.assertTrue(out.registered)
+        self.assertEqual(len(client.calls), 1)
+
+    def test_lock_prevents_double_send_between_check_and_add(self):
+        t0 = datetime(2026, 12, 5, 10, 0, 0, tzinfo=UTC)
+        c = Classification(kind="exhausted", scope="subscription")
+        t1_in_hook = threading.Event()
+        allow_t1_proceed = threading.Event()
+        hook_calls = 0
+
+        def hook():
+            nonlocal hook_calls
+            hook_calls += 1
+            if hook_calls == 1:
+                t1_in_hook.set()
+                allow_t1_proceed.wait(timeout=10)
+
+        client = FakeClient()
+        throttler = CooldownThrottler(_after_check_hook=hook)
+        outcomes = []
+        out_lock = threading.Lock()
+
+        def worker():
+            out = throttler.register(client, "sub-1", c, now=t0)
+            with out_lock:
+                outcomes.append(out)
+
+        t1 = threading.Thread(target=worker)
+        t2 = threading.Thread(target=worker)
+        t1.start()
+        try:
+            self.assertTrue(t1_in_hook.wait(timeout=10))
+            t2.start()
+            allow_t1_proceed.set()
+            t1.join(timeout=10)
+            t2.join(timeout=10)
+        finally:
+            allow_t1_proceed.set()
+            t1.join(timeout=10)
+            if t2.is_alive():
+                t2.join(timeout=10)
+
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(sorted(o.status for o in outcomes), ["registered", "throttled"])
+
 
 if __name__ == "__main__":
     unittest.main()

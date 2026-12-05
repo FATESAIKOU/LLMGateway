@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import threading
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -68,11 +69,13 @@ class CooldownOutcome:
 class CooldownThrottler:
     """Thread-safe process-local throttler for best-effort cooldown registration."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, _after_check_hook: Callable[[], None] | None = None) -> None:
         self._lock = threading.Lock()
         self._cache: dict[tuple[str, str, str | None], tuple[datetime, datetime]] = {}
         # 正在 cooldown HTTP 的 key（中-3：鎖內只標記，HTTP 在鎖外）
         self._in_flight: set[tuple[str, str, str | None]] = set()
+        # 僅測試用：在檢查 _in_flight 與 add 之間呼叫（在鎖內）
+        self._after_check_hook = _after_check_hook
 
     def _sweep_expired(self, now: datetime) -> None:
         """刪除 cached_at 已過 THROTTLE_WINDOW 的快取項目（寫入時呼叫）。"""
@@ -141,46 +144,47 @@ class CooldownThrottler:
                     until=until,
                     scope=scope,
                 )
+            if self._after_check_hook is not None:
+                self._after_check_hook()
             self._in_flight.add(key)
 
-        # HTTP 在鎖外（中-3）
+        # HTTP 在鎖外（中-3）；try/finally 確保 BaseException 也清 in-flight
         try:
-            result = client.cooldown(
-                subscription,
-                until_str,
-                model=model if scope == "model" else None,
-            )
-        except Exception:
+            try:
+                result = client.cooldown(
+                    subscription,
+                    until_str,
+                    model=model if scope == "model" else None,
+                )
+            except Exception:
+                return CooldownOutcome(
+                    status="failed",
+                    registered=False,
+                    until=until,
+                    scope=scope,
+                    error_code="transport_error",
+                )
+
+            if not getattr(result, "ok", False):
+                status_code = getattr(result, "status", None)
+                error_code = f"http_{status_code}" if status_code else "request_failed"
+                return CooldownOutcome(
+                    status="failed",
+                    registered=False,
+                    until=until,
+                    scope=scope,
+                    error_code=error_code,
+                )
+
             with self._lock:
-                self._in_flight.discard(key)
+                self._sweep_expired(now_utc)
+                self._cache[key] = (until, now_utc)
             return CooldownOutcome(
-                status="failed",
-                registered=False,
+                status="registered",
+                registered=True,
                 until=until,
                 scope=scope,
-                error_code="transport_error",
             )
-
-        if not getattr(result, "ok", False):
+        finally:
             with self._lock:
                 self._in_flight.discard(key)
-            status_code = getattr(result, "status", None)
-            error_code = f"http_{status_code}" if status_code else "request_failed"
-            return CooldownOutcome(
-                status="failed",
-                registered=False,
-                until=until,
-                scope=scope,
-                error_code=error_code,
-            )
-
-        with self._lock:
-            self._sweep_expired(now_utc)
-            self._cache[key] = (until, now_utc)
-            self._in_flight.discard(key)
-        return CooldownOutcome(
-            status="registered",
-            registered=True,
-            until=until,
-            scope=scope,
-        )

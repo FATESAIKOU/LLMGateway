@@ -114,14 +114,20 @@ def _parse_reset_in(match: re.Match, now: datetime) -> datetime | None:
     return None
 
 
-_RESETS_IN_ABR = re.compile(r"(\d+)\s*(h|m|s)")
+_RESETS_IN_COMPACT = re.compile(r"^\s*(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?=$|[\s.])")
 
 
 def _parse_resets_in(match: re.Match, now: datetime) -> datetime | None:
-    """Resets in 143h57m55s → now＋該長度；支援 XhYmZs 緊湊格式；抓不到數字回 None。"""
-    total = 0
-    for amount, unit in _RESETS_IN_ABR.findall(match.group(1)):
-        total += int(amount) * {"h": 3600, "m": 60, "s": 1}[unit]
+    """Resets in 143h57m55s → now＋該長度；只接受完整緊湊 XhYmZs 格式；不符回 None。"""
+    m = _RESETS_IN_COMPACT.match(match.group(1))
+    if not m:
+        return None
+    h, mins, s = m.groups()
+    total = (
+        (int(h) * 3600 if h else 0)
+        + (int(mins) * 60 if mins else 0)
+        + (int(s) if s else 0)
+    )
     if total:
         return _to_utc(now + timedelta(seconds=total))
     return None
