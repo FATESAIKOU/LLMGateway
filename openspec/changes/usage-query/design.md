@@ -44,7 +44,7 @@
   - 兩條路徑同時成立時 `disabled` 不衝突；`not_checked`（路徑 1）被路徑 2 的 `disabled` 覆蓋。
 - **未採納**：選項 B（只清「限流自動登記」冷卻並保留手動長冷卻；因須在 `cooldowns`／稽核表新增來源標記並改動冷卻登記契約與 `llmgwctl`／呼叫端而未採納）。
 
-**`/v1/availability` 與現有授權（op／roster）的整合（定案：新增獨立 `availability` op）**：不沿用 `usage` op——可用性快照與用量細節的讀取者不同（#390 之後的消費端只需布林），分開才能在 `warn`／`enforce` 下最小授權。範圍（均列入 tasks 1.1b；行號為本版 HEAD 實查）：
+**`/v1/availability` 與現有授權（op／roster）的整合（定案：新增獨立 `availability` op）**：不沿用 `usage` op——可用性快照與用量細節的讀取者不同（#390 之後的消費端只需布林），分開可在 `enforce` 下最小授權。`warn` 缺 op 記 `outcome=forbidden` 後照舊讀取；無簽章記 `outcome=deny` 後照舊讀取；`off` 不驗。與其他 op 的 warn 行為一致，不為新端點開例外。快照內容屬低敏感（可用／不可用、固定原因碼、參考冷卻時間），warn 期間可被未授權讀取是既有 warn 的取捨。範圍（均列入 tasks 1.1b；行號為本版 HEAD 實查）：
 - `lgwd/auth_registry.py:55` `OPS` 加入 `"availability"`（名冊 `ops` 的 `_string_list(entry["ops"], OPS)` 因而接受此值；不認得的舊 lgwd 會拒收含此值的名冊，**須先升 lgwd 再改名冊**）。
 - `lgwd/http.py`：`_ROUTE_TEMPLATES`（:111-116）加 `"availability": "/v1/availability"`；`_match_route`（:195 起）加 `GET /v1/availability → ("availability",)`；`authorize` 第一關（`op not in permissions.ops → forbidden_op`）自然套用；路由分派（:521 附近）加讀快照分支。
 - **`lgwctl/auth_cli.py` 沒有 op 白名單**（grep `OPS`／`ops` 無結果，與審查報告該處敘述不符）；實際連動的是 `ops-scripts/lgw-registry-sync`（:74 `from lgwd.auth_registry import OPS`，:487 管理 principal 取 `list(OPS)`、:496 逐條過濾）：因直接 import，新 op 會自動進新產生的管理 principal 與候選名冊；tasks 補 `lgw-registry-sync` 的對應測試期望（含 ops 清單的快照比對），並於 docs 說明。
@@ -143,9 +143,9 @@ systemd timer（`[Timer] OnBootSec=2min`＋`OnUnitActiveSec=30min`；`[Install] 
    }
    ```
    （`ollama-cloud`、`opencode-go` 為出廠政策的訂閱 id；`probe_enabled` 同時是 API 管的探測開關。）
-6. **本人單次授權（PR 1 上線前置，升級前）** — 檢查主機既有政策檔的 `subscriptions.<id>` 是否含不在 `{agents, models, priority, privacy, availability_enabled}` 的鍵（因新版本 `_parse_subscription` 拒收未知鍵，有未知鍵會導致 `lgwd` 啟動 fail-closed 失敗）；輸出為空代表通過（讀取路徑以主機實際政策檔為準〔待確認〕）：
+6. **本人單次授權（PR 1 上線前置，升級前）** — 檢查主機既有政策檔的 `subscriptions.<id>` 是否含不在 `{agents, models, priority, privacy, availability_enabled}` 的鍵（因新版本 `_parse_subscription` 拒收未知鍵，有未知鍵會導致 `lgwd` 啟動 fail-closed 失敗）；輸出 `{}` 代表通過。先查看 lgwd 的 systemd 單位檔與環境設定，確認實際啟動時載入的政策路徑，將下方佔位路徑換成該路徑，不要猜測：
    ```bash
-   python3 -c 'import json; A={"agents","models","priority","privacy","availability_enabled"}; d=json.load(open("/opt/llmgateway/current/policy/default.json")); print({k: sorted(set(v)-A) for k,v in d.get("subscriptions",{}).items() if set(v)-A})'
+   python3 -c 'import json,sys; A={"agents","models","priority","privacy","availability_enabled"}; d=json.load(open(sys.argv[1])); print({k: sorted(set(v)-A) for k,v in d.get("subscriptions",{}).items() if set(v)-A})' '<實際政策路徑>'
    ```
 7. **本人單次授權** — （選配：僅要啟用 `chatgpt-personal` 時執行，不做則維持預設關閉）以獨立 `0700` `CODEX_HOME` 執行 `codex login --device-auth`（選配：可在 `$CODEX_HOME/config.toml` 設定 `cli_auth_credentials_store = "file"`，避免預設 `auto` 落入無 D-Bus 環境下不可用的 OS keyring）：
    ```bash
@@ -155,7 +155,7 @@ systemd timer（`[Timer] OnBootSec=2min`＋`OnUnitActiveSec=30min`；`[Install] 
    ```bash
    sudo systemctl enable --now llmgateway-availability.timer
    ```
-9. **本人單次授權** — 驗證（**兩行各自獨立，不用 `&&` 串接**：service 是 oneshot，跑完即 inactive，`systemctl status` 對 inactive 單位回非 0，會讓後面的指令不執行）。第一行確認 timer 在跑；第二行讀快照：`off` 模式可直接 `curl`，`warn`／`enforce` 模式未簽章請求會被拒，改用簽章的 `llmgwctl availability`（需管理 principal 的名冊 `ops` 含 `availability`，見授權整合；指令為本設計新增，待 PR 1 實作確認）。第一週統計報表 `llmgwctl availability-report` 屬 PR 2，此步不含：
+9. **本人單次授權** — 驗證（**兩行各自獨立，不用 `&&` 串接**：service 是 oneshot，跑完即 inactive，`systemctl status` 對 inactive 單位回非 0，會讓後面的指令不執行）。第一行確認 timer 在跑；第二行讀快照：`off` 模式可直接 `curl`，`warn` 模式無簽章仍可讀並記 would-deny，`enforce` 模式無簽章會被拒；`warn`／`enforce` 使用簽章的 `llmgwctl availability`（需管理 principal 的名冊 `ops` 含 `availability`，見授權整合；指令為本設計新增，待 PR 1 實作確認）。第一週統計報表 `llmgwctl availability-report` 屬 PR 2，此步不含：
    ```bash
    systemctl is-active llmgateway-availability.timer
    ```

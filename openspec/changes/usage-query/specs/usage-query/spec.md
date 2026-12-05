@@ -118,11 +118,19 @@ checker MUST NOT 將憑證、上游原文或 CLI 輸出寫入公開輸出、log�
 - **THEN** `lgwd` 的 `resolve`／`list` 行為維持既有契約，不因可用性快照而改變派發結果
 
 ### Requirement: availability 授權與部署前置
-`GET /v1/availability` SHALL 為獨立的 `availability` op（加入 `lgwd/auth_registry.py` `OPS`、路由模板與 `_match_route`，並經 `auth_authz` 第一關檢查）；`off` 模式不需名冊變更，`warn`／`enforce` 模式下未持有該 op 的主體 MUST 被拒。`llmgwctl install`／`upgrade` MUST 在缺 `llmgw-avail` 群組、缺 `llmgw-checker` 帳號或 `llmgw` 不在 `llmgw-avail` 時拒絕升級並提示，且 `lgwd` 於 socket 建立失敗時 MUST NOT 退出。
+`GET /v1/availability` SHALL 為獨立的 `availability` op（加入 `lgwd/auth_registry.py` `OPS`、路由模板與 `_match_route`，並經 `auth_authz` 第一關檢查）；`enforce` 模式下驗證通過但未持有該 op 的主體 MUST 被拒，無簽章則循認證拒絕路徑；`warn` 記錄會被拒的事件後照舊處理，`off` 不驗證、不需名冊變更。這與其他 op 的 warn 行為一致，不為新端點開例外。`llmgwctl install`／`upgrade` MUST 在缺 `llmgw-avail` 群組、缺 `llmgw-checker` 帳號或 `llmgw` 不在 `llmgw-avail` 時拒絕升級並提示，且 `lgwd` 於 socket 建立失敗時 MUST NOT 退出。
 
 #### Scenario: 無 availability op 的主體被拒
 - **WHEN** `enforce` 模式下，名冊 `ops` 不含 `availability` 的主體簽章請求 `GET /v1/availability`
-- **THEN** 回 403（`forbidden_op`）；持有該 op 的主體回 200；`off` 模式不需名冊
+- **THEN** 回固定 403 body（與其他授權拒絕逐 byte 相同）；`forbidden_op` 僅為內部記錄的 reason，不出現在對外 body；持有該 op 的主體回 200；`off` 模式不需名冊
+
+#### Scenario: enforce 無簽章
+- **WHEN** `enforce` 模式下無簽章請求 `GET /v1/availability`
+- **THEN** 記錄 `outcome=deny`、`reason=missing`，回固定 401 `unauthorized` body，不讀取快照
+
+#### Scenario: warn 缺 op 或無簽章
+- **WHEN** `warn` 模式下，驗證通過但缺 `availability` op 的主體，或無簽章的呼叫者請求 `GET /v1/availability`
+- **THEN** 分別記錄 would-deny 事件（`mode=warn`、`outcome=forbidden`、`reason=forbidden_op`，或 `mode=warn`、`outcome=deny`、`reason=missing`），照舊讀取快照並回 200
 
 #### Scenario: 缺群組時 preflight 拒絕升級
 - **WHEN** 主機沒有 `llmgw-avail` 群組（或 `llmgw-checker` 帳號）時執行 `llmgwctl upgrade`
