@@ -1,7 +1,7 @@
 # Proposal: Gateway 內建訂閱用量抓取器與可用性查詢介面（LLMGateway#389 v2）
 
 對應工單：`FATESAIKOU/LLMGateway#389`（層級 b，設計單；本 change 只產出設計與規格，不寫實作程式）。
-上層計畫：`MyPMO#637`；下游依賴：`LLMGateway#390`（確定性程式依餘額／可用性與冷卻自動換鏈）。
+上層計畫：`MyPMO#637`；相關：`LLMGateway#390`（v1 客戶端以 resolve 與冷卻登錄進行 fallback；後續可用本 change 輸出作為資料來源）。
 
 ## Why
 
@@ -29,7 +29,7 @@
    - `GET /v1/availability` 只讀抓取器記憶體快取與 SQLite 冷卻表，輸出 `schema: 1`、`as_of`、`buckets`、`subscriptions`（含 `availability_status`、`pipe_statuses`、`freshness`、`cooldown`）。
    - 保留受控冷卻登錄白名單（`reporter`、`signal`）與 `writer_gen`＋`context_seq` 防 ABA 機制。
 4. **定義與 `resolve` 及 `#390` 的介面邊界**：
-   - 查詢介面不改變 `GET /v1/resolve` 與既有端點的任何行為；模型鏈格與自動切換演算法全屬 `#390`。
+   - 查詢介面不改變 `GET /v1/resolve` 與既有端點的任何行為；模型鏈格與 v1 客戶端 fallback 屬 `#390`；Gateway 端後續切換設計另行規劃。
 
 ## What Does Not Change
 

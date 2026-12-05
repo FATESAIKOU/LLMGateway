@@ -1,5 +1,34 @@
 ## MODIFIED Requirements
 
+### Requirement: usage 的 status 與 source
+`usage.status` MUST 是下列之一：`ok`（`session`、`weekly`、`pipes` 至少一項讀到）、`unknown`（有取用量實作，但這次讀不到，含窗口與管子全部已過期）、`not_applicable`（這個 subscription 沒有取用量實作）。`usage.status` 的值域不因本 change 增加。`usage.source` MUST 是取得來源的固定字串（Ollama Cloud 為 `ollama-api-balance`，Claude 為 `claude-statusline`，OpenRouter 為 `openrouter-api-key`，Go 為 `opencode-go-api-usage`）；`not_applicable` 時為 null。
+
+`status` 為 `not_applicable` 時，`usage.reason` 與 `usage.note` 依「not_applicable 的 reason 與固定表」決定（`reason` MUST NOT 為 null）。政策停用時 `disabled` 優先於 key 未部署的 `no_key`。
+
+#### Scenario: 沒有用量來源的 provider
+- **WHEN** list 含 `opencode-zen` 與 `antigravity`
+- **THEN** 兩筆的 `usage` 都是 `status: not_applicable`、`source: null`、`fetched_at: null`、`stale: null`、`reason: unavailable`、`note` 為非空的一句話、`session: null`、`weekly: null`、`pipes: []`；不觸發任何取用量
+
+#### Scenario: Go adapter 不存在
+- **WHEN** `opencode-go` 沒有取用量實作（例如未注入 adapter），呼叫 list
+- **THEN** 回 `status: not_applicable`、`source: null`、`fetched_at: null`、`stale: null`、`reason: unavailable`、非空 `note`、`session: null`、`weekly: null`、`pipes: []`，不觸發取用量
+
+#### Scenario: Go key 未部署
+- **WHEN** Go adapter 存在但 key 未部署，分別在政策啟用及停用時呼叫 list
+- **THEN** 回 `status: unknown`、`reason: no_key`，不回舊值、不觸發取用量；若政策停用則優先回 `disabled`
+
+#### Scenario: Go 取得用量成功
+- **WHEN** Go adapter 存在且已啟用、key 已部署，背景取得有效用量後呼叫 list
+- **THEN** 回 `status: ok`、`source: opencode-go-api-usage`，按 Go 管線契約回傳用量
+
+#### Scenario: Go 取得用量失敗
+- **WHEN** Go adapter 取用量遇到上游拒訪、逾時、解析失敗或其他失敗
+- **THEN** 依「usage 的時刻與原因碼」回對應 reason；無可用舊值時為 `unknown`，有可用舊值時依「stale 與 6 小時」處理，並依失敗退避規則處理
+
+#### Scenario: 還沒取過
+- **WHEN** lgwd 剛啟動，第一次 list 含已啟用的 `ollama-cloud`
+- **THEN** 它的 `usage` 是 `status: unknown`、`reason: not_fetched_yet`、`fetched_at: null`、`stale: null`、`note: null`、`session: null`、`weekly: null`、`pipes: []`
+
 ### Requirement: 用量不外洩秘密
 key／token MUST NOT 出現在 list 與 resolve 的新增欄位、log、稽核紀錄或例外訊息。錯誤只記固定碼（`reason`）與 provider id，MUST NOT 記上游回應內容。用量快取 MUST 只放在記憶體（鍵為 subscription id），不進 SQLite、不進稽核。稽核紀錄 MUST NOT 因取用量而新增事件。
 
@@ -41,6 +70,6 @@ key／token MUST NOT 出現在 list 與 resolve 的新增欄位、log、稽核�
 
 
 #### Scenario: Go adapter 部署、缺 key 與拒訪
-- **WHEN** Go adapter 有效部署且成功取得用量、未部署或缺 key、或上游拒訪 401／403
-- **THEN** 分別為 `status: ok`；`status: unknown`、`reason: no_key`；`status: unknown`、`reason: upstream_error` 並退避；不回顯 key 或上游內容
+- **WHEN** Go adapter 存在且已啟用並成功取得用量、key 未部署、或上游拒訪 401／403
+- **THEN** 分別為 `status: ok`；`status: unknown`、`reason: no_key`；無可用舊值時 `status: unknown`、`reason: upstream_error`，有可用舊值時依「stale 與 6 小時」處理，並退避；不回顯 key 或上游內容
 

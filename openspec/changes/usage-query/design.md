@@ -22,7 +22,7 @@
      [記憶體快取] + [SQLite cooldowns / model_cooldowns]
                  │ (純唯讀組裝，零上游 I/O)
                  ▼
-     GET /v1/availability  ──▶  lgw.client / llmgwctl availability / #390
+     GET /v1/availability  ──▶  lgw.client / llmgwctl availability
 ```
 
 - **請求路徑零上游 I/O**：`GET /v1/availability` 只讀記憶體快取與 SQLite `cooldowns`／`model_cooldowns`，不在請求路徑上同步打上游或起子行程；快取過期或首次查詢時在背景執行緒以 single-flight 非同步觸發對應 adapter（亦可選配背景定期輪詢已啟用管線），確保任何上游慢或故障都不拖累查詢回應。
@@ -219,8 +219,8 @@ Go 的 `PIPE_TABLE` 新增來源 `opencode-go-api-usage`，三個 pipe ID 為 `r
 
 ## 5. 與 `resolve` 及 `#390` 的邊界、安全邊界與部署順序
 
-- **`resolve` 分工**：#389 本身不改 resolve；#390 的 resolve 改動是唯一動 resolve 的 change；#389 抓取器是 #390 AvailabilitySource 的資料來源（寫同一份記憶體用量快取／SQLite 冷卻表）。`GET /v1/availability` 與 `llmgwctl availability` 為純唯讀。
-- **`#390` 邊界**：`GET /v1/availability` 只提供訂閱／管線／桶層級客觀事實，不提供模型鏈格（`RoleSlot` 的 `model`、`effort`、`tier`、`family`）。`#390` 自行讀輪換表並結合 `/v1/availability` 決定切換。
+- **`resolve` 分工**：#389 不改 resolve；抓取器只寫自己的記憶體用量快取，不寫冷卻表。冷卻登錄仍經 `POST /v1/subscriptions/{id}/cooldown`，含 §4.5 的欄位補齊。`GET /v1/availability` 與 `llmgwctl availability` 為純唯讀。
+- **`#390` 邊界**：#390 v1 的 `open_with_fallback` 只用 resolve 與 cooldown POST，不讀 `/v1/availability`。該端點只提供訂閱／管線／桶層級客觀事實，不提供模型鏈格。#389 的 `/v1/availability` 與抓取器快取日後可作為 #390 後續 change 的 `AvailabilitySource` 資料來源；Gateway 逐格容錯、`exclude_model` 與來源介面均屆時另行設計。
 - **升級與退版順序**：先升級 `lgwd`（DB additive 遷移 → Fetcher/Adapter → Service → HTTP `"availability"` op），再安裝含 `"availability"` op 的新版認證名冊與 `client`/`llmgwctl`；退版前必須先安裝移除 `"availability"` 且更高世代的名冊再降級 `lgwd`。
 
 ---
