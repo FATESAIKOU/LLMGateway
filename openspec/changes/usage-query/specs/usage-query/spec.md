@@ -115,8 +115,28 @@ Gateway SHALL 透過內部抓取器（`UsageService`）依「訂閱 map」（`su
 - **THEN** `GET /v1/availability` 立即回 `200`，`ollama-cloud` 為 `"unknown"` 且 `openrouter` 正常回傳 `"available"`
 
 ### Requirement: 多管 Adapter 擴充與錯誤隔離
-`OllamaUsageAdapter` SHALL 同時支援 legacy `included.session`/`weekly` 與新方案 `included.balance_usd`/`allowance_usd`/`period.until`（`allowance_usd <= 0` 或型別無效時回 `parse_error`）。`CodexUsageAdapter`（`codex app-server` `account/rateLimits/read`）與 `OpenCodeGoUsageAdapter`（`/inference/go/v1/usage`）於子行程逾時、憑證過期或端點回 403/404 時，MUST 回傳固定失敗碼並退避，不輸出任何 `auth.json` 或 token 原文。
-
+`OllamaUsageAdapter` SHALL 同時支援 legacy `included.session`/`weekly` 與新方案 `included.balance_usd`/`allowance_usd`/`period.until`（`allowance_usd <= 0` 或型別無效時回 `parse_error`）。
 #### Scenario: Ollama 新方案與無效欄位拒絕
 - **WHEN** `ollama-cloud` 回傳合法 `included.balance_usd=72.5`、`allowance_usd=100` 與 `period.until`，或回傳 `allowance_usd=0`
 - **THEN** 合法者計算為 `72.5%` 可用；`allowance_usd=0` 回傳 `parse_error` 而不推測 `100%`
+
+### Requirement: Go 三窗與錯誤隔離
+`OpenCodeGoUsageAdapter` SHALL 使用 `opencode-go-api-usage` 來源及 `rolling`、`weekly`、`monthly` 三個 pipe（皆 `models=["*"]`、`models_except=[]`），官方 `percent` 為已用百分比，`remaining_percent = 100 - percent`，`resetsAt` 映射 `resets_at`。三窗為同一訂閱共用限制，scope 為 `subscription`、非 `multi_pipe`；缺窗為 `unobserved`，任一已觀測窗歸零為 `exhausted`，否則缺窗為 `unknown`。Go 端點 403/404 MUST 回固定失敗碼並退避。
+
+#### Scenario: Go 端點拒訪
+- **WHEN** Go 端點回 403 或 404
+- **THEN** 回固定失敗碼並退避，不輸出憑證或上游內容
+
+### Requirement: 選配 Codex Adapter
+選配 `CodexUsageAdapter` 僅啟用時使用 `codex app-server` `account/rateLimits/read`，子行程逾時或憑證過期 MUST 回固定失敗碼並退避；未啟用時維持 `not_applicable`，不阻擋 Go 驗收。不得輸出憑證或上游內容。
+
+#### Scenario: Codex 啟用與停用
+- **WHEN** Codex 已啟用且子行程逾時，或 Codex 未啟用
+- **THEN** 前者回固定失敗碼並退避；後者維持 `not_applicable`，Go 驗收不受阻
+
+### Requirement: Go 三窗可用性測例
+Go 三窗 SHALL 依已用比例與觀測狀態計算可用性。
+
+#### Scenario: Go 三窗映射與缺窗
+- **WHEN** Go 三窗已用百分比分別為 30、40、50；或任一窗為 100；或一窗缺失且其他窗皆未耗盡
+- **THEN** 分別得到剩餘 70、60、50 並為 `available`；`exhausted`；缺窗 `unobserved` 且訂閱 `unknown (partial_windows)`

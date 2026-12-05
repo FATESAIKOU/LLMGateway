@@ -1,6 +1,6 @@
 # tasks：Gateway 內建訂閱用量抓取器與可用性查詢介面（#389 v2）
 
-契約編號 `C-1`～`C-18` 見 `design.md` §6；實作 PR 須待本設計經非作者審查並由本人裁定開放問題（先做哪些管、本人放置哪些憑證、以及 Q1～Q4）後才開工。若本人變更選擇，須同步修改對應的 `design.md`、`spec.md` 與本檔。
+契約編號 `C-1`～`C-19` 見 `design.md` §6；實作 PR 須待本設計經非作者審查並由本人裁定開放問題（先做哪些管、本人放置哪些憑證、以及 Q1～Q4）後才開工。若本人變更選擇，須同步修改對應的 `design.md`、`spec.md` 與本檔。
 
 ## 0. P0：本設計（文件）
 
@@ -16,12 +16,12 @@
 ## 2. P2：多管 Adapter 擴充（第一梯隊＋第二梯隊，依存 P1）
 
 - [ ] 2.1 **第一梯隊** `lgwd/usage_ollama.py`（＋`PIPE_TABLE`）：擴充解析 `ollama-cloud` 新方案 `included.balance_usd`、`included.allowance_usd`、`included.period.until` 與 `purchased.balance_usd`，同時保留 legacy `session`/`weekly` 相容。
-- [ ] 2.2 **`opencode-go`（官方文件有端點，優先）**：新增 `lgwd/usage_opencode.py`（`OpenCodeGoUsageAdapter`），打 `GET https://opencode.ai/inference/go/v1/usage`（來源 `opencode.ai/docs/go`），解析 `rolling`／`weekly`／`monthly` 的 `percent`／`resetsAt`；`[本人單次授權]` 放 key 後實測確認。
+- [ ] 2.2 **`opencode-go`（官方文件有端點，優先）**：新增 `lgwd/usage_opencode.py`（`OpenCodeGoUsageAdapter`），打 `GET https://opencode.ai/inference/go/v1/usage`（來源 `opencode.ai/docs/go`），擴充 `PIPE_TABLE` 與內部窗口以解析 `rolling`／`weekly`／`monthly` 的已用 `percent`／`resetsAt`，依 §4.4 計算各窗剩餘與可用性；`[本人單次授權]` 放 key 後實測確認。
 - [ ] 2.3 **第二梯隊（依本人裁定與實機驗證結果啟用）**：
   - `[本人單次授權]` 實測 `chatgpt-personal`（獨立 `CODEX_HOME/auth.json` + `codex app-server` `account/rateLimits/read`，回應欄位為推論）與 `claude-company`（`setup-token` `rate_limits`，依官方文件預期不吐，實測為確認）。
   - 視實測結果新增 `lgwd/usage_codex.py`（`CodexUsageAdapter`）；未能取得者維持 `UnsupportedAdapter`（`not_applicable`）；`agy` 的 headless `/usage` 可用性亦列待實測。
 - [ ] 2.4 **文件更新（本 change 不改 docs 以外檔案，於實作 PR 處理）**：`docs/research/quota-signals.md:151` 與 `docs/research/review-notes-v0.md:96` 把 `/zen/go/v1/usage` 當未確認，須更新為官方 `inference/go/v1/usage`（`docs/go` 已列）；`docs/research/quota-signals.md:123` 同步。
-- 驗收契約：`C-17`、`C-18`、`C-8`、`C-12`。
+- 驗收契約：第一梯隊 `C-17`、`C-18`、`C-8`、`C-12`；選配 Codex 僅啟用時驗 `C-19`，不阻擋 Go。
 
 ## 3. P3：DB Additive 遷移、受控冷卻寫入與 `RegistryService.availability`（可與 P2 並行，依存 P1）
 
@@ -38,7 +38,7 @@
 
 ## 5. P5：`lgw.client`、`lgw.signals` 與 `llmgwctl availability`（依存 P3、P4）
 
-- [ ] 5.1 `lgw/client.py`、`lgw/signals.py`：新增 `Client.availability(...)`、擴充 `Client.cooldown(..., reporter=None, signal=None)`；`Signal` 新增選填白名單 `signal` 並於工廠預設填入。
+- [ ] 5.1 `lgw/client.py`、`lgw/signals.py`：新增 `Client.availability(...)`、擴充 `Client.cooldown(..., reporter=None, signal=None)`；`Signal` 新增選填白名單 `signal` 並於工廠預設填入；依存 #390 PR-2（Signal scope／分類入口先合）。
 - [ ] 5.2 `lgwctl/availability.py`、`lgwctl/cli.py`、`lgwctl/cooldown_clear.py`：新增 `llmgwctl availability` 子命令（`--subscription`、`--role`、`--agent`、`--data`、`--json`；結束碼 0/1/2）；`cooldown-clear --until` 補齊 `writer_gen="v2"`、`cli:<os_user>` 與 `context_seq`。
 - 驗收契約：`C-9`（CLI）、`C-14`、`C-15`。
 
@@ -47,7 +47,7 @@
 ```
 P0 (設計審查＋本人定案)
  └─▶ P1 (訂閱 Map＋CredentialMaterial＋Fetcher/Adapter 重構)
-      ├─▶ P2 (多管 Adapter 擴充：Ollama USD＋[本人實測] Codex/OpenCode-Go)
+      ├─▶ P2 (多管 Adapter 擴充：第一梯隊 Ollama USD＋OpenCode-Go；第二梯隊 [本人實測] Codex／Claude company 等選配)
       └─▶ P3 (DB 遷移＋受控冷卻＋RegistryService.availability) [可與 P2 並行]
            └─▶ P4 (HTTP GET /v1/availability＋認證)
                 └─▶ P5 (lgw.client＋lgw.signals＋llmgwctl availability)
@@ -55,3 +55,5 @@ P0 (設計審查＋本人定案)
 
 - **正式機部署順序**：`P1` → `P2` → `P3` → `P4`（新 `lgwd` 先上線）→ 更新認證名冊加入 `"availability"` op → 部署 `P5`（新 `client`/`llmgwctl`）；`[本人單次授權]` 依 §3 放置憑證並執行 `llmgwctl check`。
 - **退版順序**：若須降級 `lgwd` 至不認得 `"availability"` 的舊版，**必須先安裝移除 `"availability"` 且世代號更高的名冊**，確認載入後再降級 `lgwd`。
+
+- 全 repo 的私有鍵庫名稱不在本 change 範圍。

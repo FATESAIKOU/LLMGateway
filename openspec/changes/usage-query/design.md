@@ -125,13 +125,13 @@
     ```
   - systemd 在啟動 `llmgateway.service` 時會將憑證掛載於唯讀的 `$CREDENTIALS_DIRECTORY/<slot>`，只有該服務行程可讀，服務外 `llmgw` 帳號無權直接讀取 `/etc/llmgateway/cred-store/`。
 - **方式 C（Session 目錄型，如 `codex`）**：
-  - `CODEX_HOME` 寫成 systemd 環境設定（drop-in 的 `Environment=CODEX_HOME=/var/lib/llmgateway/credentials/codex-chatgpt-personal`），不寫在指令列，避免 shell history 留下路徑；`lgwd` 執行子行程時透過白名單環境變數傳入目錄路徑，**絕不**把 `auth.json` 內容讀入 HTTP 回應或拼進 CLI argv。
+  - `CODEX_HOME` 寫成 systemd 環境設定（drop-in 的 `Environment=CODEX_HOME=/var/lib/llmgateway/credentials/codex-chatgpt-personal`），此目錄值是路徑而非秘密；`lgwd` 執行子行程時透過白名單環境變數傳入目錄路徑，**絕不**把 `auth.json` 內容讀入 HTTP 回應或拼進 CLI argv。
 
 ### 3.3 本人放置、輪替與撤銷逐步驟
 
 1. **初次放置憑證 `[本人單次授權]`**：
    - API Key / `setup-token`：透過私有鍵庫（`keys.env.enc`）新增對應鍵值後於 Gateway 主機執行金鑰同步，或直接以 `root` 寫入 `/etc/llmgateway/cred-store/<slot>`（`chmod 0600`）並設定 systemd drop-in。
-   - 若啟用 `codex`（`chatgpt-personal`）：在 Gateway 主機以 `llmgw` 帳號（`CODEX_HOME` 由上述 systemd 環境設定提供）執行 `codex login` 親自完成一次性登入（**切勿從 worker 複製 `auth.json`**），確認目錄權限 `0700`。
+   - 若啟用 `codex`（`chatgpt-personal`）：**[本人單次授權]** 在 Gateway 主機先以 `sudo install -d -o llmgw -g llmgw -m 0700 /var/lib/llmgateway/credentials/codex-chatgpt-personal` 建目錄，再以 `sudo -u llmgw env CODEX_HOME=/var/lib/llmgateway/credentials/codex-chatgpt-personal codex login` 親自登入；此路徑須與服務的 `CODEX_HOME` 一致。驗證僅檢查 `sudo -u llmgw test -s /var/lib/llmgateway/credentials/codex-chatgpt-personal/auth.json` 的結果（存在且非空），不讀取或回顯憑證。建議不從 worker 複製 `auth.json`。
    - 設定訂閱 Map 並執行驗證（如 `llmgwctl check` 與實機單次探測檢查 `[本人單次授權]`）。
 2. **輪替（Rotation）`[本人單次授權]`**：
    - 更新 `keys.env`（原子替換後 `KeyStore.reload()` 自動生效）或更新 `/etc/llmgateway/cred-store/<slot>` 後 `systemctl restart llmgateway.service`；對 `setup-token` 建議於到期前（< 1 年）重新執行 `claude setup-token` 替換。
@@ -185,6 +185,8 @@
 
 ### 4.4 `pipe_statuses` 與保守 `availability_status` 判定規則
 
+Go 的 `PIPE_TABLE` 新增來源 `opencode-go-api-usage`，三個 pipe ID 為 `rolling`、`weekly`、`monthly`，皆 `models=["*"]`、`models_except=[]`；內部窗口鍵同 ID，須擴充 `FetchResult`／組裝以保留第三窗，既有 `/v1/usage` 12 鍵不變。官方 [docs/go](https://opencode.ai/docs/go/) 定義 `percent` 為已用量（0–100 整數），各窗 `remaining_percent = 100 - percent`，`resetsAt` 映射 `resets_at`；缺窗為 `unobserved`。三窗均約束同一訂閱，桶 scope 為 `subscription`、非 `multi_pipe`；任一已觀測窗歸零即 `exhausted`，否則缺窗回 `unknown (partial_windows)`。
+
 1. **`pipe_statuses` 獨立計算**：
    - `usage.source` 不在 `PIPE_TABLE` → `{}`。
    - `usage.status != "ok"` 或 `usage.stale == True` → `PIPE_TABLE[source]` 全部應有管線皆標 `"unobserved"`。
@@ -217,13 +219,13 @@
 
 ## 5. 與 `resolve` 及 `#390` 的邊界、安全邊界與部署順序
 
-- **不改變 `resolve`**：`GET /v1/availability` 與 `llmgwctl availability` 為純唯讀端點，不影響 `GET /v1/resolve` 與既有端點。
+- **`resolve` 分工**：#389 本身不改 resolve；#390 的 resolve 改動是唯一動 resolve 的 change；#389 抓取器是 #390 AvailabilitySource 的資料來源（寫同一份記憶體用量快取／SQLite 冷卻表）。`GET /v1/availability` 與 `llmgwctl availability` 為純唯讀。
 - **`#390` 邊界**：`GET /v1/availability` 只提供訂閱／管線／桶層級客觀事實，不提供模型鏈格（`RoleSlot` 的 `model`、`effort`、`tier`、`family`）。`#390` 自行讀輪換表並結合 `/v1/availability` 決定切換。
 - **升級與退版順序**：先升級 `lgwd`（DB additive 遷移 → Fetcher/Adapter → Service → HTTP `"availability"` op），再安裝含 `"availability"` op 的新版認證名冊與 `client`/`llmgwctl`；退版前必須先安裝移除 `"availability"` 且更高世代的名冊再降級 `lgwd`。
 
 ---
 
-## 6. 契約清單（`C-1`～`C-18`，含拒絕條件）
+## 6. 契約清單（`C-1`～`C-19`，含拒絕條件）
 
 | 編號 | 契約描述 | 可驗測試描述（正向、拒絕與邊界條件） |
 |---|---|---|
@@ -244,7 +246,8 @@
 | `C-15` | `llmgwctl availability` CLI 輸出與結束碼 | 表格與 `--json` 正常回 `0`；參數錯誤回 `2`；連線／401／404 回 `1`。 |
 | `C-16` | 訂閱 Map 驗證與路徑安全（拒絕條件） | 正向：`env_key`／`systemd_cred`／`dir` 合法映射正確解析並傳入 `CredentialMaterial`（`repr` 不含值）。拒絕：含 `..` 路徑穿越、指向不在允許前綴的任意路徑、或指向不存在憑證檔時，啟動或重載拒絕載入該筆（該管標 `no_key` 或啟動檢查失敗），絕不讀取越權檔案。 |
 | `C-17` | `OllamaUsageAdapter` 新方案月 USD 額度解析 | 正向：含 `included.balance_usd`、`allowance_usd`、`period.until` 時，正確計算剩餘百分比並保留 `purchased.balance_usd` 判斷；舊版 `session`/`weekly` 格式維持相容。負例：`allowance_usd <= 0`、負數、非有限 float 或型別錯誤回 `parse_error`，不推測 100%。 |
-| `C-18` | `CodexUsageAdapter` 與 `OpenCodeGoUsageAdapter` 隔離契約 | 正向（mock 子行程／HTTP）：`codex app-server` `account/rateLimits/read` 正確解析 `primary`/`secondary`；`/inference/go/v1/usage` 正確解析 `rolling`／`weekly`／`monthly` 的 `percent` 與 `resetsAt`。負例：子行程逾時／非 0 退出／`auth.json` 過期（refresh token error）或端點 403/404 時，回傳固定 `upstream_error`／`timeout`／`parse_error` 並啟動退避，不印出任何 `auth.json` 或 token 內容。 |
+| `C-18` | `OpenCodeGoUsageAdapter` 契約 | mock HTTP：rolling/weekly/monthly 的已用百分比 30/40/50 映射剩餘 70/60/50、reset 時間保留，狀態 `available`；任一窗 100 → `exhausted`；缺窗且其他窗未耗盡 → `unobserved`、`unknown (partial_windows)`。未部署或缺 key → `unknown (no_key)`；403/404 → 固定 `upstream_error` 並退避，不輸出上游內容或 key。 |
+| `C-19` | 選配 `CodexUsageAdapter` 契約（僅啟用時） | mock 子行程：`account/rateLimits/read` 解析 `primary`/`secondary`（欄位待實測）；逾時、非 0 退出或憑證過期回固定失敗碼並退避，不輸出 `auth.json` 或 token。未啟用時維持 `not_applicable`，不阻擋 Go 驗收。 |
 
 ---
 
