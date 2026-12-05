@@ -92,6 +92,17 @@ def _covered(patterns: tuple[str, ...], model: str) -> bool:
     return any(fnmatch.fnmatchcase(model, pattern) for pattern in patterns)
 
 
+def _recovery_fields(until: str | None, relaxed: list[str]) -> dict:
+    """409 的加性恢復欄位：``available_again_at`` 與頂層 ``until`` 同值；``until_if_unexcluded``
+    只在有放寬後的時刻時給。沒有 ``until`` 時兩者都省略（頂層 ``until`` 由呼叫端照舊給）。"""
+    if until is None:
+        return {}
+    fields = {'available_again_at': until}
+    if relaxed:
+        fields['until_if_unexcluded'] = min(relaxed)
+    return fields
+
+
 def _stricter_privacy(left: str, right: str) -> str:
     """兩個隱私等級取較嚴者（public < general < real；spec role-allocation）。"""
     return left if PRIVACY_LEVELS.index(left) >= PRIVACY_LEVELS.index(right) else right
@@ -420,11 +431,18 @@ class RegistryService:
         if selected is None:
             cooling = [x for x in skipped if x['reason'] in ('subscription_cooling', 'model_cooling', 'usage_exhausted')]
             excluded = [x for x in skipped if x['reason'] in ('short_only', 'excluded', 'excluded_family') and x['until']]
+            # 放寬 exclude／exclude_family 後最早有格的時刻：冷卻類格，加上被排除、本身在冷卻且已部署的格
+            # （excluded 格的 until 已含冷卻／耗盡時刻；未部署的格放寬後仍不會被選）
+            relaxed = [x['until'] for x in skipped if x['until'] and (
+                x['reason'] in ('subscription_cooling', 'model_cooling', 'usage_exhausted')
+                or (x['reason'] in ('excluded', 'excluded_family') and self._deployed(x['subscription'])))]
             if cooling:
-                raise ApiError(409, 'cooling', until=min(x['until'] for x in cooling), skipped=skipped)
+                raise ApiError(409, 'cooling', until=min(x['until'] for x in cooling), skipped=skipped,
+                               **_recovery_fields(min(x['until'] for x in cooling), relaxed))
             if any(x['reason'] == 'not_deployed' for x in skipped):
                 raise ApiError(409, 'not_deployed', skipped=skipped)
-            raise ApiError(409, 'no_candidate', until=min((x['until'] for x in excluded), default=None), skipped=skipped)
+            until = min((x['until'] for x in excluded), default=None)
+            raise ApiError(409, 'no_candidate', until=until, skipped=skipped, **_recovery_fields(until, relaxed))
         n, slot, sub, cd, mcds, usage = selected
         if authz is not None:
             authz(slot.agent)
