@@ -64,7 +64,8 @@
   已判不合時，那一筆事件已由 ``apply`` 記過，``verdict`` 維持 ``None`` 照舊處理，
   不再於號誌外驗章、也不記第二筆事件（#262 中-1）。warn／enforce 的 gate 沒有
   ``.authenticate`` 在建立伺服器時就是 ``ValueError``（中-2）。``/healthz`` 不呼叫 gate。
-  429 加 ``Retry-After``；enforce 的 401 body 對所有 reason 逐 byte 相同、不加
+  429 加 ``Retry-After``；409 且 body 有 ``until`` 也加（秒＝ceil(until−now)，下限 1、上限
+  30 天，用注入的 ``clock``）；enforce 的 401 body 對所有 reason 逐 byte 相同、不加
   ``WWW-Authenticate``。off 只在建立伺服器時記一行 ``auth mode=off``（C-607）。
 - 授權（#222 D3a；C-901～C-909）：驗章與 ``accept`` 之後、``apply`` 與業務之前，五條
   業務路由都先呼叫 ``lgwd.auth_authz.authorize``。權限只讀 PASS ``Verdict`` 帶的
@@ -87,6 +88,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -95,12 +97,16 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from . import auth as auth_mod
 from . import framing, rolequery
 from .auth_authz import authorize, authorize_role_slot
+from .clock import Clock, SystemClock, from_rfc3339
 from .errors import ApiError, bad_request, body_too_large, not_found
 
 _LOG = logging.getLogger("lgwd.http")
 
 # body 上限：超過直接 413，不讀 body。
 _MAX_BODY_BYTES = framing.MAX_BODY_BYTES
+
+# 409 的 Retry-After 上限：30 天（秒）。
+_RETRY_AFTER_MAX_SECONDS = 30 * 24 * 3600
 
 # 預驗章 framing 的固定值（design「預驗章請求框架」；不開旗標）。
 _FRAMING_PERMITS = 32          # 讀 body＋驗章階段的並發上限（C-106）
@@ -276,14 +282,15 @@ def _route_params(route, query: str):
         return {}, exc
 
 
-def _api_handler(service, mode: str, semaphore, gate=None, auth_log=None):
+def _api_handler(service, mode: str, semaphore, gate=None, auth_log=None, clock: Clock | None = None):
     """依 service 產生 handler 類別（service 是 RegistryService 或測試替身）。
 
     ``mode`` 是預驗章 framing 的模式（off／warn／enforce；C-101），``semaphore``
     是讀 body＋驗章的並發上限（C-106），``gate`` 是有 ``.authenticate`` 的認證 gate
     （warn／enforce 必備，off 為 ``None``；中-2），``auth_log`` 是 ``AuthLog``
-    （C-607 的聚合）。
+    （C-607 的聚合），``clock`` 算 409 的 ``Retry-After``（``None`` 用系統時鐘）。
     """
+    clock = clock or SystemClock()
 
     class ApiHandler(BaseHTTPRequestHandler):
         _framing_mode = mode
@@ -569,7 +576,7 @@ def _api_handler(service, mode: str, semaphore, gate=None, auth_log=None):
                 return
             except ApiError as exc:
                 _LOG.info("%s %s -> %s", method, path, exc.status)
-                _send_json(self, exc.status, exc.body())
+                _send_json(self, exc.status, exc.body(), headers=_retry_after_headers(exc, clock.now()))
                 return
             except Exception as exc:  # 未預期錯誤：一律泛化 500，只記例外種類
                 _LOG.info("%s %s -> %s", method, path, 500)
@@ -587,8 +594,23 @@ def _api_handler(service, mode: str, semaphore, gate=None, auth_log=None):
     return ApiHandler
 
 
+def _retry_after_headers(exc: ApiError, now) -> tuple:
+    """409 且 body 有 ``until`` 時的 ``Retry-After``（秒＝ceil(until − now)，下限 1，上限 30 天）。
+
+    其他情況不加標頭（回 ``()``）；``until`` 無法解析時也不加（不丟例外）。``now`` 來自注入的時鐘，測試可固定。
+    """
+    until = exc.extra.get("until") if exc.status == 409 else None
+    if until is None:
+        return ()
+    try:
+        seconds = math.ceil((from_rfc3339(until) - now).total_seconds())
+    except ValueError:
+        return ()
+    return (("Retry-After", str(min(max(seconds, 1), _RETRY_AFTER_MAX_SECONDS))),)
+
+
 def make_api_server(service, host: str, port: int, *, gate=None,
-                    auth_log=None) -> ThreadingHTTPServer:
+                    auth_log=None, clock: Clock | None = None) -> ThreadingHTTPServer:
     """建 /v1/* 的 API 伺服器（尚未 serve_forever）。
 
     ``gate`` 是 ``off``／``warn``／``enforce`` 的物件（讀 ``.mode``）；``None`` 等於
@@ -610,7 +632,7 @@ def make_api_server(service, host: str, port: int, *, gate=None,
     if mode == "off":
         _LOG.info("auth mode=off")
     server = ThreadingHTTPServer(
-        (host, port), _api_handler(service, mode, semaphore, gate, auth_log))
+        (host, port), _api_handler(service, mode, semaphore, gate, auth_log, clock))
     server.daemon_threads = True  # 測試結束不卡住
     server.framing_semaphore = semaphore
     server.auth_log = auth_log

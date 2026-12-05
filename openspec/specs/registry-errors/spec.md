@@ -88,6 +88,26 @@ body 超過 1 MB MUST 回 413 `body_too_large`；伺服器內部非預期錯誤 
 - **WHEN** 伺服器發生非預期的內部錯誤
 - **THEN** 回 500 `internal`，回覆不帶細節
 
+### Requirement: 409 恢復時刻欄位（加性，#408）
+resolve 的 409（`cooling`、`no_candidate`）MAY 帶加性欄位，舊客戶端忽略：
+- `available_again_at`：與頂層 `until` 同值；頂層 `until` 為 null（或省略）時 MUST 省略。
+- `until_if_unexcluded`：放寬 `exclude`／`exclude_family` 後最早有格的時刻（RFC 3339 UTC）。算法：冷卻類 skipped 格（`subscription_cooling`／`model_cooling`／`usage_exhausted`），加上被 `exclude`／`exclude_family` 排除、本身在冷卻且已部署的格的 `until`，取最小；沒有任何此類格時 MUST 省略。
+- 409 且 body 有 `until` 時 MUST 加 `Retry-After` 標頭：秒＝ceil(until − 伺服器時鐘)，下限 1、上限 30 天；沒有 `until` 時 MUST NOT 加；`until` 無法解析時 MUST NOT 加標頭，也 MUST NOT 丟例外。
+- `until_if_unexcluded ≤ until` 只在 `cooling` 分支保證（那時 `until` 是冷卻類格的最小值，而 `until_if_unexcluded` 只會更早或相等）。`no_candidate` 分支兩者各自獨立：`until` 取 excluded（含 `short_only`）的最小值，`until_if_unexcluded` 只看放寬 `exclude`／`exclude_family` 後的格（不放寬 `short_only`），因此 `until_if_unexcluded > until` 是合法結果。
+- 不回顯 `exclude`／`exclude_family` 清單；不改既有欄位與 reason。
+
+#### Scenario: 排除的格在冷卻、其他格冷卻更晚
+- **WHEN** `exclude_family` 排除的格在冷卻至 T1，其餘格冷卻至 T2 且 T2 > T1
+- **THEN** 回 409 `cooling`，`until` 與 `available_again_at` 為 T2，`until_if_unexcluded` 為 T1，`Retry-After` 依 T2 計算
+
+#### Scenario: 排除的格沒有冷卻
+- **WHEN** 被排除的格沒有冷卻（`until` 為 null）
+- **THEN** `until_if_unexcluded` 不受它影響（只看冷卻類格）
+
+#### Scenario: 沒有任何冷卻
+- **WHEN** 排除後沒有候選，且所有格都沒有冷卻
+- **THEN** 回 409 `no_candidate`，`available_again_at` 與 `until_if_unexcluded` 省略，不加 `Retry-After`
+
 ### Requirement: 不回 409 cooling
 新 Gateway MUST NOT 回 409 `cooling`：冷卻不是錯誤（見 `resolve`「resolve 的選把規則」），錯誤回覆也不再有 `until`。
 

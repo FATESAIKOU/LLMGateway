@@ -853,3 +853,153 @@ def test_authorize_role_slot_reasons():
     assert authorize_role_slot(entry, 'impl', 'codex') == 'forbidden_agent'
     assert authorize_role_slot(entry, 'qa', 'opencode') == 'forbidden_role'
     assert authorize_role_slot(PrincipalEntry(frozenset({'resolve'}), ('opencode',), {'qa': ('opencode',)}), 'impl', 'opencode') == 'forbidden_role'
+
+# --- #408：409 的恢復時刻欄位（until_if_unexcluded／available_again_at）與 Retry-After（假時鐘）---
+
+_RECOVERY_KEYS = {'error', 'until', 'available_again_at', 'until_if_unexcluded', 'skipped'}
+
+def _impl_slots(service):
+    return service._roles_provider().roles['impl']
+
+def _cool(service, slots, until):
+    for s in slots:
+        service.register_cooldown(s.subscription, {'until': until, 'model': s.model})
+
+def _family_split(slots):
+    family = slots[0].family
+    assert family
+    return [s for s in slots if s.family == family], [s for s in slots if s.family != family]
+
+def test_408_cooling_without_exclusion_sets_both_fields_to_until(service):
+    _cool(service, _impl_slots(service), '2026-10-11T01:00:00Z')
+    with pytest.raises(ApiError) as exc:
+        service.resolve_role(_resolve_query('role=impl&task_length=short&data=public'))
+    extra = exc.value.extra
+    assert exc.value.code == 'cooling'
+    assert extra['until'] == extra['available_again_at'] == extra['until_if_unexcluded'] == '2026-10-11T01:00:00Z'
+
+def test_408_excluded_family_cooling_earlier_gives_smaller_until_if_unexcluded(service):
+    fam, rest = _family_split(_impl_slots(service))
+    assert rest
+    _cool(service, fam, '2026-10-11T01:00:00Z')
+    _cool(service, rest, '2026-10-11T02:00:00Z')
+    family = fam[0].family
+    with pytest.raises(ApiError) as exc:
+        service.resolve_role(_resolve_query(f'role=impl&task_length=short&data=public&exclude_family={family}'))
+    extra = exc.value.extra
+    assert exc.value.code == 'cooling'
+    assert extra['until'] == extra['available_again_at'] == '2026-10-11T02:00:00Z'
+    assert extra['until_if_unexcluded'] == '2026-10-11T01:00:00Z'
+    assert extra['until_if_unexcluded'] <= extra['until']
+
+def test_408_excluded_family_without_cooldown_does_not_change_until_if_unexcluded(service):
+    fam, rest = _family_split(_impl_slots(service))
+    _cool(service, rest, '2026-10-11T02:00:00Z')
+    family = fam[0].family
+    with pytest.raises(ApiError) as exc:
+        service.resolve_role(_resolve_query(f'role=impl&task_length=short&data=public&exclude_family={family}'))
+    extra = exc.value.extra
+    assert exc.value.code == 'cooling'
+    assert extra['until_if_unexcluded'] == extra['until'] == '2026-10-11T02:00:00Z'
+
+def test_408_cooling_branch_excluded_undeployed_does_not_count_in_until_if_unexcluded(service):
+    from unittest.mock import patch
+    slots = _impl_slots(service)
+    excluded = [s for s in slots if s.subscription == 'opencode-zen']
+    rest = [s for s in slots if s.subscription != 'opencode-zen']
+    assert excluded and rest
+    _cool(service, excluded, '2026-10-11T01:00:00Z')
+    _cool(service, rest, '2026-10-11T02:00:00Z')
+    with patch.object(service._keys, 'deployed', side_effect=lambda sub: sub != 'opencode-zen'):
+        with pytest.raises(ApiError) as exc:
+            service.resolve_role(_resolve_query('role=impl&task_length=short&data=public&exclude=opencode-zen'))
+    extra = exc.value.extra
+    assert exc.value.code == 'cooling'
+    assert extra['until'] == extra['available_again_at'] == '2026-10-11T02:00:00Z'
+    # 被排除的格未部署：放寬後仍不會被選，不計入 until_if_unexcluded（若拿掉 _deployed 條件，這裡會變成 01:00 而轉紅）
+    assert extra['until_if_unexcluded'] == '2026-10-11T02:00:00Z'
+    assert extra['until_if_unexcluded'] <= extra['until']
+
+def test_408_no_candidate_short_only_vs_excluded(service):
+    slots = _impl_slots(service)
+    short_only = next(s for s in slots if s.short_only and s.subscription == 'opencode-zen')
+    deployed_excluded = next(s for s in slots if s.subscription == 'opencode-zen' and not s.short_only)
+    assert short_only.model != deployed_excluded.model
+    _cool(service, [short_only], '2026-10-11T01:00:00Z')
+    _cool(service, [deployed_excluded], '2026-10-11T02:00:00Z')
+    # task_length=long：short_only 格以 short_only 排除，其餘格以 exclude 排除，沒有任何候選 → no_candidate
+    exclude = 'opencode-zen,antigravity-claude-oss,chatgpt-personal,ollama-cloud,claude-personal'
+    with pytest.raises(ApiError) as exc:
+        service.resolve_role(_resolve_query(f'role=impl&task_length=long&data=public&exclude={exclude}'))
+    extra = exc.value.extra
+    assert exc.value.code == 'no_candidate'
+    # 預期（不是 bug）：no_candidate 分支的 until 取 excluded（含 short_only）的最小值，
+    # 但 until_if_unexcluded 只看放寬 exclude 後的格（不放寬 short_only），所以 until_if_unexcluded > until 是合法的
+    assert extra['until'] == extra['available_again_at'] == '2026-10-11T01:00:00Z'
+    assert extra['until_if_unexcluded'] == '2026-10-11T02:00:00Z'
+
+def test_408_no_candidate_without_any_cooldown_omits_new_fields(service):
+    families = sorted({s.family for s in _impl_slots(service)})
+    with pytest.raises(ApiError) as exc:
+        service.resolve_role(_resolve_query(f'role=impl&task_length=short&data=public&exclude_family={",".join(families)}'))
+    extra = exc.value.extra
+    assert exc.value.code == 'no_candidate'
+    assert extra.get('until') is None
+    assert 'available_again_at' not in extra
+    assert 'until_if_unexcluded' not in extra
+
+def test_408_recovery_fields_do_not_echo_exclude(service):
+    _cool(service, _impl_slots(service), '2026-10-11T01:00:00Z')
+    with pytest.raises(ApiError) as exc:
+        service.resolve_role(_resolve_query('role=impl&task_length=short&data=public&exclude=opencode-zen'))
+    assert set(exc.value.body()) <= _RECOVERY_KEYS
+
+def test_408_retry_after_value_floor_and_ceiling():
+    from lgwd.clock import from_rfc3339
+    from lgwd.http import _retry_after_headers
+    now = from_rfc3339('2026-10-11T00:00:00Z')
+    assert _retry_after_headers(ApiError(409, 'cooling', until='2026-10-11T00:01:30Z'), now) == (('Retry-After', '90'),)
+    assert _retry_after_headers(ApiError(409, 'cooling', until='2026-10-11T00:00:00Z'), now) == (('Retry-After', '1'),)
+    assert _retry_after_headers(ApiError(409, 'cooling', until='2030-01-01T00:00:00Z'), now) == (('Retry-After', str(30 * 24 * 3600)),)
+    assert _retry_after_headers(ApiError(409, 'no_candidate', until=None), now) == ()
+    assert _retry_after_headers(ApiError(409, 'not_deployed'), now) == ()
+    assert _retry_after_headers(ApiError(503, 'auth_unavailable', until='2026-10-11T00:01:30Z'), now) == ()
+
+def test_408_retry_after_bad_until_adds_no_header_and_raises_nothing():
+    from lgwd.clock import from_rfc3339
+    from lgwd.http import _retry_after_headers
+    now = from_rfc3339('2026-10-11T00:00:00Z')
+    assert _retry_after_headers(ApiError(409, 'cooling', until='not-a-time'), now) == ()
+
+@pytest.mark.parametrize('clock_at,expected', [('2026-10-11T00:00:00Z', '90'), ('2026-10-11T00:01:29Z', '1')])
+def test_408_http_409_retry_after_follows_injected_clock(service, clock_at, expected):
+    import threading
+    from lgwd.clock import from_rfc3339
+    from lgwd.http import make_api_server
+    from tests.test_http_framing import req, exchange, parse_response
+    _cool(service, _impl_slots(service), '2026-10-11T00:01:30Z')
+    service._clock.set(from_rfc3339(clock_at))
+    server = make_api_server(service, '127.0.0.1', 0, clock=service._clock)
+    thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}); thread.start()
+    try:
+        status, body, headers = parse_response(exchange(server.server_address[1], req('GET', '/v1/resolve?role=impl&task_length=short&data=public')))
+        payload = json.loads(body)
+        assert status == 409 and payload['error'] == 'cooling'
+        assert headers['retry-after'] == expected
+        assert payload['available_again_at'] == '2026-10-11T00:01:30Z'
+    finally:
+        server.shutdown(); server.server_close(); thread.join()
+
+def test_408_http_no_candidate_without_until_has_no_retry_after(service):
+    import threading
+    from lgwd.http import make_api_server
+    from tests.test_http_framing import req, exchange, parse_response
+    families = ','.join(sorted({s.family for s in _impl_slots(service)}))
+    server = make_api_server(service, '127.0.0.1', 0, clock=service._clock)
+    thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}); thread.start()
+    try:
+        status, body, headers = parse_response(exchange(server.server_address[1], req('GET', f'/v1/resolve?role=impl&task_length=short&data=public&exclude_family={families}')))
+        assert status == 409 and json.loads(body)['error'] == 'no_candidate'
+        assert 'retry-after' not in headers
+    finally:
+        server.shutdown(); server.server_close(); thread.join()
