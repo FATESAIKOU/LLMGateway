@@ -213,6 +213,22 @@ def _step_group(layout, report) -> bool:
     return True
 
 
+def availability_preflight(layout, report) -> bool:
+    """Check the service account and socket group before installing units."""
+    if layout.prefix:
+        return True
+    try:
+        group = grp.getgrnam("llmgw-avail")
+        pwd.getpwnam("llmgw-checker")
+        user = pwd.getpwnam("llmgw")
+        if user.pw_gid != group.gr_gid and "llmgw" not in group.gr_mem:
+            raise KeyError("membership")
+    except KeyError:
+        report.fail("availability-preflight", "請先依主機步驟 1 建立 llmgw-avail 群組及 llmgw-checker 帳號，並將 llmgw 加入 llmgw-avail")
+        return False
+    return True
+
+
 def _step_dirs(layout, report) -> bool:
     ssh_dir = os.path.join(layout.service_home, ".ssh")
     dirs = (layout.opt_dir, layout.etc_dir, layout.state_dir, layout.unit_dir,
@@ -482,6 +498,8 @@ def run(layout, *, tag: str, repo: str | None = None, report: Report | None = No
         return report.exit_code(todo_ok=True)
 
     if not _step_account(layout, report):
+        return report.exit_code(todo_ok=True)
+    if not availability_preflight(layout, report):
         return report.exit_code(todo_ok=True)
     if not _step_dirs(layout, report):
         return report.exit_code(todo_ok=True)

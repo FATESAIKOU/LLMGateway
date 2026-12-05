@@ -22,6 +22,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, replace as _dc_replace
+from . import availability_socket
 from .auth import AuthConfig, StartupRefused, open_runtime
 from .clock import Clock, SystemClock
 from .http import make_api_server
@@ -75,6 +76,7 @@ class Config:
     keysync_timeout: float = DEFAULT_KEYSYNC_TIMEOUT
     # Claude 取用量子行程的固定工作目錄（部署時事先 trust；#60）。None＝沒設定→取用量回 unknown。
     usage_claude_cwd: str | None = None
+    availability_socket_path: str = availability_socket.PATH
     auth: AuthConfig = AuthConfig()
 
 
@@ -110,6 +112,7 @@ def load_config(argv: list[str] | None = None, env=None) -> Config:
         return value if value not in (None, "") else None
 
     parser = argparse.ArgumentParser(prog="lgwd")
+    parser.add_argument("--availability-socket", default=None)
     parser.add_argument("--db", default=None)
     parser.add_argument("--policy", default=None)
     parser.add_argument("--keys", default=None)
@@ -173,6 +176,7 @@ def load_config(argv: list[str] | None = None, env=None) -> Config:
         raise ValueError(f"bad auth config: {exc}") from exc
 
     return Config(
+        availability_socket_path=args.availability_socket or env_of("LGWD_AVAILABILITY_SOCKET") or availability_socket.PATH,
         auth=auth,
         db=args.db or env_of(ENV_DB) or DEFAULT_DB,
         policy_path=args.policy or env_of(ENV_POLICY) or DEFAULT_POLICY_PATH,
@@ -348,6 +352,7 @@ class Gateway:
         if self.rolesync is not None:
             self.rolesync.start()
         self.keysync = make_keysync(config)  # 關閉時是 None
+        self._availability_server = None
         self._thread: threading.Thread | None = None
 
     def _make_usage(self, policy, usage_deps: UsageDeps | None) -> UsageService:
@@ -385,6 +390,10 @@ class Gateway:
         return self.api_server.server_address
 
     def start(self) -> None:
+        try:
+            self._availability_server = availability_socket.start(self._service, self._config.availability_socket_path)
+        except (OSError, KeyError):
+            _LOG.warning("availability_socket_unavailable")
         thread = threading.Thread(
             target=self.api_server.serve_forever,
             kwargs={"poll_interval": 0.1}, daemon=True,
@@ -395,6 +404,16 @@ class Gateway:
             self.keysync.start()  # 啟動後先跑一次（在 30 秒內），之後照 interval
 
     def stop(self) -> None:
+        if self._availability_server is not None:
+            server, thread = self._availability_server
+            server.shutdown()
+            server.server_close()
+            thread.join()
+            try:
+                os.unlink(self._config.availability_socket_path)
+            except FileNotFoundError:
+                pass
+            self._availability_server = None
         if self.rolesync is not None:
             self.rolesync.stop()
         self._usage.stop()  # 先設已停止旗標並收掉取用量子行程，再停其他

@@ -12,6 +12,9 @@ Wants=network-online.target
 Type=exec
 User=llmgw
 Group=llmgw
+RuntimeDirectory=llmgateway
+RuntimeDirectoryMode=0711
+SupplementaryGroups=llmgw-avail
 WorkingDirectory=/opt/llmgateway/current
 # 路徑都用新版面（#35）：政策在當版目錄、key 與 db 在 state 目錄。
 # 埠從 /etc/llmgateway/llmgateway.env 的 LGW_API_PORT 來（systemd 的 ${…} 展開）；
