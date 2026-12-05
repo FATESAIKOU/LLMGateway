@@ -10,19 +10,19 @@
 
 每次 resolve 成功後呼叫 `opener(handle)`；handle 提供啟動所需資料，repr、str、序列化遮蔽憑證。opener 成功只回 `OpenResult(info: dict)`，info 僅可含呼叫者確認不含秘密的 JSON 值，禁止憑證、env、handle 或私人錯誤原文；這是呼叫者的信任邊界，函式庫無法自動判斷任意內容是否為秘密。結果的 selected 僅含 slot、subscription、model、agent，另含安全的 OpenResult、attempts、最後 skipped、until、error 和 `gateway_error`；`gateway_error` 為 Gateway 原始安全錯誤碼，無 Gateway 409 時為 None，不含回應原文或秘密；不含 handle。記錄只含識別資訊、分類碼、請求時間及登記狀態。
 
-失敗以 `OpenFailed(agent, text)` 表達，text 僅供分類；例外 args、str、repr 不得包含 text，logger 不記原文；處理時不得鏈接含秘密的例外或記錄 traceback locals。非 OpenFailed 的例外視為 unknown，不能讀取或記錄其訊息、traceback；不能讓它作為隱式 exception context 外洩。canary 檢查結果、例外 str/repr、格式化 traceback 與 log。opener 自身亦負責不記秘密。
+失敗以 `OpenFailed(agent, text)` 表達，text 僅供分類；例外 args、str、repr 不得包含 text，logger 不記原文；處理時不得鏈接含秘密的例外（raise 時使用 `from None`）或記錄 traceback locals。只捕捉 `Exception`，`BaseException`（如 `KeyboardInterrupt`、`SystemExit`）直接往外拋；非 OpenFailed 的 `Exception` 視為 unknown，不能讀取或記錄其訊息（str／args）或 traceback，結果僅保留例外類別名稱（不含 str），不能讓它作為隱式 exception context 外洩。canary 檢查結果、例外 str/repr、格式化 traceback 與 log。opener 自身亦負責不記秘密。
 
-迴圈：resolve → opener → 分類 → 有需要時盡力登記 → 將 subscription 加入本輪 exclude → resolve。開員成功即停止；409 原樣帶回其 until/skipped，頂層 error 為 exhausted_chain，並以結構化 `gateway_error` 保留原始 Gateway 錯誤碼（如 cooling、no_candidate、not_deployed）；400、401、403、404、503 為 policy_rejected，停止且不登記；傳輸失敗或其他非 409 的服務失敗為 unreachable，停止。達 max_attempts 返回 max_attempts；若服務仍回已試過的 subscription，返回 exhausted_chain 防止重複開員。attempt 數只計實際 opener 呼叫。until 僅轉送 Gateway 值，不自行保證有下一格。
+迴圈：resolve → opener → 分類 → 有需要時盡力登記 → 將 subscription 加入本輪 exclude → resolve。開員成功即停止；409 原樣帶回其 until/skipped，頂層 error 為 exhausted_chain，並以結構化 `gateway_error` 保留原始 Gateway 錯誤碼（如 no_candidate、not_deployed，以及舊版 Gateway 判讀保留的 cooling，見 `openspec/specs/registry-errors/spec.md:91-99`；新版冷卻情境改由 `skipped` 中的 `subscription_cooling` 驗證；註記 `lgwd/registry.py:377` 仍回 409 `cooling` 與主規格不符屬既有問題、不在本 change 修改，A-6 不得依賴它）；400、401、403、404 為 policy_rejected，停止且不登記；503、傳輸失敗或其他非 409 的服務失敗為 unreachable，停止。達 max_attempts 返回 max_attempts；若服務仍回已試過的 subscription，返回 exhausted_chain 防止重複開員。attempt 數只計實際 opener 呼叫。until 僅轉送 Gateway 值，不自行保證有下一格。
 
-本輪所有失敗（含 unknown、model scope）都排除整把 subscription：agy 一支模型限額會使同訂閱其他模型本輪也被排除。model scope 仍以 model 登記冷卻；下一次獨立 resolve 若 Gateway 已有該模型冷卻即可正確跳過該模型。登記失敗時沒有跨請求的這項緩解。
+本輪所有失敗（含 unknown、model scope）都排除整把 subscription：agy 一支模型限額會使同訂閱其他模型本輪也被排除。model scope 登記冷卻的 model 一律取 resolve 回傳的選中格 model（Gateway 原樣 id），不用 opener 或 caller 的值；若 scope=model 但選中格拿不到 model，則不登記冷卻、本輪仍排除整把並記錄。下一次獨立 resolve 若 Gateway 已有該模型冷卻即可正確跳過該模型。登記失敗時沒有跨請求的這項緩解。
 
 ## 分類、時間與節流
 
-`signals.py` 擴充 agy 額度規則與 `scope=subscription|model`，保留既有 agent 分類；明確單模型限額使用 model，其餘 exhausted 預設 subscription。transient 請求 model scope 的 now+120 秒；exhausted 使用解析重置時刻，無解析值時請求 now+1 小時；unknown/normal 不登記。所有請求期限截斷到 client 注入的 `now + max_ahead`（預設 24 小時）；過去或無效時刻不送登記。此值不是伺服器政策的保證：時鐘偏差、政策較小或舊版不支援都可能拒絕。400 `until_out_of_range`、其他 HTTP 拒絕、舊版不認 model 登記及傳輸失敗均不阻止本輪本地排除並繼續；不得降級成意外的整把登記。記錄失敗狀態但不含 response 原文。Gateway 同層只延長冷卻：120 秒是請求值，該層有效期限為既有與新值較晚者；整把冷卻另行生效，不能保證實際只冷卻 120 秒。
+`signals.py` 擴充 agy 額度規則與 `scope=subscription|model`，保留既有 agent 分類；明確單模型限額使用 model，其餘 exhausted 預設 subscription。transient 請求 model scope 的 now+120 秒；exhausted 使用解析重置時刻，無解析值、解析時刻落在過去或為無效字串時採同一路徑請求 now+1 小時；unknown/normal 不登記。所有請求期限截斷到 client 注入的 `now + max_ahead`（預設 24 小時）。此值不是伺服器政策的保證：時鐘偏差、政策較小或舊版不支援都可能拒絕。400 `until_out_of_range`、其他 HTTP 拒絕、舊版不認 model 登記及傳輸失敗均不阻止本輪本地排除並繼續；不得降級成意外的整把登記。記錄失敗狀態但不含 response 原文。Gateway 同層只延長冷卻：120 秒是請求值，該層有效期限為既有與新值較晚者；整把冷卻另行生效，不能保證實際只冷卻 120 秒。
 
 process 內節流 key 為 `(subscription, scope, model if scope == model else None)`，成功登記後才快取 `(until, cached_at)`；60 秒內 `new_until <= last_until + 30s` 才略過，否則重送；失敗不快取。不同 scope 不能互相節流，過期後重送以容許外部清除。併發實作須同步檢查與更新以避免風暴；節流是盡力而為，跨 process 不保證去重。
 
-#390 PR-1（分類 scope）先於 #389 5.1：在 `lgw/signals.py` 的 `Classification` 新增具預設值的 `scope`，由 `classify` 填入；保留既有建構方式與呼叫相容。`Signal` 是另一個型別，#390 PR-1 暫不修改；#389 5.1 後續在 `Signal` 新增具預設值的選填白名單 `signal`，不破壞既有建構。本 change 不給 `Client.cooldown` 加 signal 參數，也不傳 signal；後續 #389 可將 `agy_quota` 映射 `other_quota_signal`。
+在 `lgw/signals.py` 的 `Classification` 新增具預設值的 `scope`，由 `classify` 填入；保留既有建構方式與呼叫相容。`Signal` 是另一個型別，本 change 不修改 `Signal`，也不給 `Client.cooldown` 加 signal 參數（cooldown 登記 v1 不傳 signal）。#390 v1 與 #389（usage-query v3）無依存；#389 v3 輸出面日後可作為後續 change 的 `AvailabilitySource` 資料來源。
 
 ## MyPMO#634
 
@@ -44,6 +44,6 @@ process 內節流 key 為 `(subscription, scope, model if scope == model else No
 
 **M1．允許非授權 slot 的資料進 skipped 的安全界線未定。** spec:14-16「第 1 格記進 `skipped`（不洩漏權限細節）」但現行記錄含 subscription、model、slot（`registry.py:363`），`forbidden` 本身也暴露權限結果；需定義授權前可否向 caller 回傳這些值，及 403 audit／警告模式行為，測 mixed forbidden 與 success。
 
-**M4．#389 資料流與跨分支依存仍未落實。** design:123「#389 抓取器…寫入同一份快取／冷卻表」；#389 design:202-214 的受控冷卻是 POST 補齊，抓取器使用 usage 快取，未規定自動寫冷卻表；#389 design:220-221 又說 #390 自行讀 `/v1/availability`，與本版 Gateway 內部讀取不同。須兩側同步誰寫什麼、bucket 到 model 的映射與有限責任，避免誤認已達成；#389 tasks 5.1 未宣告先後，應轉作者補。
+**M4．#389 資料流與跨分支依存已脫鉤，後續接入仍須另行設計。** #389 v3（`usage-query`）已改為獨立 checker 行程寫入 `availability_snapshots` 並提供唯讀 `GET /v1/availability`（#389 v3 design 已明寫「#390 v1 不消費此端點」），#390 v1 與 #389 無依存。若後續 change 要將 #389 v3 輸出面作為 `AvailabilitySource` 資料來源並接入 `resolve`，仍須明確指定內部讀取來源、誰寫 usage cache／誰能 POST cooldown、bucket 到 model 的映射與責任邊界。
 
-與 #389 對接須明確指定誰寫 usage cache、誰能 POST cooldown、bucket→model 的映射與責任邊界；現有證據不足以宣稱抓取器自動寫冷卻表。後續需同步 #389 的唯讀 availability 與 resolve 內部來源設計。上面的 H1／H2 需加入授權回呼、混合原因與 skipped/until 逐字測試表；H3 需處理正式 resolve 規格、parser、升級順序；H4 需處理政策上限與降級。
+與 #389 v3 對接須於後續 change 明確指定上述邊界與內部來源設計。上面的 H1／H2 需加入授權回呼、混合原因與 skipped/until 逐字測試表；H3 需處理正式 resolve 規格、parser、升級順序；H4 需處理政策上限與降級。
