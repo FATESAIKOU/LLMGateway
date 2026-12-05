@@ -306,7 +306,7 @@ class DeployDocConsistencyTests(unittest.TestCase):
         self.assertEqual(worker.resolve_agents, tuple(AGENTS))
         self.assertEqual(dict(worker.roles), all_roles)
         admin = registry.principals["local-admin"]
-        self.assertEqual(admin.ops, frozenset({"list", "usage", "roles"}))
+        self.assertEqual(admin.ops, frozenset({"list", "usage", "availability", "roles"}))
         self.assertEqual(admin.resolve_agents, ())
         self.assertEqual(dict(admin.roles), all_roles)
 
@@ -451,8 +451,8 @@ class IoPrerequisiteTests(unittest.TestCase):
             ("lgwd/auth.py", 755): "return unavailable(REASON_STORE_UNAVAILABLE)",
             ("lgwd/http.py", 106): "_FRAMING_PERMITS = 32",
             ("lgwd/http.py", 107): "_PERMIT_WAIT_SECONDS = 1.0",
-            ("lgwd/http.py", 416): "self._framing_sem.acquire(timeout=_PERMIT_WAIT_SECONDS)",
-            ("lgwd/http.py", 420): "REASON_BUSY",
+            ("lgwd/http.py", 419): "self._framing_sem.acquire(timeout=_PERMIT_WAIT_SECONDS)",
+            ("lgwd/http.py", 423): "REASON_BUSY",
             ("lgwd/sshsig.py", 84): "DEFAULT_CONCURRENCY = 16",
         }
         for (path, line), keyword in expected.items():

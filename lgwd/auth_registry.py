@@ -52,7 +52,7 @@ SCHEMA_VERSION = 1
 ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
 
 #: principal 的 `ops` 允許值（design；C-203）。
-OPS = ("list", "usage", "roles", "resolve", "cooldown")
+OPS = ("list", "usage", "availability", "roles", "resolve", "cooldown")
 
 # 錯誤分類（C-405 的介面白名單用同一組字串；這裡只用其中屬於本模組的幾個）。
 KIND_PARSE_ERROR = "parse_error"

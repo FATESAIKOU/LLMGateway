@@ -73,6 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("sync", help="手動跑一次 key 拉取（等同 key-sync）")
 
+    sub.add_parser("availability", help="查看各訂閱的可用性快照")
     p_usage = sub.add_parser("usage", help="看各訂閱的額度與冷卻（可依角色列候選）")
     # help 不寫死角色／agent 清單（政策檔改動就過時）；列舉的來源留給政策檔與端點。
     p_usage.add_argument("--role", default=None,
@@ -248,6 +249,8 @@ def main(argv=None, env=None) -> int:
         return upgrade.rollback(layout, report=report)
     if args.command == "sync":
         return sync.run(layout, report=report)
+    if args.command == "availability":
+        return usage.run_availability(layout)
     if args.command == "usage":
         return usage.run(layout, role=args.role, agent=args.agent, data=args.data)
     if args.command == "cooldown-clear":

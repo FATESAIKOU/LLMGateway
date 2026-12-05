@@ -137,6 +137,53 @@ class RegistryService:
         self._store.close()
 
     # --- 介面 ---
+    def availability(self) -> dict:
+        """Read snapshots only; never initiate an upstream check."""
+        now = self._clock.now()
+        items = []
+        with self._store.txn() as cur:
+            for sub in self._policy.in_priority_order():
+                name = sub.name
+                zen = name == "opencode-zen"
+                source = "manual" if zen else ("api" if name in ("ollama-cloud", "opencode-go", "openrouter") else "probe")
+                row = cur.execute("SELECT * FROM availability_snapshots WHERE subscription = ?", (name,)).fetchone()
+                item = {"id": name, "available": False, "checked_at": None, "source": source, "reason": "not_checked"}
+                if row is not None:
+                    item.update(available=bool(row["available"]), checked_at=row["checked_at"], source=row["source"])
+                    if row["reason"] is None:
+                        item.pop("reason")
+                    else:
+                        item["reason"] = row["reason"] if row["reason"] in {
+                            "not_checked", "disabled", "stale", "auth", "network",
+                            "timeout", "parse", "rate_limit", "upstream_error", "unknown",
+                        } else "unknown"
+                    if not zen:
+                        try:
+                            checked = from_rfc3339(row["checked_at"])
+                            if not now - _dt.timedelta(seconds=3600) <= checked <= now + _dt.timedelta(seconds=60):
+                                item.update(available=False, reason="stale")
+                        except (ValueError, TypeError, AttributeError):
+                            item.update(available=False, reason="stale")
+                if not sub.availability_enabled:
+                    item.update(available=False, reason="disabled")
+                if not zen:
+                    times = []
+                    if row is not None and row["cooldown_until"]:
+                        try:
+                            snapshot_until = from_rfc3339(row["cooldown_until"])
+                            if snapshot_until > now:
+                                times.append(snapshot_until)
+                        except (ValueError, TypeError, AttributeError):
+                            pass
+                    whole = self._cooldown(cur, name, now)
+                    if whole:
+                        times.append(from_rfc3339(whole["until"]))
+                    times.extend(from_rfc3339(v["until"]) for v in self._model_cooldowns(cur, name, now).values())
+                    if times:
+                        item["cooldown_until"] = to_rfc3339(max(times))
+                items.append(item)
+        return {"schema": 1, "items": items}
+
     def list_subscriptions(self) -> dict:
         """GET /v1/subscriptions：{schema, subscriptions:[…]}，依 priority，不含 key。"""
         now = self._clock.now()

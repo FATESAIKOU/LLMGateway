@@ -111,6 +111,7 @@ _READ_DEADLINE_SECONDS = 10.0  # 從請求開始到 body 讀完的總期限（C-
 _ROUTE_TEMPLATES = {
     "list": "/v1/subscriptions",
     "usage": "/v1/usage",
+    "availability": "/v1/availability",
     "resolve": "/v1/resolve",
     "roles": "/v1/roles/{role}",
     "cooldown": "/v1/subscriptions/{id}/cooldown",
@@ -206,6 +207,8 @@ def _match_route(method: str, path: str):
         return ("healthz",) if method == "GET" else None
     if path == "/v1/subscriptions":
         return ("list",) if method == "GET" else None
+    if path == "/v1/availability":
+        return ("availability",) if method == "GET" else None
     if path == "/v1/usage":
         return ("usage",) if method == "GET" else None
     if path == "/v1/resolve":
@@ -518,6 +521,8 @@ def _api_handler(service, mode: str, semaphore, gate=None, auth_log=None):
                     status, payload = 200, {"status": "ok"}
                 elif route[0] == "list":
                     status, payload = 200, service.list_subscriptions()
+                elif route[0] == "availability":
+                    status, payload = 200, service.availability()
                 elif route[0] == "usage":
                     status, payload = 200, service.list_usage_summary()
                 elif route[0] == "resolve":

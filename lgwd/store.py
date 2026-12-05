@@ -22,6 +22,14 @@ import threading
 from collections.abc import Iterator
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS availability_snapshots (
+    subscription TEXT PRIMARY KEY,
+    available INTEGER NOT NULL,
+    checked_at TEXT NOT NULL,
+    source TEXT NOT NULL,
+    reason TEXT,
+    cooldown_until TEXT
+);
 CREATE TABLE IF NOT EXISTS cooldowns (
     subscription TEXT PRIMARY KEY,
     until TEXT NOT NULL

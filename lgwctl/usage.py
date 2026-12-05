@@ -256,3 +256,21 @@ def run(layout, *, role=None, agent=None, data=None, out=None, err=None,
     if not candidates:
         out("（沒有候選）")
     return 0
+
+
+def run_availability(layout, *, out=None, err=None, client=None):
+    """以管理 principal 查詢並輸出可用性快照。"""
+    import json
+    out = print if out is None else out
+    err = (lambda text: print(text, file=sys.stderr)) if err is None else err
+    signer = None
+    if client is None:
+        signer = _signer(layout, err)
+        url = f"http://127.0.0.1:{layout.api_port()}"
+        client = Client(url) if signer is None else Client(url, signer=signer)
+    result = client.availability()
+    if not result.ok:
+        code = _call_error(layout, err, result, "availability", signed=signer is not None)
+        return code if code is not None else _error(err, f"availability 失敗（status={result.status}, error={result.error}）")
+    out(json.dumps(result.data, ensure_ascii=False))
+    return 0

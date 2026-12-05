@@ -1003,7 +1003,7 @@ sudo llmgwctl check
 - 私鑰：`/etc/llmgateway/local-admin-signing-key`，`root:root`，權限**恰為 0600**。0400 也會被拒，因為檢查是「恰等於」，不是「沒有群組／其他人權限」。
 - 型別：`ssh-ed25519`、**沒有密語**、不載入 ssh-agent。
 - key ID：`llmgwctl-local-admin`（可用 `LLMGW_LOCAL_ADMIN_KEY_ID` 覆寫；覆寫時必須與名冊登記的 `key_id` 一致）。
-- 名冊登記的權限：`ops` 為 `["list","usage","roles"]`、`resolve_agents` 為 `[]`、`roles` 列出全部角色與 agent（讓 `usage --role` 可用）。
+- 名冊登記的權限：`ops` 為 `["list","usage","availability","roles"]`、`resolve_agents` 為 `[]`、`roles` 列出全部角色與 agent（讓 `usage --role` 可用）。
 
 建私鑰（不覆蓋既有的）：
 ```bash
@@ -1027,7 +1027,7 @@ sudo chmod 0600 /etc/llmgateway/local-admin-signing-key
   "generation": 12,
   "principals": {
     "w1-worker": {
-      "ops": ["list", "usage", "roles", "resolve", "cooldown"],
+      "ops": ["list", "usage", "availability", "roles", "resolve", "cooldown"],
       "resolve_agents": ["claude-code", "opencode", "agy", "codex"],
       "roles": {
         "PMO": ["claude-code", "opencode", "agy", "codex"],
@@ -1039,7 +1039,7 @@ sudo chmod 0600 /etc/llmgateway/local-admin-signing-key
       }
     },
     "local-admin": {
-      "ops": ["list", "usage", "roles"],
+      "ops": ["list", "usage", "availability", "roles"],
       "resolve_agents": [],
       "roles": {
         "PMO": ["claude-code", "opencode", "agy", "codex"],
@@ -1375,7 +1375,7 @@ llmgwctl audit-summary --since 2026-12-04T00:00:00Z --until 2026-12-11T00:00:00Z
 會變成 503 的有兩條路徑：
 
 - **認證庫路徑**：排在單寫者鎖上的請求等滿 `busy_timeout`，StoreBusy 由 `except StoreBusy:` 接住（`lgwd/auth.py:749`），回 `unavailable(REASON_STORE_BUSY)`（`lgwd/auth.py:753`，並記 busy 計數）；其他 `StoreError`／`OSError` 走 `except (StoreError, OSError):`（`lgwd/auth.py:754`），回 `REASON_STORE_UNAVAILABLE`（`lgwd/auth.py:755`）。兩者 enforce 都回 **503 `auth_unavailable`**（回應相同，只有日誌的 `reason` 不同）。
-- **號誌路徑**：預驗章 framing 的號誌是 **32**（`lgwd/http.py:106`），取號誌最多等 **1 秒**（`lgwd/http.py:107`，`lgwd/http.py:416`）；等不到就以 `REASON_BUSY` 回 **503 `auth_unavailable`**（`lgwd/http.py:420`）。這一條與 `busy_timeout` 無關。驗章子行程的號誌是 **16**（`lgwd/sshsig.py:84`）。
+- **號誌路徑**：預驗章 framing 的號誌是 **32**（`lgwd/http.py:106`），取號誌最多等 **1 秒**（`lgwd/http.py:107`，`lgwd/http.py:419`）；等不到就以 `REASON_BUSY` 回 **503 `auth_unavailable`**（`lgwd/http.py:423`）。這一條與 `busy_timeout` 無關。驗章子行程的號誌是 **16**（`lgwd/sshsig.py:84`）。
 
 兩條都是 **fail-closed**：不放行、不重放，客戶端可以重試。warn 模式只記錄、照舊處理。
 
@@ -1773,3 +1773,9 @@ sudo llmgwctl install --tag <tag>
    ```
 3. 舊版升級依賴 `deploy/install.sh --tag <tag>`，無自動 policy dry-run 與 rollback 機制。
 4. 解密密碼存放於 `~/.config/llmgateway/keysync.env`（0600，llmgw 自有）。
+
+**升級順序：先升級 lgwd，再發布含 `availability` 的名冊。** 舊版 lgwd 遇到含此 op 的名冊會整份拒收，沿用既有快照，但名冊更新失敗。新版 `ops-scripts/lgw-registry-sync` 產生的 `mlp-*` 候選名冊會自動含 `availability`，同樣受此順序影響。
+
+`availability` 是獨立授權 op；管理 principal 需具備此權限才能在 enforce 模式使用 `llmgwctl availability`。
+
+可用性快照：`llmgwctl availability` 以管理 principal 查詢；回傳 schema 1 與依政策優先序排列的 items。每項含 id、available、checked_at、source，失敗附固定 reason，非 Zen 有已知冷卻時附 cooldown_until。政策訂閱欄位 `availability_enabled` 預設 true，設 false 僅停用此讀取結果，不改 resolve／list，也不停止 checker；與 `usage.enabled` 獨立。升級前應檢查現有政策的各訂閱只含 priority、privacy、agents、models、availability_enabled，未知欄位會使服務拒絕啟動。

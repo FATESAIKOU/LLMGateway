@@ -71,6 +71,7 @@ class SubscriptionPolicy:
     models_allow: tuple[str, ...]      # fnmatch 樣式，例如 "*" 或 "*:free"
     models_default: str | None
     privacy: str = "public"
+    availability_enabled: bool = True
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,11 @@ def _parse_privacy(name: str, spec: dict) -> str:
 def _parse_subscription(name: str, spec: object) -> SubscriptionPolicy:
     if not isinstance(spec, dict):
         raise PolicyError("subscription must be an object")
+    if set(spec) - {"priority", "privacy", "agents", "models", "availability_enabled"}:
+        raise PolicyError("subscription has unknown key")
+    enabled = spec.get("availability_enabled", True)
+    if not isinstance(enabled, bool):
+        raise PolicyError("subscription availability_enabled must be a boolean")
     priority = spec.get("priority")
     if not _is_priority(priority):
         raise PolicyError("subscription priority must be a non-negative integer")
@@ -157,6 +163,7 @@ def _parse_subscription(name: str, spec: object) -> SubscriptionPolicy:
         models_allow=tuple(allow),
         models_default=default,
         privacy=privacy,
+        availability_enabled=enabled,
     )
 
 
