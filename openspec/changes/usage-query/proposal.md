@@ -4,11 +4,11 @@
 
 ## What Changes
 
-- 新增唯讀 `/v1/availability`，每訂閱或必要的管只回布林、檢查時間、來源及必要時固定原因碼與參考冷卻。
-- 獨立 systemd service／timer 啟動 checker，API 優先，無 API 的指定管短請求；Zen 僅手動標記；新增每管 `enabled` 開關（長維護停用該管）與每管獨立 `probe_enabled` 一鍵關閉開關。
-- 成功檢查原子清除同一管在檢查開始前的手動或限流冷卻（選項 A 全清定案）；後來登記者不被消除。
-- checker 記錄每次 probe 的次數與可取得之實際扣額（不含憑證與回應全文），供第一週回報。
-- 分批實作（第一批 Ollama＋Go＋OpenRouter＋輸出面；第二批 agy probe＋Claude 公司 probe＋Claude 個人；Codex 選配預設關），保留既有 usage 契約；#390 v1 不讀此端點，未來 AvailabilitySource 可接入。
+- 新增唯讀 `/v1/availability`，每訂閱或必要的管只回布林、檢查時間、來源及必要時固定原因碼與參考冷卻；讀取端對超過 60 分鐘未更新的非 Zen 快照 fail closed 為 `stale`。
+- 獨立 systemd service／timer 啟動 checker，API 優先，無 API 的指定管短請求；Zen 僅由 `llmgwctl availability-set` 手動標記；新增每管 `policy` `enabled` 開關（長維護停用該管，此版不影響 `resolve`／`list`）與 checker 設定檔（`/etc/llmgateway/checker.json`）中的每管獨立 `probe_enabled` 一鍵關閉開關。
+- 成功檢查且檢查期間無較新 `audit` 冷卻變動時，原子清除同一管整把與所有 model 的手動或限流冷卻（選項 A 全清定案）並寫 `audit`；後來登記者不被消除且快照寫為 `rate_limit`。
+- checker 經由本機 Unix domain socket（`SO_PEERCRED` 驗 uid）寫入快照與 probe 次數／可取得之實際扣額（不含憑證與回應全文），供第一週回報。
+- 分批實作（第一批 Ollama＋Go＋OpenRouter＋輸出面；第二批 agy probe＋Claude 公司 probe＋Claude 個人 `claude -p` probe；Codex 選配預設關），保留既有 usage 契約；#390 v1 不讀此端點（且不得作為路由真實請求到 agy 的依據），未來 AvailabilitySource 可接入。
 
 ## Capabilities
 
