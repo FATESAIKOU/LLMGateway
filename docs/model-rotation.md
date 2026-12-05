@@ -86,7 +86,7 @@
 | `nemotron-3-ultra` | 依訂閱 | 查不到 | 查不到 | 12（官方數字） | 12（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-04 |
 | `flint-40b-free` | 查不到 | 查不到 | 查不到 | 12（主觀） | 12（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 榜單前段未見，AI 判斷；2026-12-04 |
 | `nvidia/nemotron-3-ultra-550b-a55b:free` | 共用 | 查不到 | 查不到 | 12（官方數字） | 12（官方數字） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-04 |
-| `recursive/flint-v1.1:free` | 共用 | 查不到 | 查不到 | 12（主觀） | 12（主觀） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 榜單前段未見，AI 判斷；2026-12-04 |
+| `recursive/flint-v1.1:free` | 共用 | 查不到 | 查不到 | 12（主觀） | 12（主觀） | OpenRouter | opencode | 否 | AA 榜單無此模型（2026-12-05 查：leaderboard 無條目、models/flint-v1-1 與 recursive-flint-v1-1 皆 404）；沿用 v1.0 的主觀值 12；OpenRouter 清單 https://openrouter.ai/api/v1/models（含別名 `~recursive/flint-latest:free`） |
 | `seaglass-alpha-free` | 查不到 | 查不到 | 查不到 | 10（主觀） | 10（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 榜單前段未見，AI 判斷；2026-12-04 |
 | `iceman-free` | 查不到 | 查不到 | 查不到 | 10（主觀） | 10（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 榜單前段未見，AI 判斷；2026-12-04 |
 | `jev-1.13-free` | 查不到 | 查不到 | 查不到 | 10（主觀） | 10（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 榜單前段未見，AI 判斷；2026-12-04 |
@@ -241,6 +241,7 @@ agy 可見但不放行（#217，2026-11-20）：下列在 agy 的模型清單裡
 ### 沒查到／不確定
 
 照 AA-TABLE.md 與查證報告：
+- `recursive/flint-v1.1:free`：#392 分數確定結果為 AA 查不到，維持 12（主觀）、`unscored`／`short_only`；AA 新增條目時重新查證。
 - 外部文件 MyPMO handbook/model-rotation.md（v4.3.2 尺度，不在本 repo）數字的歷史出處（42／38／≈36·39）：查不到，不能當現行官方值。
 - Zen 免費版的實際上游版本／effort：查不到（Zen 公開端點 403）。
 - GLM／MiMo 的「未命名 reasoning」對應哪個 effort：查不到。
