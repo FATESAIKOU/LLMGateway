@@ -28,6 +28,7 @@ class Classification:
     kind: str  # exhausted | transient | normal
     signal: str | None = None  # design 決定 6 的 signal 列舉
     resets_at: datetime | None = None  # UTC aware；判讀不出為 None
+    scope: str = "subscription"  # subscription | model
 
 
 @dataclass(frozen=True)
@@ -168,6 +169,20 @@ RULES = [
     {"agent": None,
      "pattern": re.compile(r"(session|weekly)\s+usage\s+limit", re.IGNORECASE),
      "signal": "ollama_limit", "kind": "exhausted", "reset": None},
+    # agy：單模型限額（model scope），須在整把 agy exhausted 與通用 transient 之前
+    {"agent": "agy",
+     "pattern": re.compile(
+         r"MODEL_CAPACITY_EXHAUSTED|model_rate_limit|"
+         r"model\s+(?:quota|limit|exhausted)|"
+         r"(?:quota|rate[-_ ]?limit)\s+(?:exceeded\s+)?for\s+model",
+         re.IGNORECASE),
+     "signal": "agy_model_limit", "kind": "exhausted", "reset": None, "scope": "model"},
+    # agy：整把 subscription exhausted（含 429／RESOURCE_EXHAUSTED／quota／rate limit）
+    {"agent": "agy",
+     "pattern": re.compile(
+         r"\b429\b|RESOURCE_EXHAUSTED|quota|rate[-_ ]?limit|exhausted",
+         re.IGNORECASE),
+     "signal": "agy_limit", "kind": "exhausted", "reset": None, "scope": "subscription"},
     # 其他 402／429、rate limit、overloaded：一律暫時錯誤
     {"agent": None,
      "pattern": re.compile(r"\b402\b|\b429\b|rate[-_ ]?limit|overloaded",
@@ -208,8 +223,10 @@ def classify(agent: str, text: str | None, now: datetime | None = None,
             target = sub.search(text) if sub is not None else match
             if target is not None:
                 resets_at = parser(target, now)
+        default_scope = "model" if rule["kind"] == "transient" else "subscription"
+        scope = rule.get("scope", default_scope)
         return Classification(kind=rule["kind"], signal=rule["signal"],
-                              resets_at=resets_at)
+                              resets_at=resets_at, scope=scope)
     return Classification(kind="normal")
 
 

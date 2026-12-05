@@ -1,0 +1,143 @@
+"""Best-effort cooldown calculation and process-local throttling for lgw."""
+
+from __future__ import annotations
+
+import threading
+from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
+
+from lgw.signals import Classification
+
+UTC = timezone.utc
+
+DEFAULT_MAX_AHEAD = timedelta(hours=24)
+DEFAULT_EXHAUSTED_COOLDOWN = timedelta(hours=1)
+DEFAULT_TRANSIENT_COOLDOWN = timedelta(seconds=120)
+THROTTLE_WINDOW = timedelta(seconds=60)
+THROTTLE_EXTEND_MARGIN = timedelta(seconds=30)
+
+
+def _ensure_utc(dt: datetime) -> datetime:
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=UTC)
+    return dt.astimezone(UTC)
+
+
+def compute_cooldown_until(
+    classification: Classification,
+    *,
+    now: datetime,
+    max_ahead: timedelta = DEFAULT_MAX_AHEAD,
+) -> datetime | None:
+    """Compute the requested cooldown deadline in UTC, or None if not applicable."""
+    if max_ahead <= timedelta(0):
+        raise ValueError("max_ahead must be positive")
+    now_utc = _ensure_utc(now)
+    cap = now_utc + max_ahead
+
+    if classification.kind == "exhausted":
+        resets_at = classification.resets_at
+        if isinstance(resets_at, datetime):
+            candidate = _ensure_utc(resets_at)
+            if candidate > now_utc:
+                return min(candidate, cap)
+        return min(now_utc + DEFAULT_EXHAUSTED_COOLDOWN, cap)
+
+    if classification.kind == "transient":
+        return min(now_utc + DEFAULT_TRANSIENT_COOLDOWN, cap)
+
+    return None
+
+
+@dataclass(frozen=True)
+class CooldownOutcome:
+    """Safe outcome of a best-effort cooldown registration attempt."""
+
+    status: str  # registered | throttled | not_applicable | skipped_no_model | failed
+    registered: bool
+    until: datetime | None = None
+    scope: str | None = None
+    error_code: str | None = None
+
+
+class CooldownThrottler:
+    """Thread-safe process-local throttler for best-effort cooldown registration."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._cache: dict[tuple[str, str, str | None], tuple[datetime, datetime]] = {}
+
+    def register(
+        self,
+        client,
+        subscription: str,
+        classification: Classification,
+        *,
+        model: str | None = None,
+        now: datetime | None = None,
+        max_ahead: timedelta = DEFAULT_MAX_AHEAD,
+    ) -> CooldownOutcome:
+        """Attempt best-effort cooldown registration with process-local throttling."""
+        now_utc = _ensure_utc(now) if now is not None else datetime.now(UTC)
+        until = compute_cooldown_until(classification, now=now_utc, max_ahead=max_ahead)
+        if until is None:
+            return CooldownOutcome(status="not_applicable", registered=False)
+
+        scope = classification.scope
+        if scope == "model" and not model:
+            return CooldownOutcome(
+                status="skipped_no_model",
+                registered=False,
+                scope=scope,
+            )
+
+        key = (subscription, scope, model if scope == "model" else None)
+        until_str = until.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+        with self._lock:
+            cached = self._cache.get(key)
+            if cached is not None:
+                last_until, cached_at = cached
+                if (now_utc - cached_at) < THROTTLE_WINDOW and until <= (
+                    last_until + THROTTLE_EXTEND_MARGIN
+                ):
+                    return CooldownOutcome(
+                        status="throttled",
+                        registered=False,
+                        until=last_until,
+                        scope=scope,
+                    )
+
+            try:
+                result = client.cooldown(
+                    subscription,
+                    until_str,
+                    model=model if scope == "model" else None,
+                )
+            except Exception:
+                return CooldownOutcome(
+                    status="failed",
+                    registered=False,
+                    until=until,
+                    scope=scope,
+                    error_code="transport_error",
+                )
+
+            if not getattr(result, "ok", False):
+                status_code = getattr(result, "status", None)
+                error_code = f"http_{status_code}" if status_code else "request_failed"
+                return CooldownOutcome(
+                    status="failed",
+                    registered=False,
+                    until=until,
+                    scope=scope,
+                    error_code=error_code,
+                )
+
+            self._cache[key] = (until, now_utc)
+            return CooldownOutcome(
+                status="registered",
+                registered=True,
+                until=until,
+                scope=scope,
+            )
