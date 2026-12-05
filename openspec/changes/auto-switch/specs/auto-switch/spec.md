@@ -17,8 +17,8 @@
 - **THEN** 以 model scope 嘗試登記冷卻（model 一律取 resolve 選中格的 Gateway 原樣 id，不用 opener 或 caller 的值；`meta` 無 `model` 或非非空字串時視為「拿不到 model」，不登記並記錄），本輪以 exclude 排除整把，同訂閱其他模型本輪也不選；後續獨立 resolve 可受成功登記的模型冷卻保護
 
 #### Scenario: 停止與拒絕
-- **WHEN** opener 成功、opener 成功但回傳非 `OpenResult` 或 `info` 不是可 JSON 序列化的 `dict`、resolve 回 409、resolve 回 400（政策拒絕）／401／403／404、回 503 或發生傳輸／其他非 409 服務失敗、到達 max_attempts，或服務重選已嘗試的 subscription
-- **THEN** 立即停止；opener 回傳無效時頂層回 `opener_invalid`（不續試，因為開員可能已成功）；409 頂層回 exhausted_chain、透傳 until/skipped，並以結構化 `gateway_error` 只保留符合 `^[a-z_]{1,40}$`（`fullmatch`）的不含秘密 Gateway 原始錯誤碼（不符或非 409 時為 None）；resolve 回應的 400（政策拒絕）／401／403／404 回 policy_rejected，503 與傳輸／其他非 409 服務失敗回 unreachable，上限回 max_attempts，重選回 exhausted_chain；不再重試或登記
+- **WHEN** opener 成功、opener 成功但回傳非 `OpenResult` 或 `info` 不是可 JSON 序列化的 `dict`、resolve 回 200 但 `meta` 非 dict／`subscription` 或 `agent` 非字串／`env` 非 dict、resolve 回 409、resolve 回 400（政策拒絕）／401／403／404、回 503 或發生傳輸／其他非 409 服務失敗、到達 max_attempts，或服務重選已嘗試的 subscription
+- **THEN** 立即停止；opener 回傳無效時頂層回 `opener_invalid`（不續試，因為開員可能已成功）；409 頂層回 exhausted_chain、透傳 until/skipped，並以結構化 `gateway_error` 只保留符合 `^[a-z_]{1,40}$`（`fullmatch`）的不含秘密 Gateway 原始錯誤碼（不符或非 409 時為 None）；resolve 回應的 400（政策拒絕）／401／403／404 回 policy_rejected，503 與傳輸／其他非 409 服務失敗回 unreachable；resolve 回 200 但 `meta` 非 dict、`subscription`／`agent` 非字串或 `env` 非 dict 時亦回 `unreachable`，不開員、不登記（與「`meta` 無 `model` 不停止、僅視為拿不到 model 並照常開員」不同）；上限回 max_attempts，重選回 exhausted_chain；不再重試或登記
 
 #### Scenario: A-11 首次 resolve 前已有整把冷卻
 - **WHEN** 以 in-process lgwd＋出廠 policy（`policy/default.json`）＋兩格（codex→ollama）role 表整合（註：因出廠 `impl` 第一格為免費 zen，codex 格走不到，故測試覆寫 `impl` 為 codex→ollama 兩格；與 `codex-subscription` C-11a／b 同一套出廠政策），預先登記 codex（chatgpt-personal）整把冷卻，同角色下一管符合權限、隱私及其他選格條件

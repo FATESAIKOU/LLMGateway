@@ -8,7 +8,7 @@ A-n 是驗收契約；PR-0 為本設計。各步合併到 main 均須保持既�
 
 ## PR-1：lgw 分類與冷卻登記
 
-agy 的 `classify` 結果會改變（`lgw/signals.py:171-176` 通用規則 `transient`→`exhausted`），PR-1 的 repo 內完成條件只含 lgw 內可執行的測試；「sidecar 同步驗證」移列為 PR-1 合併前的外部前置閘門（由 PM 經 PMO 轉單請 MLP 側確認 agy 429／額度文字 `classify` 變更不破壞 sidecar，確認結果記在 PR-1 說明；未確認前不 merge PR-1）；不改既有 Gateway 行為。
+agy 的 `classify` 結果會改變（`lgw/signals.py` `RULES` 中通用 transient 規則→`exhausted`），PR-1 的 repo 內完成條件只含 lgw 內可執行的測試；外部前置閘門已通過：MLP 側（w3 PM，12-05 唯讀讀 sidecar 原始碼）確認 sidecar 不呼叫也不依賴 `lgw.signals.classify`，且 PR-1 只動 `lgw`、不改 `lgwd` 輸出形狀；PR-1 於 #395 合併；不改既有 Gateway 行為。
 
 - [x] 1.1 擴充既有分類：agy、`Classification.scope`（具預設值，由 `classify` 填入）、保守預設時間與可注入 max_ahead；保留既有建構相容，`Signal` 暫不動。
 - [x] 1.2 實作供 PR-2 使用的盡力登記與 process 節流；使用現有 `Client.cooldown`，cooldown 登記 v1 不傳 signal。失敗不快取、不送錯誤原文。
@@ -35,7 +35,7 @@ agy 的 `classify` 結果會改變（`lgw/signals.py:171-176` 通用規則 `tran
 
 僅文件，不改程式；追蹤交接與落地，不把轉單當作已實作。
 
-- [ ] 3.1 提議 sidecar 使用 opener 與 fallback，避免預設 exclude_family；回報安全摘要、until；並追蹤 PR-1 合併前外部前置閘門（由 PM 經 PMO 轉單請 MLP 側確認 agy 429／額度文字 `classify` 輸出變更不破壞 sidecar，確認結果記在 PR-1 說明）。
+- [ ] 3.1 提議 sidecar 使用 opener 與 fallback，避免預設 exclude_family；回報安全摘要、until（PR-1 合併前外部前置閘門已完成：MLP 側 w3 PM 於 12-05 確認 sidecar 不呼叫也不依賴 `lgw.signals.classify`，PR-1 已於 #395 合併；PR-3 轉單內容仍待）。
 - [ ] 3.2 #634：sidecar／Atelier 依 repo 能見度帶 data；harness 查證換模型後任務脈絡並保留簡報。
 - [ ] 3.3 查證 agy model 後綴來源，使用 Gateway model 原樣，協調 review_eligible_models 與 rev 鏈一致；並記錄真實 lgwd 人工驗收（歸 PMO 授權流程，非 PR-2 完成條件）。
 - [ ] 3.4 提議另立 Gateway 後續 issue，包含 design 後續需求與 #389 v3 輸出面作為後續 `AvailabilitySource` 資料來源的協調；遵守工單層級與核准規則。
