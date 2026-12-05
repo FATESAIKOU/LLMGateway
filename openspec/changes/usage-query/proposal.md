@@ -25,7 +25,7 @@
    - `llm.db` 的 `cooldowns`、`model_cooldowns` 新增 `recorded_by`、`recorded_at`、`signal`、`context_seq`；`audit` 新增 `signal`、`claimed_reporter`、`writer_gen`（additive `ALTER TABLE ADD COLUMN`），以 `writer_gen` 與 `context_seq` 偵測任何舊版寫入，徹底防範 ABA 與同值 replace 錯置。
    - `llmgwctl cooldown-clear --until`（replace）同步寫入 `recorded_by`、`recorded_at`、`signal="cli_replace"`、`writer_gen="v2"` 與 `context_seq`。
 3. **明確盤點各訂閱用量來源與缺口**：
-   - 區分 `gateway_probe`、`sidecar_report`（暫定預留語意）、`manual_cooldown`、`none` 四種來源種類，不能測或未觀測完整時明寫 `unknown` 與原因，絕不猜測或補 `100%`。
+   - 區分 `gateway_probe`、`sidecar_report`（暫定預留語意）、`manual_cooldown`、`none` 四種來源種類，不能測、或未觀測完整且沒有已觀測的 `exhausted` 管線時明寫 `unknown` 與原因，絕不猜測或補 `100%`。
 4. **定義與 `resolve` 及 `#390` 的介面邊界**：
    - 查詢介面不改變 `GET /v1/resolve`（含 `?role=`）的任何行為；只提供訂閱／pipe／桶層級的客觀狀態事實，模型鏈格（`RoleSlot`）與切換演算法全屬 `#390`。
 

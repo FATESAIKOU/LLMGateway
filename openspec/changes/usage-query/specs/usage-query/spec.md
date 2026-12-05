@@ -80,11 +80,11 @@ Gateway SHALL 提供 `GET /v1/availability` 唯讀端點，回傳 `schema: 1`、
 - **THEN** 合法者回 `204` 且 `/v1/availability` 讀回上下文；非白名單字串一律回 `400 bad_request` 不落盤（未知 id 仍先回 `404`）
 
 ### Requirement: 冷卻信任邊界與防 ABA 快照檢查
-`audit` 每次請求皆記本次 `signal`、`claimed_reporter`（有帶才記，否則 `NULL`）與 `writer_gen="v2"`；未經驗章 `reporter` MUST NOT 寫入 `audit.principal`。狀態表僅在新 `until` 較晚（或原無列／CLI replace）時更新 `until`、`recorded_by`、`recorded_at`、`signal` 並綁定 `context_seq = audit.seq`。讀取時 MUST 在同一個 `Store.txn()`（或同一句 SQL 快照）內讀取狀態列並檢查 `context_seq IS NULL` 或 `EXISTS (seq > context_seq AND writer_gen IS NULL)`，命中時將上下文投影為 `null`。
+`audit` 每次請求皆記 `signal`、`claimed_reporter`（有帶才記，否則 `NULL`）與 `writer_gen="v2"`；未經驗章 `reporter` MUST NOT 入 `audit.principal`。狀態表僅在新 `until` 較晚（或原無列／CLI replace）時更新上下文並綁定 `context_seq = audit.seq`。讀取 MUST 於同一個 `Store.txn()`（或同一句 SQL 快照）檢查 `context_seq IS NULL` 或 `EXISTS (seq > context_seq AND subscription = S AND (整把 model IS NULL／單模型 model = M) AND action IN ('cooldown','cooldown_replace','cooldown_clear') AND writer_gen IS NULL)`，命中時將上下文投影為 `null`。
 
-#### Scenario: 防 ABA 與既有端點不變
-- **WHEN** 舊版程式（`writer_gen=NULL`）將冷卻從 A 改為 B 再改回 A 或同值覆寫，或呼叫既有 `GET /v1/subscriptions`、`GET /v1/usage`、`GET /v1/resolve`
-- **THEN** `/v1/availability` 將該筆過時上下文投影為 `null`；既有端點回應鍵集與值完全不變
+#### Scenario: 防 ABA、範圍隔離與既有端點不變
+- **WHEN** 舊版程式（`writer_gen=NULL`）將同目標冷卻從 A 改為 B 再改回 A 或同值覆寫；或同訂閱出現舊版 `resolve` 列／別的訂閱出現舊版冷卻列；或呼叫既有端點
+- **THEN** 同目標過時上下文投影為 `null`；同訂閱舊版 `resolve` 列與別的訂閱（或別的模型）舊版冷卻列不得使本上下文失效；既有端點回應完全不變
 
 ### Requirement: 認證三模式與降級相容
 `GET /v1/availability`（暫定 Q1 方案 A：使用 `"availability"` op）在 `off`、`warn`、`enforce` 下 MUST 遵循 `AuthGate` 與 `authorize` 行為（`warn` 記事件後放行，body 未讀完除外；`enforce` 依序回 `401`／`403`／`429`／`503`）。

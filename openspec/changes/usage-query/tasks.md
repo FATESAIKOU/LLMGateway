@@ -9,14 +9,14 @@
 
 ## 1. P1：DB Additive 遷移與受控冷卻寫入補齊（依存 P0）
 
-- [ ] 1.1 `lgwd/store.py`：`cooldowns`、`model_cooldowns` 新增 `recorded_by`、`recorded_at`、`signal`、`context_seq`（additive `ALTER TABLE ADD COLUMN`）；`audit` 新增 `signal`、`claimed_reporter`、`writer_gen` 並建索引 `CREATE INDEX IF NOT EXISTS idx_audit_sub_action_seq ON audit (subscription, action, seq)`。新增專用讀取方法（`cooldown_detail`、`model_cooldowns_detail`），在同一個 `Store.txn()`（或同一句 SQL 快照）內讀取狀態列並檢查 `context_seq IS NULL` 或 `EXISTS (seq > context_seq AND writer_gen IS NULL)`，命中時將過時上下文投影為 `null`；保留 `model_cooldowns_of` 3 欄投影不變。
+- [ ] 1.1 `lgwd/store.py`：`cooldowns`、`model_cooldowns` 新增 `recorded_by`、`recorded_at`、`signal`、`context_seq`（additive `ALTER TABLE ADD COLUMN`）；`audit` 新增 `signal`、`claimed_reporter`、`writer_gen` 並建索引 `CREATE INDEX IF NOT EXISTS idx_audit_sub_action_seq ON audit (subscription, action, seq)`。新增專用讀取方法（`cooldown_detail`、`model_cooldowns_detail`），在同一個 `Store.txn()`（或同一句 SQL 快照）內讀取狀態列並檢查 `context_seq IS NULL` 或 `EXISTS (seq > context_seq AND subscription = S AND (整把 model IS NULL／單模型 model = M) AND action IN ('cooldown','cooldown_replace','cooldown_clear') AND writer_gen IS NULL)`，命中時將過時上下文投影為 `null`；保留 `model_cooldowns_of` 3 欄投影不變。
 - [ ] 1.2 `lgwd/registry.py`：`register_cooldown` 驗證選填白名單 `reporter`（`("sidecar", "pm", "pmo", "operator", "other")`）與 `signal`（有限訊號列舉），不收自由文字；依是否通過 SSHSIG 驗章決定 `recorded_by`（`"principal:<id>"` 或 `"claimed:<reporter>"`），絕不將未驗章 `reporter` 寫入 `audit.principal`；`audit` 每次請求皆記本次 `signal`、`claimed_reporter`（有帶才記，否則 `NULL`）與 `writer_gen="v2"`，狀態表僅在新 `until` 較晚時更新上下文與 `context_seq = audit.seq`。
 - [ ] 1.3 `lgwctl/cooldown_clear.py`：`--until`（replace）先驗 `os_user`（`^[a-zA-Z0-9._-]{1,64}$`，不合降級為 uid），寫入 `audit`（含 `writer_gen="v2"`）與狀態表（`recorded_by="cli:<os_user>"`、`recorded_at`、`signal="cli_replace"`、`context_seq=audit.seq`）。
 - 驗收範圍（DB 層與寫入端）：`C-6`（寫入驗證與 DB 狀態）、`C-7`（DB `audit.principal`、`claimed_reporter` 與 `recorded_by`）、`C-8`（寫入端拒收非白名單與 canary）、`C-9`（DB 層寫入、`writer_gen`＋`context_seq` 防 ABA）、`C-10`（`Store.model_cooldowns_of` 3 欄不變）、`C-11`（DB 遷移與冪等），**不依賴 P3 HTTP 路由**。
 
 ## 2. P2：桶定義表與 `RegistryService.availability`（依存 P1）
 
-- [ ] 2.1 `lgwd/providers.py`（或 `lgwd/policy.py`）：定義靜態 `QUOTA_BUCKETS` 對應表與 `bucket_for(sub)`（含 `agy-gemini-shared`、`agy-claude-shared`、`chatgpt-personal` 標 `unknown`，以及任意未收錄訂閱 `"sub:<id>"` 命名空間 fallback），並提供機械謂詞 `is_multi_pipe(sub) := (QUOTA_BUCKETS[bucket_for(sub)].scope == "multi_pipe")`（fallback `sub:<id>` 為 `False`，不得以 `PIPE_TABLE` 管線數推導）。
+- [ ] 2.1 `lgwd/providers.py`（或 `lgwd/policy.py`）：定義靜態 `QUOTA_BUCKETS` 對應表與 `bucket_for(sub)`（含 `agy-gemini-shared`、`agy-claude-shared`、`chatgpt-personal` 標 `unknown`，以及任意未收錄訂閱回傳 `"sub:<id>"` fallback 桶物件），並提供機械謂詞 `is_multi_pipe(sub) := (bucket_for(sub).scope == "multi_pipe")`（fallback 桶物件不在靜態表亦成立、其 `.scope == "unknown"` 故為 `False`，不得以 `PIPE_TABLE` 管線數推導）。
 - [ ] 2.2 `lgwd/registry.py`：實作 `availability(subscription=None, role=None, agent=None, data=None)`，先獨立計算逐管三態 `pipe_statuses`（`available`/`exhausted`/`unobserved`），再依 `is_multi_pipe(sub)` 計算保守四態 `availability_status`／`availability_reason`、`freshness`、`buckets`（僅含回傳訂閱之桶、支援 `context_seq` 過時上下文抑制），不改變 `resolve` 與既有端點。
 - 驗收契約（Service 層）：`C-3`、`C-4`、`C-5`、`C-9`（Service 層防 ABA 投影）、`C-10`、`C-12`。
 
