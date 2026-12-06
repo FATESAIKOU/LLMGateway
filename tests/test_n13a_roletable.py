@@ -19,7 +19,7 @@ def test_appendix_and_sha():
 
 # ---- #386（2026-12-04 本人裁定）：3.8 Flash／Argon／gpt-oss 退出、Neon low 進 review ----
 
-def test_386_rev鏈含neon_low且排在hydrogen_medium之後():
+def test_386_rev鏈含neon_low且排在hydrogen_low之後():
     table = parse(RAW, POLICY)
     models = [s.model for s in table.roles['rev']]
     assert 'gemini-4-neon-low' in models
@@ -61,6 +61,19 @@ def test_388_impl與qa鏈不含已退出的免費模型():
         models = [s.model for s in table.roles[role]]
         for model in gone:
             assert model not in models, (role, model)
+
+
+# 線上對齊閘門（#428）：repo 預設表是無同步表時的 fallback，內容須與線上 keys 庫的 role-rotation.json 一致。
+# 下面釘 roles 的正規化 sha256（含 effort、順序、flags）；改表時必須與線上一起改、並同步更新這個值。
+ONLINE_ROLES_SHA256 = 'c56ec99102b50a9c61e408bcfaaf980d464411e124af69a282086d0bc3fb7fdb'
+
+
+def test_428_repo預設表roles與線上對齊快照一致():
+    import hashlib
+    roles = json.loads(RAW)['roles']
+    canon = json.dumps(roles, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+    assert hashlib.sha256(canon.encode()).hexdigest() == ONLINE_ROLES_SHA256, (
+        'repo 預設輪換表與線上對齊快照不同：改表請連同線上 keys 庫一起改，並更新 ONLINE_ROLES_SHA256')
 
 
 def test_425_所有鏈不含openrouter格():

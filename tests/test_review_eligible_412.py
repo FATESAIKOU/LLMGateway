@@ -170,7 +170,7 @@ def test_claude_slots_family_is_model_line_423():
                 seen.add(line)
             else:
                 assert not slot['family'].startswith('claude-'), (role, slot['model'], slot['family'])
-    assert seen <= set(expected.values()) and seen  # 目前表只用 haiku／sonnet 兩條線（opus 格已不在表內）
+    assert seen == {'claude-haiku', 'claude-sonnet'}  # 目前表只用 haiku／sonnet 兩條線（opus 格已不在表內）
 
 
 def test_rev_has_a_claude_candidate_after_excluding_author_line_423():
