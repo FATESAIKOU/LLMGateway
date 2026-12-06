@@ -45,7 +45,13 @@ def test_zen_fixed_endpoint_status_and_deadline(monkeypatch):
     monkeypatch.setattr(mod.http.client, 'HTTPSConnection', Connection)
     assert mod._zen_request('secret') == (True, 'ok')
     assert seen[0][0] == 'opencode.ai' and seen[1] == ('POST', '/zen/v1/chat/completions')
+    assert mod.ZEN_MODEL == 'deepseek-v4.1-flash-free'
     Response.status = 302
+    assert mod._zen_request('secret') == (False, 'unknown')  # 轉址不跟隨；不明確不當成不可用
+    for status in (400, 404, 422):  # 例如模型 id 失效：不明確，不得提交為不可用
+        Response.status = status
+        assert mod._zen_request('secret') == (False, 'unknown')
+    Response.status = 503
     assert mod._zen_request('secret') == (False, 'upstream_error')
     Response.status = 401
     assert mod._zen_request('secret') == (False, 'auth')

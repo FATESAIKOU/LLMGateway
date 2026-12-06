@@ -15,7 +15,7 @@ API_IDS = {'ollama-cloud', 'opencode-zen'}
 CLI_IDS = {'claude-personal', 'chatgpt-personal', 'antigravity-gemini', 'antigravity-claude-oss'}
 ZEN_HOST = 'opencode.ai'
 ZEN_PATH = '/zen/v1/chat/completions'
-ZEN_MODEL = 'muse-spark-1.3-contributor-free'
+ZEN_MODEL = 'deepseek-v4.1-flash-free'  # 輪換表現役的 Zen 免費模型（不用可能已退出的舊 id）
 REF = re.compile(r'env:([A-Z_][A-Z0-9_]*)\Z')
 
 @dataclass(frozen=True)
@@ -42,7 +42,9 @@ def _zen_request(key):
             return False, 'parse'
         if response.status in (401, 403): return False, 'auth'
         if response.status == 429: return False, 'rate_limit'
-        if response.status != 200: return False, 'upstream_error'
+        # 5xx 才是上游故障；其餘非 200（400／404／422、3xx 等，例如模型 id 失效）不明確，不得當成「不可用」提交。
+        if response.status >= 500: return False, 'upstream_error'
+        if response.status != 200: return False, 'unknown'
         try:
             obj = json.loads(data)
             choices = obj.get('choices') if isinstance(obj, dict) else None
