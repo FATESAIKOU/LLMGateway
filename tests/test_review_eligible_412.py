@@ -1,4 +1,5 @@
 from pathlib import Path
+import json
 import re
 
 from lgwd.policy import load_policy
@@ -154,3 +155,32 @@ def test_unknown_model_is_ineligible():
         'codex/not-a-review-model-high', 'openai/not-a-review-model-high',
     }
     assert not eligible(slot)
+
+
+def test_claude_slots_family_is_model_line_423():
+    """#423：family 是模型線（對齊 MyPMO）；claude 格的 family 必須由 model 名稱決定，不再是 anthropic。"""
+    expected = {'haiku': 'claude-haiku', 'sonnet': 'claude-sonnet', 'opus': 'claude-opus'}
+    seen = set()
+    for role, slots in json.loads(RAW).get('roles', {}).items():
+        for slot in slots:
+            line = next((v for k, v in expected.items() if k in slot['model']), None)
+            if 'claude' in slot['model']:
+                assert line is not None, (role, slot['model'])
+                assert slot['family'] == line, (role, slot['model'], slot['family'])
+                seen.add(line)
+            else:
+                assert not slot['family'].startswith('claude-'), (role, slot['model'], slot['family'])
+    assert seen == set(expected.values())
+
+
+def test_rev_has_claude_candidate_after_excluding_author_line_423():
+    """#423：作者是 claude-haiku 時，排除該線後 rev 鏈仍有 Claude 候選（claude-sonnet）。
+
+    已知限制（待 PMO／本人決定，不在本單）：rev 鏈目前只有 claude-sonnet 一條 Claude 線，
+    作者是 claude-sonnet 時排除該線後沒有 Claude 候選（只剩非 Claude 的格）。
+    """
+    slots = parse(RAW, POLICY).roles['rev']
+    left = [s for s in slots if s.family != 'claude-haiku' and s.family.startswith('claude-')]
+    assert left
+    left_sonnet = [s for s in slots if s.family != 'claude-sonnet' and s.family.startswith('claude-')]
+    assert left_sonnet == []  # 已知限制：變動時請連同 PMO 的決定一起改

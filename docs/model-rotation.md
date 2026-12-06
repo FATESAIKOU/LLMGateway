@@ -15,7 +15,7 @@
 
 ## 依角色選格
 
-`GET /v1/resolve?role=impl&task_length=short&data=public` 依角色表順序選第一個可用格；`task_length` 必填（`short` 或 `long`），`data` 缺省為 `real`。可用 `exclude`、`exclude_family` 排除訂閱或家族，並以 `ref` 關聯請求。回覆的 `meta.skipped` 說明跳過原因。
+`GET /v1/resolve?role=impl&task_length=short&data=public` 依角色表順序選第一個可用格；`task_length` 必填（`short` 或 `long`），`data` 缺省為 `real`。可用 `exclude`、`exclude_family` 排除訂閱或家族（`family` 是**模型線**，與 MyPMO 的 merge_check 一致：`claude-haiku`、`claude-sonnet`、`claude-opus` 各算一族，其他如 `openai`、`google`、`deepseek`；審查者要避開作者的模型線時，`exclude_family` 填作者的模型線，例如 haiku 作者填 `claude-haiku`），並以 `ref` 關聯請求。回覆的 `meta.skipped` 說明跳過原因。
 
 `resolve?role=` 使用角色輪換表的格序；既有 `GET /v1/roles/{role}` 依 policy 的 `roles.<role>.order` 回候選訂閱，兩者順序各自獨立。
 
