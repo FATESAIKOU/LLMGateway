@@ -1835,6 +1835,7 @@ sudo llmgwctl install --tag <tag>
     "subscriptions": {
       "ollama-cloud": {"probe_enabled": true},
       "opencode-go": {"probe_enabled": false},
+      "opencode-zen": {"probe_enabled": true, "credential": "env:OPENCODE_ZEN_API_KEY"},
       "claude-personal": {"probe_enabled": false, "model": "<model-id>", "env_file": "/etc/llmgateway/checker-claude-personal.env"},
       "claude-company": {"probe_enabled": false, "model": "<model-id>", "env_file": "/etc/llmgateway/checker-claude-company.env"},
       "antigravity-gemini": {"probe_enabled": false, "model": "<model-id>"},
@@ -1843,7 +1844,9 @@ sudo llmgwctl install --tag <tag>
   }
   ```
 
-- **金鑰環境檔（`/etc/llmgateway/checker-keys.env`，`0640 root:llmgw-checker`）**：由 systemd `EnvironmentFile=-/etc/llmgateway/checker-keys.env`（帶 `-` 前綴）注入 `OLLAMA_API_KEY` 與 `OPENCODE_ZEN_API_KEY`（`llmgw` 不在 `llmgw-checker` 群組，不可讀取）。缺檔時單位仍會正常啟動，各 API adapter 因無金鑰會回報固定碼 `auth`（快速且可見）；每輪啟動前由 root 的 `llmgwctl probe-keys sync` 從 vault 正本確定性抽取，不需手動複製；失敗不阻擋 checker，沿用舊檔。只抽允許的鍵，值不經 AI、不進 repo。另以 `LLMGW_PROBE_CLI_GROUP` 指定 provider 群組時產生 `probe-cli-keys.env`（0640 root:該群組），供後續 CLI 探測使用；未設定則略過。衍生檔可重生，不納入備份。
+- **金鑰環境檔（`/etc/llmgateway/checker-keys.env`，`0640 root:llmgw-checker`）**：由 systemd `EnvironmentFile=-/etc/llmgateway/checker-keys.env`（帶 `-` 前綴）注入 `OLLAMA_API_KEY` 與 `OPENCODE_ZEN_API_KEY`（`llmgw` 不在 `llmgw-checker` 群組，不可讀取）。缺檔時單位仍會正常啟動，既有 Ollama／Go adapter 缺金鑰時回報 `auth`，Zen 缺金鑰則跳過提交（`no_cred`）；每輪啟動前由 root 的 `llmgwctl probe-keys sync` 從 vault 正本確定性抽取，不需手動複製；失敗不阻擋 checker，沿用舊檔。只抽允許的鍵，值不經 AI、不進 repo。另以 `LLMGW_PROBE_CLI_GROUP` 指定 provider 群組時產生 `probe-cli-keys.env`（0640 root:該群組），供後續 CLI 探測使用；未設定則略過。衍生檔可重生，不納入備份。
+`ops-scripts/lgw-probe ollama-cloud:env:OLLAMA_API_KEY opencode-zen:env:OPENCODE_ZEN_API_KEY` 以環境變數名稱指定憑證位置；每管輸出六欄 TSV：管、yes/no、用量或 `-`、固定原因碼、冷卻截止或 `-`、探測開始的 UTC 時間。CLI 管的探測由後續 PR 實作。checker 讀取 `/run/llmgateway-probe/cli.tsv` 的同格式交接檔，僅接受四個 CLI 管；檔案須為 provider 擁有、llmgw-checker 群組、0640 的一般檔，且每列時間在目前時間前 3600 秒至後 60 秒內。無效交接資料不影響 API 管。Zen 設定可用 `credential` 指定 `env:NAME`；未指定時使用 `env:OPENCODE_ZEN_API_KEY`。Zen 缺憑證或不明確結果不提交。既有 Ollama／Go checker 行為維持不變，均由 `probe_enabled` 控制。
+
 - **啟用與驗證**：升級且完成主機前置帳號／群組後執行：
 
   ```bash

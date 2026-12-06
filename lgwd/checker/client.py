@@ -90,8 +90,9 @@ class SocketClient:
         start_seq: int,
         cooldown_until: str | None = None,
         probe_stats: dict | None = None,
+        probed_at: str | None = None,
     ) -> dict:
-        return self._request({
+        msg = {
             "op": "commit",
             "subscription": subscription,
             "source": source,
@@ -100,4 +101,7 @@ class SocketClient:
             "start_seq": start_seq,
             "cooldown_until": cooldown_until,
             "probe_stats": probe_stats,
-        })
+        }
+        if probed_at is not None:
+            msg["probed_at"] = probed_at
+        return self._request(msg)

@@ -9,6 +9,8 @@ from typing import Mapping
 
 from .adapters import check_go, check_ollama
 from .client import SocketClient
+from .probe import probe
+from .handoff import read_handoff
 from .config import (
     DEFAULT_CONFIG_PATH,
     DEFAULT_LOCK_PATH,
@@ -59,7 +61,7 @@ def _diag_suffix(result) -> str:
     return f" http_status={result.http_status} error_type={result.error_type}"
 
 
-def _check_one(
+def _check_legacy_go(
     sub: str,
     entry: object,
     client: SocketClient,
@@ -119,6 +121,41 @@ def _check_one(
     )
 
 
+def _submit(result, client, source, start=None):
+    skip = {"no_cred", "bad_ref"}
+    if source == "api":
+        skip |= {"network", "timeout", "parse", "unknown"}
+    if result.reason in skip:
+        _LOG.info("checker_skip reason=%s", result.reason)
+        return
+    if start is None:
+        start = client.start(result.subscription)
+    if not start.get("ok"):
+        _LOG.info("checker_start_failed")
+        return
+    response = client.commit_result(result.subscription, source, result.available,
+        None if result.reason == "ok" else result.reason, start["start_seq"],
+        cooldown_until=result.cooldown_until, probe_stats=None, probed_at=result.probed_at)
+    if not response.get("ok"):
+        _LOG.info("checker_commit_failed")
+
+
+def _check_one(sub, entry, client, env, http_get):
+    if not isinstance(entry, dict) or entry.get("probe_enabled") is not True:
+        return
+    if sub in ("ollama-cloud", "opencode-go"):
+        _check_legacy_go(sub, entry, client, env, http_get)
+        return
+    if sub != "opencode-zen":
+        return
+    default = "env:OLLAMA_API_KEY" if sub == "ollama-cloud" else "env:OPENCODE_ZEN_API_KEY"
+    start = client.start(sub)
+    if not start.get("ok"):
+        return
+    result = probe(sub, entry.get("credential", default), env=env, http_get=http_get)
+    _submit(result, client, "api", start)
+
+
 def run_once(
     *,
     config_path: str = DEFAULT_CONFIG_PATH,
@@ -149,6 +186,13 @@ def run_once(
                 _check_one(sub, entry, sock_client, active_env, http_get)
             except Exception:
                 _LOG.warning("checker_subscription_error subscription=%s", sub)
+        for result in read_handoff():
+            entry = subs.get(result.subscription)
+            if isinstance(entry, dict) and entry.get("probe_enabled") is True:
+                try:
+                    _submit(result, sock_client, "probe")
+                except Exception:
+                    _LOG.warning("checker_subscription_error")
         return 0
     finally:
         os.close(lock_fd)
