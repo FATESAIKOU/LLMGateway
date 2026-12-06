@@ -48,15 +48,27 @@ class TestWriter(RegistryCase):
         assert self.commit(self.start_seq(), injected='secret')['error'] == 'invalid_request'
 
     def test_clear_all_and_audit(self):
+        # #436：成功只清整管冷卻；model_cooldowns 不清（自然到期），audit 只記整管那一筆。
         self.cooldown()
         self.cooldown('beam-free')
         assert self.commit(self.start_seq())['cooldown_cleared']
         with self.service._store.txn() as cur:
             assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 0
-            assert cur.execute('SELECT count(*) FROM model_cooldowns').fetchone()[0] == 0
+            assert cur.execute('SELECT count(*) FROM model_cooldowns').fetchone()[0] == 1
             rows = cur.execute("SELECT * FROM audit WHERE action='cooldown_clear' ORDER BY seq").fetchall()
-            assert {r['model'] for r in rows} == {None, 'beam-free'}
+            assert {r['model'] for r in rows} == {None}
             assert all(r['principal'] == r['os_user'] == 'llmgw-checker' and r['cooldown_mode'] == 'clear' and r['prev_until'] for r in rows)
+
+    def test_commit_response_reports_stored_values(self):
+        # #435：回應回傳實際寫入的 available／reason；舊 checker 忽略多出的鍵。
+        res = self.commit(self.start_seq())
+        assert res['ok'] and res['available'] is True and res['reason'] is None
+        seq = self.start_seq()
+        self.cooldown()  # 探測開始後才登記的整管冷卻 → 成功被轉成 rate_limit
+        res = self.commit(seq)
+        assert res['ok'] and res['available'] is False and res['reason'] == 'rate_limit'
+        res = self.writer.handle({'op':'commit','subscription':self.sub,'source':'api','available':False,'reason':'disabled'}, 12345)
+        assert res == {'ok': True, 'checked_at': res['checked_at'], 'cooldown_cleared': False, 'available': False, 'reason': 'disabled'}
 
     def test_new_registration_and_failure_precedence(self):
         for action in ('cooldown', 'cooldown_replace'):
@@ -84,11 +96,17 @@ class TestWriter(RegistryCase):
             assert dict(cur.execute('SELECT * FROM availability_probe_stats').fetchone())['cost_usd'] == 0.01
 
     def test_manual_clear_does_not_block(self):
+        # #436：model 冷卻不被整管成功清除（cooldown_cleared=false）；手動清除的 audit 不擋成功提交。
         self.cooldown('beam-free')
         seq = self.start_seq()
         with self.service._store.txn() as cur:
             cur.execute("INSERT INTO audit (ts,subscription,action) VALUES (?,?,'cooldown_clear')", (to_rfc3339(self.clock.now()),self.sub))
-        assert self.commit(seq)['cooldown_cleared']
+        result = self.commit(seq)
+        assert result['ok'] and not result['cooldown_cleared']
+        with self.service._store.txn() as cur:
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (1, None)
+            assert cur.execute('SELECT count(*) FROM model_cooldowns').fetchone()[0] == 1
 
     def test_legacy_special_commit_accepted_and_projected(self):
         # C-6／C-2：舊 checker 的 disabled／not_checked 無 start_seq 提交仍受理（至少一個
@@ -173,20 +191,36 @@ class TestWriter(RegistryCase):
         assert self.commit(seq, probed_at=stamp[:-1] + '.500Z')['error'] == 'stale_seq'
 
     def test_probed_at_cooldown_scopes_and_same_second(self):
-        for model, delay in ((None, 1), ('beam-free', 1), (None, 0)):
-            with self.subTest(model=model, delay=delay):
+        # 整管事件（含同一秒）在探測開始之後仍降級成 rate_limit。
+        for delay in (1, 0):
+            with self.subTest(delay=delay):
                 stamp = to_rfc3339(self.clock.now())
                 self.clock.advance(seconds=delay)
-                self.cooldown(model)
+                self.cooldown(None)
                 seq = self.start_seq()  # checker may start after the probe and registration
                 result = self.commit(seq, probed_at=stamp)
                 assert result['ok'] and not result['cooldown_cleared']
                 with self.service._store.txn() as cur:
                     row = cur.execute('SELECT * FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
                     assert (row['available'], row['reason'], row['checked_at']) == (0, 'rate_limit', stamp)
-                    assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] + cur.execute('SELECT count(*) FROM model_cooldowns').fetchone()[0] > 0
+                    assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] > 0
                     cur.execute('DELETE FROM availability_snapshots')
+                    cur.execute('DELETE FROM cooldowns WHERE subscription=?', (self.sub,))
+                    cur.execute("DELETE FROM audit WHERE subscription=? AND action IN ('cooldown','cooldown_replace')", (self.sub,))
                 self.clock.advance(seconds=2)
+
+    def test_probed_at_model_event_does_not_downgrade(self):
+        # #436：探測開始後才登記的 model 層冷卻，不把整管的成功探測降成 rate_limit；model 冷卻保留。
+        stamp = to_rfc3339(self.clock.now())
+        self.clock.advance(seconds=1)
+        self.cooldown('beam-free')
+        result = self.commit(self.start_seq(), probed_at=stamp)
+        assert result['ok'] and result['available'] is True and result['reason'] is None
+        with self.service._store.txn() as cur:
+            row = cur.execute('SELECT available, reason, checked_at FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (1, None, stamp)
+            assert cur.execute('SELECT count(*) FROM model_cooldowns').fetchone()[0] == 1
+            assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 0
 
     def test_probed_at_validation(self):
         seq = self.start_seq()

@@ -1821,7 +1821,7 @@ sudo llmgwctl install --tag <tag>
 
 ### availability socket 協定
 
-既有 checker UID 的完整 api／probe commit 可選帶 `probed_at`（UTC RFC 3339、`Z` 結尾），記錄探測開始時刻；允許提交時刻前 3600 秒至後 60 秒，超界及 manual／disabled／not_checked 帶此欄位均回 `invalid_request`。快照及統計的 `checked_at` 採此時間；不晚於既有快照時回 `stale_seq`（現有快照超前超過 60 秒除外）。若該管整管或模型冷卻 audit 的 cooldown／cooldown_replace 時間不早於探測開始，保留冷卻並寫入 rate_limit；同秒保守計入。不帶此欄位的舊 checker 沿用提交時刻與 start_seq 判斷。Zen 的 api／probe 提交使用相同規則與原有 UID 授權；manual 仍限 root。
+既有 checker UID 的完整 api／probe commit 可選帶 `probed_at`（UTC RFC 3339、`Z` 結尾），記錄探測開始時刻；允許提交時刻前 3600 秒至後 60 秒，超界及 manual／disabled／not_checked 帶此欄位均回 `invalid_request`。快照及統計的 `checked_at` 採此時間；不晚於既有快照時回 `stale_seq`（現有快照超前超過 60 秒除外）。若該管**整管**冷卻 audit（`model` 為 NULL）的 cooldown／cooldown_replace 時間不早於探測開始，保留冷卻並寫入 rate_limit；同秒保守計入；model 層冷卻事件不計（#436）。成功提交只清**整管**冷卻（`cooldowns`），`model_cooldowns` 不清、讓它自然到期（#436）。不帶此欄位的舊 checker 沿用提交時刻與 start_seq 判斷，清除範圍同樣只限整管。Zen 的 api／probe 提交使用相同規則與原有 UID 授權；manual 仍限 root。
 
 先升級 daemon 再升級 checker：舊 daemon 對新欄位回 `invalid_request`，新 checker 必須跳過而不能去掉欄位重送。回滾不需資料庫遷移，但舊讀取端會恢復 Zen 豁免行為。
 
@@ -1864,6 +1864,7 @@ sudo llmgwctl install --tag <tag>
   sudo systemctl disable --now llmgateway-availability.timer llmgateway-availability.service
   ```
 
+- **Zen 與交接檔提交的 journal 欄位（#435）**：`_submit` 路徑（`opencode-zen` 的 api 提交與 CLI 交接檔的 probe 提交）每次提交成功記一行 `checker_committed subscription=<管> submitted_available=<true|false> submitted_reason=<原因碼|none> stored_available=<true|false> stored_reason=<原因碼|none> downgraded=<true|false>`：`stored_*` 是 socket 回應的實際寫入值；`downgraded=true` 表示送出的是成功、寫入卻是 false（探測開始後該管有較新的整管冷卻事件，被轉成 `rate_limit`）。舊 daemon 回應沒有 `available` 鍵時，`stored_*` 與 `downgraded` 記 `unknown`。被跳過記 `checker_skip subscription=<管> reason=<原因碼>`；提交失敗記 `checker_commit_failed subscription=<管> reason=<socket 錯誤碼>`。這些行只含固定原因碼，不含金鑰與上游內容。
 - **診斷 Go 用量 auth**：checker 對 `opencode-go` 回 `available:false, reason:auth` 時，journal 的 `checker_committed` 行會多帶 `http_status=401|403`；403 另帶 `error_type=<白名單字串|other|none>`（白名單：`EntitlementError`、`PermissionError`、`AuthenticationError`；非 JSON 為 `none`）。reason 碼不變，仍是 `auth`，回應原文與金鑰值都不進日誌。
   - **401**＝key 不被接受（打錯、已撤銷，或不是 Go 訂閱者的 personal key）。
   - **403 `EntitlementError`**＝key 有效，但 workspace 沒有有效的 Go 訂閱。

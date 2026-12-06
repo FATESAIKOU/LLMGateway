@@ -112,7 +112,8 @@ class Writer:
                         checked = from_rfc3339(existing['checked_at'])
                         if checked <= now + dt.timedelta(seconds=60) and probe_time <= checked:
                             raise RequestError('stale_seq')
-                    events = cur.execute("SELECT ts FROM audit WHERE subscription=? AND action IN ('cooldown','cooldown_replace')", (sub,)).fetchall()
+                    # #436：只看整管層（model 為 NULL）的冷卻事件；model 層事件不降級整管的成功探測。
+                    events = cur.execute("SELECT ts FROM audit WHERE subscription=? AND action IN ('cooldown','cooldown_replace') AND model IS NULL", (sub,)).fetchall()
                     unparseable = False
                     newer = False
                     for event in events:
@@ -122,10 +123,9 @@ class Writer:
                         except (ValueError, TypeError, OverflowError):
                             unparseable = True
                     if unparseable and not newer:
-                        # 無法解析的 audit 時間：只在該管仍有未到期冷卻時保守視為較新（不清冷卻）；
+                        # 無法解析的 audit 時間：只在整管仍有未到期冷卻時保守視為較新（不清冷卻）；
                         # 冷卻都到期後不再擋，避免一筆壞列讓健康探測永久被寫成 rate_limit。
                         live = [r['until'] for r in cur.execute('SELECT until FROM cooldowns WHERE subscription=?', (sub,)).fetchall()]
-                        live += [r['until'] for r in cur.execute('SELECT until FROM model_cooldowns WHERE subscription=?', (sub,)).fetchall()]
                         for until in live:
                             try:
                                 if from_rfc3339(until) > now:
@@ -137,20 +137,19 @@ class Writer:
                 if newer:
                     available, reason = False, 'rate_limit'
                 elif available:
-                    rows = [(None, r['until']) for r in cur.execute('SELECT until FROM cooldowns WHERE subscription=?', (sub,)).fetchall()]
-                    rows += [(r['model'], r['until']) for r in cur.execute('SELECT model,until FROM model_cooldowns WHERE subscription=?', (sub,)).fetchall()]
-                    for model, until in rows:
+                    # #436：成功只清整管冷卻；model_cooldowns 不清，讓它自然到期。
+                    for until in [r['until'] for r in cur.execute('SELECT until FROM cooldowns WHERE subscription=?', (sub,)).fetchall()]:
                         if from_rfc3339(until) > now:
-                            cur.execute("INSERT INTO audit (ts,subscription,action,model,principal,cooldown_mode,prev_until,os_user) VALUES (?,?,'cooldown_clear',?,'llmgw-checker','clear',?,'llmgw-checker')", (to_rfc3339(now),sub,model,until))
+                            cur.execute("INSERT INTO audit (ts,subscription,action,model,principal,cooldown_mode,prev_until,os_user) VALUES (?,?,'cooldown_clear',?,'llmgw-checker','clear',?,'llmgw-checker')", (to_rfc3339(now),sub,None,until))
                             cleared = True
                     cur.execute('DELETE FROM cooldowns WHERE subscription=?', (sub,))
-                    cur.execute('DELETE FROM model_cooldowns WHERE subscription=?', (sub,))
                 stats = m['probe_stats']
                 if stats is not None:
                     cur.execute('INSERT INTO availability_probe_stats (subscription,checked_at,outcome,attempt_count,input_tokens,output_tokens,cost_usd) VALUES (?,?,?,?,?,?,?)', (sub,stamp,stats['outcome'],stats['attempt_count'],stats['input_tokens'],stats['output_tokens'],stats['cost_usd']))
             until = m.get('cooldown_until') if source != 'manual' and not special and not available else None
             cur.execute('INSERT INTO availability_snapshots VALUES (?,?,?,?,?,?) ON CONFLICT(subscription) DO UPDATE SET available=excluded.available,checked_at=excluded.checked_at,source=excluded.source,reason=excluded.reason,cooldown_until=excluded.cooldown_until', (sub,int(available),stamp,source,reason,until))
-        return {'ok': True, 'checked_at': stamp, 'cooldown_cleared': cleared}
+        # 回傳實際寫入的值（#435），讓 checker 記 log 時能分辨寫入結果；舊 checker 忽略多出的鍵。
+        return {'ok': True, 'checked_at': stamp, 'cooldown_cleared': cleared, 'available': available, 'reason': reason}
 
 class _Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
     daemon_threads = True
