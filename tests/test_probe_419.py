@@ -284,6 +284,26 @@ def test_submit_logs_committed_skip_and_failure(caplog):
     assert 'checker_skip subscription=opencode-zen reason=network\n' in caplog.text
     assert 'checker_committed' not in caplog.text
 
+def test_submit_log_downgraded_requires_submitted_success_and_fixed_format(caplog):
+    # 審查補強：送出 false、寫入 false → downgraded=false（不因結果同為 false 而誤報降級）；
+    # 所有 checker log 紀錄都符合固定格式（不夾帶額外內容，例如整個回應或 cooldown_until）。
+    import logging, re
+    from lgwd.checker.runner import _submit
+    from lgwd.checker.probe import Result
+    class Client:
+        def start(self, sub): return {'ok': True, 'start_seq': 1}
+        def commit_result(self, *args, **kwargs):
+            return {'ok': True, 'checked_at': STAMP, 'cooldown_cleared': False, 'available': False, 'reason': 'rate_limit',
+                    'canary': 'SECRET-CANARY', 'cooldown_until': '2030-01-01T00:00:00Z'}
+    caplog.set_level(logging.INFO)
+    _submit(Result('opencode-zen', False, 'rate_limit', '2030-01-01T00:00:00Z', STAMP), Client(), 'api')
+    assert 'submitted_available=false submitted_reason=rate_limit stored_available=false stored_reason=rate_limit downgraded=false' in caplog.text
+    fixed = re.compile(r'^(checker_committed|checker_skip|checker_commit_failed) subscription=[a-z-]+( [a-z_]+=[A-Za-z_]+)+$')
+    for record in caplog.records:
+        message = record.getMessage()
+        assert fixed.match(message), message
+        assert 'CANARY' not in message and '2030' not in message
+
 def test_zen_timeout_kills_worker(monkeypatch, tmp_path):
     import time
     import lgwd.checker.probe as mod
