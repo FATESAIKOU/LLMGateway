@@ -124,18 +124,37 @@ def _check_legacy_go(
 def _submit(result, client, source, start=None):
     skip = {"no_cred", "bad_ref", "network", "timeout", "parse", "unknown"}
     if result.reason in skip:
-        _LOG.info("checker_skip reason=%s", result.reason)
+        _LOG.info("checker_skip subscription=%s reason=%s", result.subscription, result.reason)
         return
     if start is None:
         start = client.start(result.subscription)
     if not start.get("ok"):
         _LOG.info("checker_start_failed")
         return
+    submitted_reason = None if result.reason == "ok" else result.reason
     response = client.commit_result(result.subscription, source, result.available,
-        None if result.reason == "ok" else result.reason, start["start_seq"],
+        submitted_reason, start["start_seq"],
         cooldown_until=result.cooldown_until, probe_stats=None, probed_at=result.probed_at)
     if not response.get("ok"):
-        _LOG.info("checker_commit_failed")
+        _LOG.info("checker_commit_failed subscription=%s reason=%s",
+            result.subscription, response.get("error", "unknown"))
+        return
+    # #435：舊 daemon 回應沒有 available 鍵時記 unknown；downgraded 只在「送出成功、寫入非成功」時為 true。
+    if "available" in response:
+        stored_available = "true" if response["available"] else "false"
+        stored_reason = response.get("reason") or "none"
+        downgraded = "true" if result.available and not response["available"] else "false"
+    else:
+        stored_available = stored_reason = downgraded = "unknown"
+    _LOG.info(
+        "checker_committed subscription=%s submitted_available=%s submitted_reason=%s stored_available=%s stored_reason=%s downgraded=%s",
+        result.subscription,
+        "true" if result.available else "false",
+        submitted_reason or "none",
+        stored_available,
+        stored_reason,
+        downgraded,
+    )
 
 
 def _check_one(sub, entry, client, env, http_get):
