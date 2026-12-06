@@ -4,6 +4,7 @@ import json
 import os
 import socket
 import threading
+from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -18,6 +19,9 @@ class TestWriter(RegistryCase):
         super().setUp()
         self.writer = Writer(self.service, 12345)
         self.sub = 'opencode-go'
+        # 出廠政策隱藏 opencode-go（C-4）；這裡驗證讀取語意，先把它打開。
+        self.policy.subscriptions[self.sub] = replace(
+            self.policy.subscriptions[self.sub], availability_enabled=True)
 
     def start_seq(self):
         return self.writer.handle({'op':'start','subscription':self.sub}, 12345)['start_seq']
@@ -86,14 +90,24 @@ class TestWriter(RegistryCase):
             cur.execute("INSERT INTO audit (ts,subscription,action) VALUES (?,?,'cooldown_clear')", (to_rfc3339(self.clock.now()),self.sub))
         assert self.commit(seq)['cooldown_cleared']
 
-    def test_disabled_not_checked(self):
+    def test_legacy_special_commit_accepted_and_projected(self):
+        # C-6／C-2：舊 checker 的 disabled／not_checked 無 start_seq 提交仍受理（至少一個
+        # release），但讀取端不再外露這些 reason；有未到期整管冷卻時依冷卻推算 false。
         self.cooldown()
         for reason in ('disabled','not_checked'):
             before = self.service._store.audit_all()
             res = self.writer.handle({'op':'commit','subscription':self.sub,'source':'api','available':False,'reason':reason},12345)
             assert res['ok'] and not res['cooldown_cleared']
             assert self.service._store.audit_all() == before
-            assert next(x for x in self.service.availability()['items'] if x['id']==self.sub)['reason'] == reason
+            item = next(x for x in self.service.availability()['items'] if x['id']==self.sub)
+            assert item['available'] is False
+            assert item['checked_at'] is None
+            assert item['source'] == 'cooldown'
+            assert 'reason' not in item
+            with self.service._store.txn() as cur:
+                row = cur.execute('SELECT * FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            # 舊列仍原樣保存（不清除、不遷移）；換掉的只是讀取投影。
+            assert row['reason'] == reason
 
     def test_real_socket(self):
         import tempfile
@@ -160,6 +174,37 @@ def test_socket_start_failure_keeps_gateway_running():
         gateway.start()
     gateway._thread.join(2)
     assert gateway._availability_server is None
+
+
+def test_socket_start_failure_projection_reads_cooldown():
+    # C-8：socket 建立失敗不拖垮 lgwd；無有效快照時依整管冷卻推算，未冷卻的管仍可讀。
+    from lgwd.main import Gateway
+    from tests.test_availability import enable
+    case = RegistryCase(methodName='runTest')
+    case.setUp()
+    try:
+        enable(case, 'opencode-go')
+        case.service.register_cooldown(
+            'opencode-go',
+            {'until': to_rfc3339(case.clock.now() + dt.timedelta(seconds=300))})
+        gateway = object.__new__(Gateway)
+        gateway._service = case.service
+        gateway._config = SimpleNamespace(availability_socket_path='/unwritable/socket')
+        gateway.api_server = SimpleNamespace(serve_forever=lambda **kwargs: None)
+        gateway.keysync = None
+        gateway._availability_server = None
+        with patch('lgwd.main.availability_socket.start', side_effect=OSError):
+            gateway.start()
+        gateway._thread.join(2)
+        assert gateway._availability_server is None
+        items = {x['id']: x for x in case.service.availability()['items']}
+        assert items['opencode-go']['available'] is False
+        assert items['opencode-go']['source'] == 'cooldown'
+        assert items['ollama-cloud']['available'] is True
+        assert items['ollama-cloud']['source'] == 'cooldown'
+    finally:
+        case.tearDown()
+        case.doCleanups()
 
 
 def test_socket_permissions_and_chown(tmp_path):

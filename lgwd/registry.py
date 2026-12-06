@@ -78,6 +78,19 @@ USAGE_SUMMARY_KEYS = ("status", "source", "fetched_at", "stale", "reason", "note
 # 把什麼字串都收，過期列又不刪，所以把誤送或亂送的長字串擋在寫入之前。
 _MODEL_MAX_CHARS = 200
 
+# 可用性讀取投影（#419 批 1；design C-1～C-3）：
+# 非 Zen 快照的有效窗口為閉區間 [now-3600s, now+60s]；Zen manual 不因時間失效。
+_AVAILABILITY_PAST = _dt.timedelta(seconds=3600)
+_AVAILABILITY_FUTURE = _dt.timedelta(seconds=60)
+# 無 until 的真實失敗 false 最多保持這麼久，之後才轉冷卻推算（C-2；單一常數可調）。
+STALE_FALSE_MAX_AGE = 86400
+# 舊 checker／socket 的特殊列不再外露；遇到就當作沒有有效快照。
+_LEGACY_SPECIAL_REASONS = frozenset({"not_checked", "disabled", "stale"})
+# 對外唯一的 reason 白名單（真實失敗）；其他字串一律投影為 unknown。
+_FAILURE_REASONS = frozenset({
+    "auth", "network", "timeout", "parse", "rate_limit", "upstream_error", "unknown",
+})
+
 
 def _has_wildcard(pattern: str) -> bool:
     """樣式含 fnmatch 的萬用字元（*、?、[；任何位置的 [ 都算）即不可推導。"""
@@ -149,51 +162,113 @@ class RegistryService:
 
     # --- 介面 ---
     def availability(self) -> dict:
-        """Read snapshots only; never initiate an upstream check."""
+        """唯讀的二元可用性投影（#419 批 1；spec usage-query）。
+
+        只讀快照與冷卻，不觸發上游；`availability_enabled` 為 false 的管不輸出。
+        有效快照（C-1）優先，其次過期真實失敗 false（C-2b），其餘依未到期的整管／
+        模型／snapshot 冷卻推算（C-2c）。投影列 `source="cooldown"`、`checked_at=null`，
+        它的 true 不代表已驗證。`cooldown_until` 一律輸出未到期的最大值（Zen manual 除外）。
+        """
         now = self._clock.now()
         items = []
         with self._store.txn() as cur:
             for sub in self._policy.in_priority_order():
-                name = sub.name
-                zen = name == "opencode-zen"
-                source = "manual" if zen else ("api" if name in ("ollama-cloud", "opencode-go", "openrouter") else "probe")
-                row = cur.execute("SELECT * FROM availability_snapshots WHERE subscription = ?", (name,)).fetchone()
-                item = {"id": name, "available": False, "checked_at": None, "source": source, "reason": "not_checked"}
-                if row is not None:
-                    item.update(available=bool(row["available"]), checked_at=row["checked_at"], source=row["source"])
-                    if row["reason"] is None:
-                        item.pop("reason")
-                    else:
-                        item["reason"] = row["reason"] if row["reason"] in {
-                            "not_checked", "disabled", "stale", "auth", "network",
-                            "timeout", "parse", "rate_limit", "upstream_error", "unknown",
-                        } else "unknown"
-                    if not zen:
-                        try:
-                            checked = from_rfc3339(row["checked_at"])
-                            if not now - _dt.timedelta(seconds=3600) <= checked <= now + _dt.timedelta(seconds=60):
-                                item.update(available=False, reason="stale")
-                        except (ValueError, TypeError, AttributeError):
-                            item.update(available=False, reason="stale")
                 if not sub.availability_enabled:
-                    item.update(available=False, reason="disabled")
-                if not zen:
-                    times = []
-                    if row is not None and row["cooldown_until"]:
-                        try:
-                            snapshot_until = from_rfc3339(row["cooldown_until"])
-                            if snapshot_until > now:
-                                times.append(snapshot_until)
-                        except (ValueError, TypeError, AttributeError):
-                            pass
-                    whole = self._cooldown(cur, name, now)
-                    if whole:
-                        times.append(from_rfc3339(whole["until"]))
-                    times.extend(from_rfc3339(v["until"]) for v in self._model_cooldowns(cur, name, now).values())
-                    if times:
-                        item["cooldown_until"] = to_rfc3339(max(times))
-                items.append(item)
+                    continue
+                row = cur.execute(
+                    "SELECT * FROM availability_snapshots WHERE subscription = ?", (sub.name,)
+                ).fetchone()
+                items.append(self._availability_item(cur, sub.name, row, now))
         return {"schema": 1, "items": items}
+
+    def _availability_item(self, cur, name: str, row, now: _dt.datetime) -> dict:
+        """單一管的可用性投影（C-1～C-3）；同一交易內讀快照與整管冷卻。"""
+        zen = name == "opencode-zen"
+        whole = self._cooldown(cur, name, now)
+        whole_until = from_rfc3339(whole["until"]) if whole else None
+        model_untils = [
+            from_rfc3339(v["until"])
+            for v in self._model_cooldowns(cur, name, now).values()
+        ]
+        snapshot_until = None
+        raw_snapshot_until = row["cooldown_until"] if row is not None else None
+        if raw_snapshot_until is not None:
+            try:
+                parsed = from_rfc3339(raw_snapshot_until)
+            except (ValueError, TypeError, AttributeError):
+                parsed = None
+            if parsed is not None and parsed > now:
+                snapshot_until = parsed
+        checked = None
+        if row is not None:
+            try:
+                checked = from_rfc3339(row["checked_at"])
+            except (ValueError, TypeError, AttributeError):
+                checked = None
+        row_reason = row["reason"] if row is not None else None
+        # 真實失敗＝false 且 reason 不是舊的特殊列（not_checked／disabled／stale）。
+        real_failure = row is not None and not bool(row["available"]) \
+            and row_reason is not None and row_reason not in _LEGACY_SPECIAL_REASONS
+        in_window = checked is not None and (
+            now - _AVAILABILITY_PAST <= checked <= now + _AVAILABILITY_FUTURE)
+        valid = row is not None and row_reason not in _LEGACY_SPECIAL_REASONS \
+            and (zen or in_window)
+        zen_manual = zen and valid
+
+        if valid:
+            available = bool(row["available"])
+            reason = None
+            if not available and row_reason is not None:
+                reason = row_reason if row_reason in _FAILURE_REASONS else "unknown"
+            # C-3：有效非 Zen true 遇未到期整管冷卻時投影 false（不讀 audit；模型冷卻不觸發）。
+            if not zen and available and whole_until is not None:
+                available = False
+            item = {
+                "id": name,
+                "available": available,
+                "checked_at": row["checked_at"],
+                "source": row["source"],
+            }
+            if reason is not None:
+                item["reason"] = reason
+        elif real_failure and checked is not None and checked < now - _AVAILABILITY_PAST:
+            # C-2b：過期真實失敗 false 保持 false，直到上限到期（無 until 用 24 小時）。
+            if row["cooldown_until"] is None:
+                keep = checked + _dt.timedelta(seconds=STALE_FALSE_MAX_AGE) > now
+            else:
+                keep = snapshot_until is not None or whole_until is not None
+            if keep:
+                item = {
+                    "id": name,
+                    "available": False,
+                    "checked_at": row["checked_at"],
+                    "source": row["source"],
+                    "reason": row_reason if row_reason in _FAILURE_REASONS else "unknown",
+                }
+            else:
+                item = self._availability_projection(name, whole_until, snapshot_until)
+        else:
+            # C-2c：無有效快照（含過期 true、壞時間、舊特殊列、超過上限的無 until false）。
+            item = self._availability_projection(name, whole_until, snapshot_until)
+        if not zen_manual:
+            times = list(model_untils)
+            if whole_until is not None:
+                times.append(whole_until)
+            if snapshot_until is not None:
+                times.append(snapshot_until)
+            if times:
+                item["cooldown_until"] = to_rfc3339(max(times))
+        return item
+
+    @staticmethod
+    def _availability_projection(name: str, whole_until, snapshot_until) -> dict:
+        """C-2c：無有效快照時依未到期的整管／snapshot 冷卻推算（模型冷卻不翻 false）。"""
+        return {
+            "id": name,
+            "available": whole_until is None and snapshot_until is None,
+            "checked_at": None,
+            "source": "cooldown",
+        }
 
     def list_subscriptions(self) -> dict:
         """GET /v1/subscriptions：{schema, subscriptions:[…]}，依 priority，不含 key。"""

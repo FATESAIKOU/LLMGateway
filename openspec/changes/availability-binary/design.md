@@ -1,0 +1,23 @@
+## 範圍與決定
+本批不做新探測、usage、新指令或登入；批 2／3 可在既有 socket 提交實際探測結果。以下 C-n 是獨立可轉紅的驗收契約，測試用假時鐘、假 socket／假上游，不使用真憑證。
+
+- **C-1 快照優先**：非 Zen 真實結果的時間在閉區間 `[now-3600s, now+60s]` 才有效；Zen manual 永不因時間失效。有效快照的 available、checked_at、source 取原值，但受 C-3 覆蓋；失敗才輸出白名單 reason（auth、network、timeout、parse、rate_limit、upstream_error、unknown），不明原因映射 unknown；成功省略 reason。批 2 負責將 no_cred→auth、bad_ref→unknown，不擴張 socket REASONS 或公開契約。測試 true／false、七種原因及未知碼；-3600、+60 有效，-3601、+61 及壞時間無效。manual false 原本無 reason，保持省略。
+- **C-2 冷卻推算與過期 false**：非 Zen 列依 checked_at 分類。（a）有效：時間在 C-1 區間內，available 取原值，**不看其 cooldown_until 是否已過**（有效 true 的過期 until 不翻轉結果）。（b）過期 false（真實失敗結果，reason 為 C-1 白名單，checked_at 早於 now-3600s）：保持 false，直到 max(未到期 snapshot cooldown_until, 未到期整管冷卻) 到期；列上**無 until** 的 false（auth、network 等）以 `checked_at + 24 小時` 為上限（常數 `STALE_FALSE_MAX_AGE`＝86400s，單一常數可調），之後才轉（c）。過期 false 輸出原 checked_at、source、reason。有 until 且已到期、無整管冷卻時直接轉（c），不受 24 小時規則延長。（c）其餘無有效結果者：無列、時間壞或晚於 now+60s、reason 為 not_checked／disabled／stale、過期 true、checked_at+24 小時已不晚於 now 的無 until false（恰滿 24 小時即轉推算，`checked_at + 24h > now` 才保持）；忽略其 checked_at、source、reason，但保留可解析且未到期的 snapshot cooldown_until，與未到期整管冷卻取最大；任一存在則 false，否則 true；checked_at=null、source=cooldown、無 reason。過期 true 同樣依冷卻推算。`source=cooldown` 的 true 不等於已驗證。模型冷卻不使整管 false。**所有非 Zen-manual 列的 cooldown_until 一律輸出未到期整管／模型／snapshot 冷卻的最大值（現行行為），與 available 無關，推算列亦同**；沒有任何未到期冷卻則省略。until 嚴格大於 now 才未到期。測試：stale false/auth 無 until，24h 內 false、滿 24h 轉推算（無冷卻 true）；stale false 有 until 未到期 false、已過去 true；stale false 無 until 但整管冷卻未到期 false 直到到期；stale true 加未來 snapshot until（false）與過去／等於 now（true）、最大值、壞日期、舊特殊列、只有模型冷卻（true 且 cooldown_until 為模型 until）與邊界（-3600／-3601、+60／+61、24h 邊界）；無上游呼叫。Zen 無手動列亦使用同一推算；已有 manual 快照照 C-1 和 C-3。
+- **C-3 有效結果與新冷卻（不讀 audit）**：規則只有一條：有效非 Zen true 快照，遇未到期整管冷卻時投影 false，reason 省略、保留 checked_at／source；其他有效快照取原值。推導：commit 成功必於同交易清整管冷卻（若期間有新登記則本來就寫 false／rate_limit，不會是 true），故任何與有效 true 快照同時存活的未到期整管冷卻必然晚於該快照；`lgwctl` 的 cooldown_replace 也是新的整管列，同理。因此不需比較 audit 時間，也沒有同秒或缺 audit 的特例。模型級冷卻不觸發覆蓋，只影響 C-2 的 cooldown_until。同一 SQLite 交易讀快照與整管冷卻。Zen manual 不適用：維持原值且不輸出 cooldown_until；這是已知不一致，因手動控制原意及本批不改 availability-set，建議批 2 與 Zen 探測優先序一併重新決定。測試：true 加未到期整管冷卻（false）、冷卻已過期與已清除（true）、只有模型冷卻（true）、有效 false 不變、Zen 手動不變。這是 #389 對外語意變更，冷卻介入可能令先前 true 變 false；呼叫方仍須保留實際請求失敗後的降級。
+- **C-4 不探測管**：擴充既有 `availability_enabled` 為此 API 的顯示資格；出廠政策僅將現有 openrouter、opencode-go 設 false（groq、claude-company 原本不在出廠政策）；自訂政策若加入 groq、claude-company 亦須設 false。其他管沿用 true 預設。讀取側不輸出 false 的管，不新增旗標或每管程式特例。測試：出廠兩管在政策且 false 時不列；自訂政策加入 groq／claude-company 並設 false 時不列；不影響 resolve、授權或 checker 設定。既有自訂政策未明設仍預設 true，部署須合併政策，不能假定所有安裝自動獲得設定。本人已決定採不輸出。
+- **C-5 checker**：缺檔／壞檔、非法 entry、probe_enabled=false 不呼叫 start／commit 或上游、不清冷卻；其餘管正常隔離。不抹既有快照：關閉探測後有效結果直到過期才退冷卻推，Zen 手動不變。測試原先 true 的快照在停用後仍有效及過期後推算，設定壞檔整輪無寫入。
+- **C-6 相容 socket**：保留 REASONS 與特殊 commit 格式／uid／無 start_seq 語意至少一個 release 供舊 checker，後續另案移除，收到後存舊列，讀取依 C-2；正常成功清冷卻、並行 audit、失敗及 Zen availability-set 不變。測試舊 checker → 新 daemon、新 checker → 舊 daemon、Zen 手動及正常提交；無 schema migration 或寫入舊列清除。回滾舊 daemon 後舊列又顯示 not_checked／disabled，無新特殊列時舊 daemon 仍會對無列／過期顯示 not_checked／stale；回滾是行為回退，保留 DB，不承諾二元契約。
+- **C-7 對外與 CLI**：回 schema=1、items 順序仍依政策 priority；每項 id、boolean available、checked_at、source 必有，reason 只允許 C-1 碼且按 C-1 省略，cooldown_until 選填。`lgwctl availability` 維持印 API JSON，含 source=cooldown 和 null，不能自行補特殊 reason；測試端點及 CLI 解碼逐值相等、所有路徑無三種禁碼。無新增 usage 欄位。
+- **C-8 故障與界線**：socket 無法建立時 daemon 繼續服務，無有效結果依 C-2；resolve／list／auto-switch 與認證、權限、audit 保持既有行為。測試 socket 失敗的整管冷卻有無、端點仍可讀及路由不變。
+
+## 風險與建議
+stale 曾 fail-closed；現在無有效結果且無未到期冷卻為 true，探測失效或 checker／socket 故障會誤報可用，甚至長期如此。source=cooldown 和 checked_at=null 可辨認推算，不代表已驗證；建議監控 checker 與資料年齡、呼叫方保留實際請求失敗後的降級／冷卻，並由本人接受此取捨。有效 true 快照遇未到期整管冷卻會覆蓋為 false（C-3，推導見該條）；Zen manual 仍可能忽略冷卻。呼叫方不能以本欄取代路由與冷卻檢查。
+
+過期 false 的 24 小時上限（C-2）：無 until 的失敗（auth、network 等）若永遠保持 false，checker 壞掉就永遠不可用；若一過期就轉 true，剛失敗的管一小時後就被誤報可用。24 小時是兩者折衷，讓人工處理認證問題有一天的時間；它是單一常數 `STALE_FALSE_MAX_AGE`，實作與測試以常數引用，要調整不需改結構，調整值由本人決定。有 until 的 false 依 until 而非 24 小時。
+
+隱藏管（C-4 設為 false）需同時改政策與 checker.json 的 `probe_enabled`，兩處分開；只改其一仍會出現不一致（只改政策：checker 仍探測並可能清冷卻；只改 checker.json：仍被列出）。本批不處理，只在上線文件與 tasks 明列。
+
+不加新權限（沿用 availability op、socket UID）、不加持久狀態（只讀現有表）、不加針對隱藏管的程式分支（只用既有政策欄位），不新增旗標；source=cooldown 是投影來源而非持久狀態。
+
+## 下一步瘦身選項（本批不實作）
+只保留 id／available／usage?／cooldown_until，移除 checked_at／source／reason；schema 版本與遷移另案核准。檢索 `lgw/`、`lgwctl/`、`tests/`：`lgw/client.py:285` 只轉送原始 JSON，`lgwctl/usage.py:261` 原樣印 JSON，本身不解析這些欄位，但其輸出的外部腳本可能依賴，無法以 repo grep 排除；`tests/test_availability.py` 斷言 checked_at、source、reason 及舊碼，`tests/test_availability_socket.py` 斷言 reason，須更新。隱藏管不列也會破壞依完整 id 集合的呼叫方；相容欄位不等於行為相容。先盤點外部消費者及遷移後再移除。

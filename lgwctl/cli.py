@@ -73,7 +73,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("sync", help="手動跑一次 key 拉取（等同 key-sync）")
 
-    sub.add_parser("availability", help="查看各訂閱的可用性快照")
+    sub.add_parser("availability", help="查看各訂閱的二元可用性投影")
     p_avset = sub.add_parser("availability-set", help="手動標記 Zen 可用性（root）")
     p_avset.add_argument("id")
     p_avset.add_argument("--available", required=True, choices=("true", "false"))

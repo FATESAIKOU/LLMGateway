@@ -259,7 +259,7 @@ def run(layout, *, role=None, agent=None, data=None, out=None, err=None,
 
 
 def run_availability(layout, *, out=None, err=None, client=None):
-    """以管理 principal 查詢並輸出可用性快照。"""
+    """以管理 principal 查詢並原樣輸出二元可用性投影（含 source=cooldown 與 null）。"""
     import json
     out = print if out is None else out
     err = (lambda text: print(text, file=sys.stderr)) if err is None else err
