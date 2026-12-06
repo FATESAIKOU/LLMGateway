@@ -55,26 +55,33 @@ AGENT = {
     'antigravity-claude-oss': 'agy',
     'claude-personal': 'claude-code',
 }
-# 認證失敗的樣式（signals.classify 只判額度，認證另列於此）
+# 認證失敗的強樣式（signals.classify 只判額度，認證另列於此）。
+# 樣式來源是推定、無實機樣本；刻意不收泛詞（裸 401、unauthorized、authentication），
+# 免得 docker registry、proxy、MCP 的雜訊被判成 auth。
 AUTH_RE = re.compile(
-    r'\b401\b|unauthori[sz]ed|invalid api key|token (?:expired|invalid)'
-    r'|authentication (?:failed|error)|not authenticated',
+    r'invalid api key|invalid_api_key|token (?:has )?expired|not logged in|authentication_error',
     re.IGNORECASE,
 )
 OK_RE = re.compile(r'\bOK\b')
+# docker 自己的失敗：daemon／映像拉取（125）、無法執行（126）、找不到入口（127）
+DOCKER_ERROR_CODES = (125, 126, 127)
 
 
 def classify_result(subscription, returncode, stdout, stderr):
     """判定一個容器的結果。回傳 ``ok``／``rate_limit``／``auth``；None 表示 unknown（不寫該列）。
 
     成功只看 exit 0 且 stdout 含 OK（不看 stderr，codex 的啟動橫幅在 stderr）。
-    失敗只在 stderr 判額度用盡或認證失敗；其餘（含逾時、容器起不來）一律 None。
+    失敗：docker 層錯誤（125／126／127）一律 None；額度判定對 stdout＋stderr 合併文字；
+    認證只在 exit≠0 且 stdout 為空時才判（stdout 有內容就不下認證結論）。其餘一律 None。
     """
     if returncode == 0:
         return 'ok' if OK_RE.search(stdout or '') else None
-    if classify(AGENT[subscription], stderr or '').kind == 'exhausted':
+    if returncode in DOCKER_ERROR_CODES:
+        return None
+    text = (stdout or '') + '\n' + (stderr or '')
+    if classify(AGENT[subscription], text).kind == 'exhausted':
         return 'rate_limit'
-    if AUTH_RE.search(stderr or ''):
+    if not (stdout or '').strip() and AUTH_RE.search(text):
         return 'auth'
     return None
 

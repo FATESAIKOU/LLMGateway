@@ -11,6 +11,8 @@ import stat
 import time
 from pathlib import Path
 
+import pytest
+
 from lgwd.checker.handoff import read_handoff
 from lgwd.checker import runner
 
@@ -316,3 +318,90 @@ def test_probed_at_is_taken_before_each_container_starts(tmp_path, monkeypatch):
     env.rows()
     kinds = [argv[0] for argv in env.calls() if argv and argv[0] in ('clock', 'run')]
     assert kinds == ['clock', 'run'] * 4
+
+
+# --- W1：classify_result 保守判定（審查 REPORT-419-prb-rev 的誤判情境）---
+
+@pytest.mark.parametrize('sub, rc, stdout, stderr', [
+    # docker 層：映像拉取被 registry 拒絕（exit 125）
+    ('chatgpt-personal', 125, '', 'docker: Error response from daemon: pull access denied for mlp-worker-default, '
+                                  'repository does not exist or may require authentication: unauthorized: '
+                                  'authentication required.'),
+    ('chatgpt-personal', 125, '', 'docker: ... Head "https://registry/v2/x/manifests/latest": unauthorized'),
+    # CLI 輸出含 401 的 proxy 雜訊（exit 1）
+    ('chatgpt-personal', 1, '', 'ERROR: stream error: http 401 Unauthorized from proxy while fetching update'),
+    # MCP 工具的 401 與認證無關（exit 1）
+    ('antigravity-gemini', 1, '', 'tool call failed: file not found (HTTP 401 from MCP server) -- unrelated'),
+])
+def test_classify_false_positive_scenarios_are_unknown(sub, rc, stdout, stderr):
+    assert cli.classify_result(sub, rc, stdout, stderr) is None
+
+
+@pytest.mark.parametrize('rc', [125, 126, 127])
+def test_docker_layer_exit_codes_are_always_unknown(rc):
+    assert cli.classify_result('chatgpt-personal', rc, '', 'usage limit reached') is None
+    assert cli.classify_result('claude-personal', rc, '', 'Invalid API key · Please run /login') is None
+    assert cli.classify_result('antigravity-gemini', rc, '', QUOTA_STDERR) is None
+
+
+def test_claude_quota_in_stdout_is_judged():
+    assert cli.classify_result('claude-personal', 1, 'You have reached your spend limit', '') == 'rate_limit'
+
+
+def test_claude_auth_message_in_stdout_is_unknown_not_auth():
+    # stdout 有內容就不下認證結論（PM 裁定 (b)）；寧可 unknown 也不誤標 no auth
+    assert cli.classify_result('claude-personal', 1, 'Invalid API key · Please run /login', '') is None
+    assert cli.classify_result('claude-personal', 1, 'some output', 'Invalid API key') is None
+
+
+def test_strong_auth_patterns_still_map_to_auth_when_stdout_empty():
+    assert cli.classify_result('claude-personal', 1, '', 'Not logged in · Please run /login') == 'auth'
+    assert cli.classify_result('claude-personal', 1, '', '{"type":"error","error":{"type":"authentication_error"}}') == 'auth'
+
+
+def test_agy_third_party_quota_stays_rate_limit():
+    assert cli.classify_result('antigravity-gemini', 3, '', QUOTA_STDERR) == 'rate_limit'
+    assert cli.classify_result('antigravity-claude-oss', 3, '', QUOTA_STDERR) == 'rate_limit'
+
+
+# --- M12／M14／M15：容器 argv 硬化與掛載白名單 ---
+
+FORBIDDEN_PREFIXES = ('--privileged', '--cap-add', '--pid', '--network', '--net', '--ipc', '--uts',
+                      '--userns', '--device', '--security-opt')
+
+
+def test_every_container_argv_is_hardened_and_mounts_only_login_paths(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    env.rows()
+    allowed_sources = {str(env.codex), str(env.token)} | {
+        str(env.onboard / rel) for rel in cli.AGY_ONBOARD_REL}
+    assert env.runs()
+    for argv in env.runs():
+        assert '--rm' in argv
+        assert argv[argv.index('--user') + 1] == env.cfg.user
+        assert not any(arg.startswith(FORBIDDEN_PREFIXES) for arg in argv)
+        assert not any(arg == '/' or arg.startswith('/:') for arg in argv)
+        for i, arg in enumerate(argv):
+            if arg == '-v':
+                assert argv[i + 1].split(':')[0] in allowed_sources
+
+
+# --- M17：交接檔確實 chown 到 handoff 群組 ---
+
+def test_write_handoff_chowns_to_handoff_group(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    rows = env.rows()
+    calls = []
+    real_chown = os.chown
+
+    def record(path, uid, gid, *args, **kwargs):
+        calls.append((path, uid, gid))
+        return real_chown(path, uid, gid)
+
+    monkeypatch.setattr(cli.os, 'chown', record)
+    cli.write_handoff(env.cfg, rows)
+    expected_gid = grp.getgrnam(env.cfg.handoff_group).gr_gid
+    assert len(calls) == 1
+    path, uid, gid = calls[0]
+    assert os.path.dirname(path) == str(env.run_dir)
+    assert uid == -1 and gid == expected_gid
