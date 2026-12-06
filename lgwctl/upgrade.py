@@ -38,6 +38,17 @@ try:
             raise ValueError("invalid installed role table")
     else:
         print("installed role table absent: skipped")
+    # #417：名冊可選。存在時新版必須驗過；缺檔不阻止升級；沒有名冊解析器的舊 tag 不強制。
+    try:
+        from lgwd import roster
+    except ImportError:
+        roster = None
+    if roster is not None and os.path.exists(sys.argv[4]):
+        with open(sys.argv[4], "rb") as fh:
+            try:
+                roster.parse(fh.read(roster.MAX_BYTES + 1))
+            except roster.RosterError:
+                raise ValueError("invalid installed role roster")
 except PolicyError as exc:
     print(exc)
     sys.exit(1)
@@ -63,7 +74,7 @@ def _dry_run_policy(layout, tag_dir: str, report) -> bool:
     """用**新 tag 目錄裡的 lgwd** 驗那一版的 policy（不過就不切）。"""
     policy_path = os.path.join(tag_dir, "policy", "default.json")
     try:
-        proc = runmod.run([layout.python3, "-c", DRY_RUN_SNIPPET, policy_path, os.path.join(tag_dir, "policy", "role-rotation.default.json"), layout.role_table_file],
+        proc = runmod.run([layout.python3, "-c", DRY_RUN_SNIPPET, policy_path, os.path.join(tag_dir, "policy", "role-rotation.default.json"), layout.role_table_file, layout.role_roster_file],
                           cwd=tag_dir, timeout=runmod.DEFAULT_TIMEOUT)
     except runmod.RunError as exc:
         report.fail("policy", f"dry-run 跑不起來（{layout.python3} {exc.kind}）")

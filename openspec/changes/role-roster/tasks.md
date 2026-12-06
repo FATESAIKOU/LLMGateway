@@ -6,7 +6,7 @@
 ## 2. PR 1：讀取與查詢（單獨合併安全）
 
 - [ ] 2.1 加解析器及 fixture，嚴格驗證和漂移測試（C-1～C-3）；新增快照、provider、熱重載及三條查詢、route→op 映射和測試；在 `http.py` `_respond` 的 cooldown else 前增專屬分支，修改現有 200-only／resolve-only no-store 條件與 ApiError 路徑以涵蓋 C-7 指定業務回應，並對各狀態測標頭；同步 `tests/e2e_auth.py` 的 `ROUTE_TEMPLATES` 鏡像與請求表（C-7～C-10、C-13～C-16）；無名冊時新端點 503，舊端點與選模不變（C-6）。
-- [ ] 2.2 更新 registry-errors delta、`lgwd/errors.py` 與 `lgwd/http.py` 路由及 `_match_route` docstring、`docs/deploy.md`、`docs/model-rotation.md`，核對 `lgwctl` layout、升級 dry-run 的舊版回滾與可選名冊缺檔：新版需驗存在的名冊，不存在不阻止升級；舊 tag 無解析器時不強制執行新解析器。測試損壞、缺檔和回滾。
+- [ ] 2.2 更新 registry-errors delta、`lgwd/errors.py` 與 `lgwd/http.py` 路由及 `_match_route` docstring、`docs/deploy.md`、`docs/model-rotation.md`，核對 `lgwctl` layout、升級 dry-run 的舊版回滾與可選名冊缺檔：名冊存在時新版須通過驗證，缺檔不阻止升級；舊 tag 無解析器時不強制執行新解析器。測試損壞、缺檔和回滾。
 - [ ] 2.3 依 C-5 加 `llmgwctl check` 的 roster 唯讀檢查與回滾相容測試；第一 PR 未同步前缺檔應提示 todo，不能使既有服務退化。
 
 ## 3. PR 2：同步（依 PR 1；單獨合併安全）

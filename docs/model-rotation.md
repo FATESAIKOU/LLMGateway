@@ -19,6 +19,8 @@
 
 `resolve?role=` 使用角色輪換表的格序；既有 `GET /v1/roles/{role}` 依 policy 的 `roles.<role>.order` 回候選訂閱，兩者順序各自獨立。
 
+#417 唯讀查詢：`GET /v1/rotation` 回 `resolve?role=` 實際使用的完整輪換表快照（與 resolve 同一份，不依 agent、data 或候選篩選；每格明列 agent、subscription、model、effort、tier、family、short_only、unscored）。`GET /v1/roster` 與 `GET /v1/roster/{role}` 回角色名冊屬性（單席、預設 harness id、是否必須明寫），不含模型。三者沿用既有 `roles` 操作授權，業務回應帶 `Cache-Control: no-store`。
+
 ## 怎麼讀
 
 - 「主觀」是 AI 判斷，不是實測。

@@ -24,8 +24,8 @@
 ### 資料與驗證
 
 - **C-1**：`role-roster.json` 為無 BOM 的嚴格 UTF-8 JSON（原始 bytes 先以 strict `decode("utf-8")` 解碼並拒絕 BOM，不能直接讓 JSON bytes 解碼自動偵測 UTF-16／32），頂層恰為 `{"schema":1,"roles":[...]}`，schema 必須是整數 1（布林不算）；roles 為非空陣列，每筆恰含 `name`、`single`、`default_harness`、`harness_required` 四鍵，兩個旗標必須為布林。上限 1 MiB 原始 bytes，有限讀取 1 MiB + 1；拒絕重複 JSON 物件鍵、重複角色名、非有限數、錯誤 UTF-8、缺鍵及未知鍵。測試分別注入各類錯誤、邊界、UTF-8 BOM、UTF-16／32 及超限檔，均拒絕而合法檔接受。
-- **C-2**：角色名為 1–64 個 ASCII 字元，文法 `[A-Za-z][A-Za-z0-9_-]*`，用 `re.fullmatch` 驗證，精確、區分大小寫，不 trim、轉大小寫或推導。`default_harness` 為 null 或 1–256 ASCII 字元之完整 id，限制為 `namespace:name@version`，三段各以英數字開頭，其餘只允許英數、`.`、`_`、`-`，例如 `atelier:worker-team-pm@v11`；不驗其是否存在、不推導版本，也不把 harness_required 與 null 做互斥。測試大小寫、名稱尾端換行、非法字元、缺段、空白、超長與合法示例。此格式是 Gateway 最小邊界，非宣稱 Atelier 完整文法；交 PMO/MLP 確認。
-- **C-3**：執行期驗證不要求名冊等於 `ROLES` 或 `SELECTABLE_ROLES`：前者仍管政策／授權，後者仍只管輪換表；名冊可描述 PMO、PM，也可新增符合文法之名稱，新增不會自動改政策或授權。版本控制的公開測試 fixture 與 keys 首版使用同一份經 PMO 確認的角色集合；CI 測試 fixture 集合恰等於 `ROLES`、`SELECTABLE_ROLES` 是其子集。keys 庫也須以同一解析器及集合測試檢查實際檔，否則公開 fixture 無法偵測私有資料漂移。測試刪、加角色使集合檢查失敗；這是過渡期的協調閘門，不是執行期拒收與自動同步。
+- **C-2**：角色名為 1–64 個 ASCII 字元，文法 `[A-Za-z][A-Za-z0-9_-]*`，用 `re.fullmatch` 驗證，精確、區分大小寫，不 trim、轉大小寫或推導。`default_harness` 為 null 或 1–256 ASCII 字元之 id，限制為 `namespace:name`，後面可選接 `@version`（缺則解析為最新版），三段各以英數字開頭，其餘只允許英數、`.`、`_`、`-`，例如 `atelier:worker-team-arch`、`atelier:worker-team-pm@v11`；非法如缺 namespace 或 name、空 `@`（`a:b@`）、多個 `@`、空白；不驗其是否存在、不推導版本，也不把 harness_required 與 null 做互斥。測試大小寫、名稱尾端換行、非法字元、缺段、空白、超長與合法示例。此格式是 Gateway 最小邊界，非宣稱 Atelier 完整文法；交 PMO/MLP 確認。
+- **C-3**：執行期驗證不要求名冊等於 `ROLES` 或 `SELECTABLE_ROLES`：前者仍管政策／授權，後者仍只管輪換表；執行期接受任何符合文法的角色名（不以 `ROLES` 為白名單），名冊可描述 PMO、PM；新增角色不會自動改政策或授權，過渡期 CI 要求與 `ROLES` 相等，新增角色須先改 `ROLES` 並經本人裁定。版本控制的公開測試 fixture 與 keys 首版使用同一份經 PMO 確認的角色集合；CI 測試 fixture 集合恰等於 `ROLES`、`SELECTABLE_ROLES` 是其子集。keys 庫也須以同一解析器及集合測試檢查實際檔，否則公開 fixture 無法偵測私有資料漂移。測試刪、加角色使集合檢查失敗；這是過渡期的協調閘門，不是執行期拒收與自動同步。
 
 ### 分發、載入和相容性
 
@@ -54,5 +54,5 @@
 
 - **C-13**：`GET /v1/roster` 回 `{"schema":1,"roles":[{"role":"PM","single":true,"default_harness":null,"harness_required":false},...]}`；順序沿名冊檔陣列，與 C-8 單筆欄位一致，無有效名冊回 503 `roles_unavailable`。每次讀同一個不可變名冊快照，不受輪換表是否存在影響。測試單筆與整表一致、順序、缺檔及查詢期間換檔不混合版本。
 - **C-14**：`GET /v1/rotation` 回 `{"schema":1,"roles":{"impl":[{"agent":"opencode","subscription":"opencode-zen","model":"example-model","effort":null,"tier":"free","family":"example","short_only":false,"unscored":false}],...}}`；以 `lgwd` 供 `resolve?role=` 使用的同一個有效 `RoleTable` 快照為唯一來源，所有 `SELECTABLE_ROLES` 的 JSON 鍵按 `SELECTABLE_ROLES` 順序序列化（JSON object 鍵序不具語意），每個 slot 保持選模快照順序，明列以上八欄，省略的兩個選填旗標序列化為 false。不得重讀原始 keys 或私庫、不重新選格、不按候選／呼叫者篩選、不另維護快取。無有效表回 503 `roles_unavailable`；沿用目前啟動 tag fallback、換檔與無效更新保留最後有效表，不把無名冊誤判為輪換表不可用。兩個整表各由最多 1 MiB 的輸入檔構造，補入預設旗標會增加輸出但仍與輸入同一量級，無需另設硬回應大小上限；測試大檔及 schema、字段、順序、預設值、讀者可還原有效快照、fallback、壞更新、無表、併發與 resolve 使用同一快照（同一次觀測，允許兩次請求間版本改變）。
-- **C-15**：三個新路由共同按 C-10 和 C-8 認證、授權、query，並按 C-7 no-store；舊 roles 端點保持原狀。測試每個端點在 enforce 有／無 roles op、無簽章、warn 與 off，以及 query 和簽章竄改；以舊 reader 測有效輸入、缺 agent、未知角色回覆和原有授權未改變。
+- **C-15**：三個新路由共同按 C-10 和 C-8 認證、授權、query，no-store 範圍按 C-7（業務 200、單筆 404 `unknown_role`、503；認證／授權與其他錯誤不要求）；舊 roles 端點保持原狀。測試每個端點在 enforce 有／無 roles op、無簽章、warn 與 off，以及 query 和簽章竄改；以舊 reader 測有效輸入、缺 agent、未知角色回覆和原有授權未改變。
 - **C-16**：回覆必須只由名冊和輪換表的白名單欄位建構；不輸出 raw JSON 的額外欄、key、token、環境變數、使用量、冷卻或私有資料。測試輸入／keys 中放不同 canary，檢查兩種整表與單筆的回覆及錯誤、log；靜態假資料測試不能取代 PMO 對實際名冊／輪換表的發布前審核。

@@ -11,6 +11,12 @@
                                               → service.resolve(...)（design 決定 1～3）
   GET  /v1/roles/{role}?agent=[&data=]        → service.role_candidates(role, agent, data)
                                               （#100；spec role-allocation）
+  GET  /v1/roster                             → service.roster_list()
+                                              （#417；spec role-roster）
+  GET  /v1/roster/{role}                      → service.roster_item(role)
+                                              （#417；查無＝404 unknown_role）
+  GET  /v1/rotation                           → service.rotation()
+                                              （#417；選模實際使用的輪換表快照）
   其他路徑與方法一律 404（含 GET 以外對 /v1/usage 與 /healthz 的方法）。應用層認證
   依模式（#222；設計與 delta 見 ``openspec/changes/lgw-resolve-auth``）：``off``
   （預設，本人 gateway-v0 決定 5a）不要求憑證，與舊版行為相同；``warn``／``enforce``
@@ -121,7 +127,23 @@ _ROUTE_TEMPLATES = {
     "resolve": "/v1/resolve",
     "roles": "/v1/roles/{role}",
     "cooldown": "/v1/subscriptions/{id}/cooldown",
+    "roster_list": "/v1/roster",
+    "roster_item": "/v1/roster/{role}",
+    "rotation": "/v1/rotation",
 }
+
+# C-10：內部路由名 → 授權 op 的單一固定映射。三個新路由沿用既有 `roles` op；
+# 其他路由不在此表，op 就是路由名（既有行為不變）。授權時 role／agent 對新路由
+# 恆為 None（它們沒有 agent，只檢 ops）。
+_ROUTE_OP = {
+    "roster_list": "roles",
+    "roster_item": "roles",
+    "rotation": "roles",
+}
+
+# C-7：這三個新路由的業務回應（200、單筆 404 unknown_role、503 roles_unavailable）
+# 都帶 no-store；認證／授權、未知路由與其他錯誤沿用現有標頭規則。
+_NO_STORE_ROUTES = frozenset(("roster_list", "roster_item", "rotation"))
 
 # _respond 的「body 還沒讀」標記：off 與 D1 一樣在 service 之前才讀（同一個 try）。
 _UNREAD = object()
@@ -206,7 +228,8 @@ def _send_empty(handler: BaseHTTPRequestHandler, status: int) -> None:
 
 def _match_route(method: str, path: str):
     """回 ("healthz",) ｜ ("list",) ｜ ("usage",) ｜ ("cooldown", id) ｜ ("resolve",)
-    ｜ ("roles", role) ｜ None。"""
+    ｜ ("roles", role) ｜ ("roster_list",) ｜ ("roster_item", role) ｜ ("rotation",)
+    ｜ None。"""
     if path == "/healthz":
         # 健康檢查（#246）：只認 GET；query 不參與路由（/healthz?x=1 也是 200），
         # /healthz/ 與 /v1/healthz 落到下面的 404。
@@ -219,11 +242,19 @@ def _match_route(method: str, path: str):
         return ("usage",) if method == "GET" else None
     if path == "/v1/resolve":
         return ("resolve",) if method == "GET" else None
+    if path == "/v1/roster":
+        return ("roster_list",) if method == "GET" else None
+    if path == "/v1/rotation":
+        return ("rotation",) if method == "GET" else None
     parts = path.split("/")
     # ["", "v1", "roles", "{role}"]
     if (method == "GET" and len(parts) == 4
             and parts[1] == "v1" and parts[2] == "roles" and parts[3]):
         return ("roles", unquote(parts[3]))
+    # ["", "v1", "roster", "{role}"]（與 roles 同形：先切 segment 再 decode 一次）
+    if (method == "GET" and len(parts) == 4
+            and parts[1] == "v1" and parts[2] == "roster" and parts[3]):
+        return ("roster_item", unquote(parts[3]))
     # ["", "v1", "subscriptions", "{id}", "cooldown"]
     if (method == "POST" and len(parts) == 5
             and parts[1] == "v1" and parts[2] == "subscriptions" and parts[3]
@@ -455,7 +486,7 @@ def _api_handler(service, mode: str, semaphore, gate=None, auth_log=None, clock:
                     # 下面 `_respond` 共用）；授權自己不再解析 query。
                     params, parse_error = _route_params(route, query)
                     reason = authorize(
-                        verdict.permissions, route[0],
+                        verdict.permissions, _ROUTE_OP.get(route[0], route[0]),
                         agent=params.get("agent") if params is not None else None,
                         role=route[1] if route[0] == "roles" else None)
                     if reason is not None:
@@ -522,6 +553,7 @@ def _api_handler(service, mode: str, semaphore, gate=None, auth_log=None, clock:
             執行時才有值，其餘一律 ``None``；以關鍵字轉給 service，寫進同一筆業務
             稽核（C-912）。
             """
+            no_store = route[0] in _NO_STORE_ROUTES
             try:
                 if route[0] == "healthz":
                     # 不碰 service 的任何屬性、不讀 body、不寫 DB、不進稽核。
@@ -532,6 +564,15 @@ def _api_handler(service, mode: str, semaphore, gate=None, auth_log=None, clock:
                     status, payload = 200, service.availability()
                 elif route[0] == "usage":
                     status, payload = 200, service.list_usage_summary()
+                elif route[0] == "roster_list":
+                    # C-13：整份名冊；專屬分支必須在 cooldown 的 else 之前。
+                    status, payload = 200, service.roster_list()
+                elif route[0] == "roster_item":
+                    # C-8／C-9：單筆；查無角色是 404 unknown_role（只此端點）。
+                    status, payload = 200, service.roster_item(route[1])
+                elif route[0] == "rotation":
+                    # C-14：與 resolve?role= 共用的輪換表快照。
+                    status, payload = 200, service.rotation()
                 elif route[0] == "resolve":
                     q = _resolve_query(query) if params is None else params
                     if "role" in q:
@@ -576,7 +617,9 @@ def _api_handler(service, mode: str, semaphore, gate=None, auth_log=None, clock:
                 return
             except ApiError as exc:
                 _LOG.info("%s %s -> %s", method, path, exc.status)
-                _send_json(self, exc.status, exc.body(), headers=_retry_after_headers(exc, clock.now()))
+                _send_json(self, exc.status, exc.body(),
+                           no_cache=no_store and exc.status in (404, 503),
+                           headers=_retry_after_headers(exc, clock.now()))
                 return
             except Exception as exc:  # 未預期錯誤：一律泛化 500，只記例外種類
                 _LOG.info("%s %s -> %s", method, path, 500)
@@ -589,7 +632,7 @@ def _api_handler(service, mode: str, semaphore, gate=None, auth_log=None, clock:
             elif status == 200 and route[0] == "resolve":
                 _send_json(self, status, payload, no_cache=True)
             else:
-                _send_json(self, status, payload)
+                _send_json(self, status, payload, no_cache=no_store)
 
     return ApiHandler
 

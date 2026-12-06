@@ -98,6 +98,8 @@ OPS_DIR_NAME = "ops-scripts"
 KEYSYNC_BIN_NAME = "key-sync"
 ROLESYNC_BIN_NAME = "role-sync"
 ROLE_TABLE_NAME = "role-rotation.json"
+# #417（C-4）：獨立角色名冊，與輪換表分開的檔（PR 2 的 role-sync 才寫入）。
+ROLE_ROSTER_NAME = "role-roster.json"
 ROLESYNC_SHA_NAME = ".rolesync.sha"
 ROLESYNC_STATUS_NAME = ".rolesync.status"
 TUNNEL_BIN_NAME = "llmgateway-tunnel"
@@ -457,6 +459,10 @@ class Layout:
     @property
     def role_table_file(self):
         return os.path.join(self.state_dir, ROLE_TABLE_NAME)
+
+    @property
+    def role_roster_file(self):
+        return os.path.join(self.state_dir, ROLE_ROSTER_NAME)
 
     @property
     def rolesync_status_file(self):
