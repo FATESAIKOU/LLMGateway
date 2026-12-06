@@ -18,6 +18,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 try:
     from .lgwctl_fakes import (
@@ -43,6 +44,8 @@ from lgwctl.report import Report
 from lgwctl.upgrade import DRY_RUN_SNIPPET
 
 CANARY = "canary-417-roster-never-real"
+#: 固定的「現在」：門檻的邊界（1800 秒）用假時鐘判，不靠真實時間差（真時鐘下 1800 會飄）。
+NOW = 1_800_000_000.0
 VALID = json.dumps({"schema": 1, "roles": [
     {"name": "PM", "single": True, "default_harness": None, "harness_required": False}]}).encode()
 
@@ -77,10 +80,23 @@ class RosterCheckTests(unittest.TestCase):
         level, out = self.run_check()
         self.assertEqual(level, "ok", out)
 
+    def run_check_at_now(self):
+        with mock.patch.object(check.time, "time", return_value=NOW):
+            return self.run_check()
+
+    def write_at_now(self, raw: bytes, age: float):
+        Path(self.path).write_bytes(raw)
+        os.utime(self.path, (NOW - age, NOW - age))
+
     def test_valid_but_older_than_thirty_minutes_is_todo(self):  # C-5：超過 1800 秒未更新
-        self.write(VALID, age=1801)
-        level, out = self.run_check()
+        self.write_at_now(VALID, age=1801)  # 1801 秒：超過門檻，必須 todo
+        level, out = self.run_check_at_now()
         self.assertEqual(level, "todo", out)
+
+    def test_exactly_thirty_minutes_is_not_old(self):  # C-5 邊界：1800 秒本身不算舊
+        self.write_at_now(VALID, age=1800)
+        level, out = self.run_check_at_now()
+        self.assertEqual(level, "ok", out)
 
     def test_unparseable_file_is_fail_without_leaking_content(self):  # C-5、C-16
         self.write(b'{"schema":1,"schema":1,"roles":[],"x":"' + CANARY.encode() + b'"}')

@@ -93,15 +93,6 @@ ROUTES = (
 )
 HEALTHZ = ("healthz", "GET", "/healthz", b"")
 
-#: #417：三條角色名冊／輪換表唯讀路由（C-10）。刻意不加進 ROUTES：本 board 沒有
-#: role-roster.json，ROUTES 的矩陣斷言期待 200，這裡會得到 503。由專屬測試以有名冊的
-#: board 驗證。
-ROSTER_ROUTES = (
-    ("roster_list", "GET", "/v1/roster", b""),
-    ("roster_item", "GET", "/v1/roster/PM", b""),
-    ("rotation", "GET", "/v1/rotation", b""),
-)
-
 #: 認證日誌要對得上的路由模板（`lgwd.http._ROUTE_TEMPLATES` 的同形狀）。
 ROUTE_TEMPLATES = {
     "list": "/v1/subscriptions",
@@ -987,7 +978,6 @@ __all__ = [
     "NARROW_PRINCIPAL",
     "PRLIMIT",
     "ROUTES",
-    "ROSTER_ROUTES",
     "ROUTE_TEMPLATES",
     "SAMPLES",
     "SSH_KEYGEN",

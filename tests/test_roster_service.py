@@ -13,6 +13,7 @@ import threading
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from lgwd import main as gateway_main
 from lgwd import roletable, roster
@@ -181,6 +182,19 @@ class RosterReloadTests(unittest.TestCase):
         gw = _gw(self.path, roster_value=roster.load_valid(self.path),
                  stamp=gateway_main._stat_stamp(self.path))
         self.assertFalse(self.reload(gw))
+
+    def test_successful_load_records_stamp_so_next_call_does_not_reparse(self):  # M12
+        # 第一次成功載入必須推進 stamp；之後同一個檔不應再被開啟、解析。改壞（成功後
+        # 不記 stamp）時，第二次呼叫會再進 load_valid，這裡的計數會轉紅。
+        self.write(roster_bytes("PM"))
+        gw = _gw(self.path)
+        self.assertTrue(self.reload(gw))
+        self.assertEqual(gw._roster_stamp, gateway_main._stat_stamp(self.path))
+        with mock.patch.object(gateway_main.roster, "load_valid",
+                               wraps=roster.load_valid) as spy:
+            self.assertFalse(self.reload(gw))
+            self.assertFalse(self.reload(gw))
+        spy.assert_not_called()
 
     def test_bad_update_keeps_last_valid_snapshot_and_warns_once(self):
         self.write(roster_bytes("PM"))

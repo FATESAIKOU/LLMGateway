@@ -130,6 +130,18 @@ class RosterRouteTests(OffCase):
         self.assertEqual(self.call("GET", "/v1/roster/%50M")[:2], (200, PM_BODY))
         self.assertEqual(self.call("GET", "/v1/roster/pm")[:2], (404, UNKNOWN))
 
+    def test_double_encoding_is_not_decoded_twice(self):  # C-8、M14（安全）
+        # 路由先依原始 "/" 切段、再解碼一次。%2550 解一次得字面 "%50M"：是一段合法的
+        # 角色字串但不是任何角色，精確比對不到，所以現況回 404 unknown_role（路徑形狀
+        # 合法，不會落到 not_found）。若改成解碼兩次會得到 "PM" 而回 200，這裡會轉紅。
+        self.start(roster_value=self.roster, table=self.table)
+        status, body, headers = self.call("GET", "/v1/roster/%2550M")
+        self.assertEqual((status, body), (404, UNKNOWN))
+        self.assertNoStore(headers)
+        # %2F 解碼後含斜線，仍是單段、查無此角色：同樣 404 unknown_role，不會被當成多段路徑。
+        self.assertEqual(self.call("GET", "/v1/roster/PM%2FX")[:2], (404, UNKNOWN))
+        self.assertEqual(self.call("GET", "/v1/roster/%252F")[:2], (404, UNKNOWN))
+
     def test_query_is_ignored_for_new_routes(self):  # C-8
         self.start(roster_value=self.roster, table=self.table)
         for query in ("?agent=opencode", "?agent=a&agent=b&data=real", "?x=", "?"):
