@@ -49,6 +49,8 @@ def test_zen_fixed_endpoint_status_and_deadline(monkeypatch):
     assert mod._zen_request('secret') == (False, 'upstream_error')
     Response.status = 401
     assert mod._zen_request('secret') == (False, 'auth')
+    Response.status = 403
+    assert mod._zen_request('secret') == (False, 'auth')
     Response.status = 429
     assert mod._zen_request('secret') == (False, 'rate_limit')
     Response.status = 503
@@ -120,9 +122,13 @@ def test_ollama_failure_codes_and_no_secret(capsys):
 def test_no_login_commands_in_probe_path():
     from pathlib import Path
     import ast
-    source = (Path(__file__).resolve().parents[1] / 'lgwd/checker/probe.py').read_text()
-    tree = ast.parse(source)
-    assert not any(isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in ('login', 'logout') for node in ast.walk(tree))
+    root = Path(__file__).resolve().parents[1]
+    paths = list((root / 'lgwd/checker').rglob('*.py')) + [root / 'ops-scripts/lgw-probe']
+    for path in paths:
+        tree = ast.parse(path.read_text())
+        assert not any(isinstance(node, ast.Constant) and isinstance(node.value, str)
+                       and any(word in node.value.lower() for word in ('login', 'logout'))
+                       for node in ast.walk(tree)), path
 
 def test_checker_zen_and_handoff_submission(tmp_path, monkeypatch):
     import json
@@ -141,3 +147,148 @@ def test_checker_zen_and_handoff_submission(tmp_path, monkeypatch):
     client = Client()
     assert runner.run_once(config_path=str(config), lock_path=str(tmp_path / 'lock'), client=client, env={}) == 0
     assert client.calls == [('start', 'opencode-zen'), ('commit', 'opencode-zen', 'api', True, None, STAMP), ('start', 'claude-personal'), ('commit', 'claude-personal', 'probe', False, 'rate_limit', STAMP)]
+
+
+def test_probe_reference_injection_and_timestamp_order():
+    events = []
+    def clock():
+        events.append('clock')
+        return STAMP
+    def zen(key):
+        events.append('request')
+        return True, 'ok'
+    assert probe('opencode-zen', 'env:KEY', env={'KEY': 'x'}, clock=clock, zen=zen).probed_at == STAMP
+    assert events == ['clock', 'request']
+    for ref in ('env:A:B', 'env:A;id', 'env:A\n', 'env:$(id)', 'env:A B'):
+        assert probe('opencode-zen', ref, env={'A': 'x'}, clock=clock, zen=zen).reason == 'bad_ref'
+
+def test_handoff_valid_symlink_and_default_permissions(tmp_path, monkeypatch):
+    import lgwd.checker.handoff as handoff
+    from types import SimpleNamespace
+    now = dt.datetime(2026, 12, 6, 12, tzinfo=dt.timezone.utc)
+    monkeypatch.setattr(handoff.grp, 'getgrnam', lambda name: SimpleNamespace(gr_gid=os.getgid()))
+    tmp_path.chmod(0o750)
+    path = tmp_path / 'cli.tsv'
+    path.write_text('claude-personal\tyes\t-\tok\t-\t' + STAMP + '\n')
+    path.chmod(0o640)
+    link = tmp_path / 'link'
+    link.symlink_to(path)
+    assert read_handoff(str(link), now=now) == []
+    assert len(read_handoff(str(path), now=now)) == 1
+    path.chmod(0o644)
+    assert read_handoff(str(path), now=now) == []
+    path.chmod(0o640)
+    tmp_path.chmod(0o755)
+    assert read_handoff(str(path), now=now) == []
+
+def test_handoff_rejection_logs_are_fixed(tmp_path, caplog):
+    now = dt.datetime(2026, 12, 6, 12, tzinfo=dt.timezone.utc)
+    path = tmp_path / 'cli.tsv'
+    valid = 'claude-personal\tyes\t-\tok\t-\t' + STAMP + '\n'
+    def check(data, reason, mode=0o640, uid=None):
+        caplog.clear()
+        path.write_text(data)
+        path.chmod(mode)
+        read_handoff(str(path), now=now, uid=os.getuid() if uid is None else uid, gid=os.getgid())
+        assert 'handoff_rejected reason=' + reason in caplog.text
+        assert 'CANARY' not in caplog.text
+    check('CANARY', 'format')
+    check(valid * 2, 'duplicate')
+    check('CANARY' * 4000, 'size')
+    check(valid, 'mode', mode=0o644)
+    check(valid, 'owner', uid=os.getuid() + 1)
+    check(valid.replace(STAMP, '2026-12-06T10:00:00Z'), 'window')
+    path.unlink()
+    target = tmp_path / 'target'
+    target.write_text(valid)
+    target.chmod(0o640)
+    path.symlink_to(target)
+    caplog.clear()
+    assert not read_handoff(str(path), now=now, uid=os.getuid(), gid=os.getgid())
+    assert 'handoff_rejected reason=symlink' in caplog.text
+
+def test_submit_reason_policy():
+    from lgwd.checker.runner import _submit
+    from lgwd.checker.probe import Result
+    class Client:
+        def __init__(self): self.calls = []
+        def start(self, sub): self.calls.append('start'); return {'ok': True, 'start_seq': 1}
+        def commit_result(self, *args, **kwargs): self.calls.append('commit'); return {'ok': True}
+    for source in ('api', 'probe'):
+        for reason in ('no_cred', 'bad_ref', 'network', 'timeout', 'parse', 'unknown'):
+            client = Client()
+            _submit(Result('claude-personal', False, reason, None, STAMP), client, source)
+            assert client.calls == []
+        for reason in ('ok', 'auth', 'rate_limit', 'upstream_error'):
+            client = Client()
+            _submit(Result('claude-personal', reason == 'ok', reason, None, STAMP), client, source)
+            assert client.calls == ['start', 'commit']
+
+def test_zen_timeout_kills_worker(monkeypatch, tmp_path):
+    import time
+    import lgwd.checker.probe as mod
+    pidfile = tmp_path / 'pid'
+    def slow(key):
+        pidfile.write_text(str(os.getpid()))
+        time.sleep(3)
+    ctx = mod.multiprocessing.get_context('fork')
+    processes = []
+    class Context:
+        Pipe = staticmethod(ctx.Pipe)
+        @staticmethod
+        def Process(*args, **kwargs):
+            process = ctx.Process(*args, **kwargs)
+            processes.append(process)
+            return process
+    monkeypatch.setattr(mod.multiprocessing, 'get_context', lambda _: Context())
+    monkeypatch.setattr(mod, '_zen_request', slow)
+    monkeypatch.setattr(mod, 'TIMEOUT_SECONDS', 0.3)
+    assert mod.zen_request('x') == (False, 'timeout')
+    pid = int(pidfile.read_text())
+    import signal
+    assert processes[0].exitcode == -signal.SIGKILL
+    import pytest
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+def test_zen_uses_verified_tls(monkeypatch):
+    import ssl
+    import lgwd.checker.probe as mod
+    original = mod.http.client.HTTPSConnection
+    contexts = []
+    class Connection(original):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            contexts.append(self._context)
+        def request(self, *args, **kwargs): pass
+        def getresponse(self):
+            class Response:
+                status = 401
+                def read(self, size): return b''
+            return Response()
+    from types import SimpleNamespace
+    monkeypatch.setattr(mod, 'http', SimpleNamespace(client=SimpleNamespace(HTTPSConnection=Connection)))
+    assert mod._zen_request('x') == (False, 'auth')
+    assert contexts[0].verify_mode == ssl.CERT_REQUIRED
+    assert contexts[0].check_hostname is True
+
+def test_handoff_rows_feed_submission_policy(tmp_path, monkeypatch, caplog):
+    import json
+    import lgwd.checker.runner as runner
+    now = dt.datetime(2026, 12, 6, 12, tzinfo=dt.timezone.utc)
+    path = tmp_path / 'cli.tsv'
+    config = tmp_path / 'config.json'
+    config.write_text(json.dumps({'subscriptions': {'claude-personal': {'probe_enabled': True}}}))
+    class Client:
+        def __init__(self): self.calls = []
+        def start(self, sub): self.calls.append('start'); return {'ok': True, 'start_seq': 1}
+        def commit_result(self, *args, **kwargs): self.calls.append(('commit', args[3])); return {'ok': True}
+    monkeypatch.setattr(runner, 'read_handoff', lambda: read_handoff(str(path), now=now, uid=os.getuid(), gid=os.getgid()))
+    for reason in ('timeout', 'unknown', 'network', 'parse', 'auth', 'rate_limit'):
+        path.write_text('claude-personal\tno\t-\t' + reason + '\t-\t' + STAMP + '\n')
+        path.chmod(0o640)
+        client = Client()
+        with caplog.at_level('INFO'):
+            assert runner.run_once(config_path=str(config), lock_path=str(tmp_path / 'lock'), client=client, env={}) == 0
+        assert 'checker_handoff_read' in caplog.text
+        assert client.calls == (['start', ('commit', reason)] if reason in ('auth', 'rate_limit') else [])

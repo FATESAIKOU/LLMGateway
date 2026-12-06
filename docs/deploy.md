@@ -1888,3 +1888,5 @@ sudo llmgwctl install --tag <tag>
 
   - 結果判讀：`http=401` → 依上一條的 401 處理，與本人確認 Go personal key 的名稱與放置，不要自行改鍵名；`http=403` 且 `error.type=EntitlementError` → 沒有 Go 訂閱，把 checker.json 的 `opencode-go` 設為 `{"probe_enabled": false}`，不要硬查。
   - 診斷不寫任何檔案到 repo，也不改 checker 設定；改設定由本人或 PMO 決定。
+
+Ollama 缺 key 時仍提交 `auth` 且不帶 `probed_at`；這是相容期有意保留的行為，後續工單處理。

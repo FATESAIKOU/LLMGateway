@@ -122,9 +122,7 @@ def _check_legacy_go(
 
 
 def _submit(result, client, source, start=None):
-    skip = {"no_cred", "bad_ref"}
-    if source == "api":
-        skip |= {"network", "timeout", "parse", "unknown"}
+    skip = {"no_cred", "bad_ref", "network", "timeout", "parse", "unknown"}
     if result.reason in skip:
         _LOG.info("checker_skip reason=%s", result.reason)
         return
@@ -148,7 +146,7 @@ def _check_one(sub, entry, client, env, http_get):
         return
     if sub != "opencode-zen":
         return
-    default = "env:OLLAMA_API_KEY" if sub == "ollama-cloud" else "env:OPENCODE_ZEN_API_KEY"
+    default = "env:OPENCODE_ZEN_API_KEY"
     start = client.start(sub)
     if not start.get("ok"):
         return
@@ -186,6 +184,7 @@ def run_once(
                 _check_one(sub, entry, sock_client, active_env, http_get)
             except Exception:
                 _LOG.warning("checker_subscription_error subscription=%s", sub)
+        _LOG.info("checker_handoff_read")
         for result in read_handoff():
             entry = subs.get(result.subscription)
             if isinstance(entry, dict) and entry.get("probe_enabled") is True:
