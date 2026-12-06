@@ -1,5 +1,7 @@
 """Authenticated, bounded local availability writer."""
+import datetime as dt
 import grp
+import re
 import json
 import logging
 import math
@@ -60,14 +62,12 @@ class Writer:
         if source == 'manual':
             if sub != 'opencode-zen' or set(m) != {'op','subscription','source','available'}:
                 raise RequestError('invalid_request')
-        elif sub == 'opencode-zen':
-            raise RequestError('invalid_request')
         elif special:
             if available or set(m) != {'op','subscription','source','available','reason'}:
                 raise RequestError('invalid_request')
         else:
             required = {'op','subscription','source','available','reason','start_seq','cooldown_until','probe_stats'}
-            if set(m) != required or (reason is not None and reason not in REASONS) or (available != (reason is None)):
+            if set(m) not in (required, required | {'probed_at'}) or (reason is not None and reason not in REASONS) or (available != (reason is None)):
                 raise RequestError('invalid_request')
             if type(m['start_seq']) is not int or m['start_seq'] < 0:
                 raise RequestError('stale_seq')
@@ -87,13 +87,53 @@ class Writer:
                     raise RequestError('invalid_request')
         now = self.service._clock.now()
         stamp = to_rfc3339(now)
+        probe_time = None
+        if 'probed_at' in m:
+            value = m['probed_at']
+            try:
+                if not isinstance(value, str) or not re.fullmatch(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z', value):
+                    raise ValueError()
+                probe_time = from_rfc3339(value)
+                if probe_time > now + dt.timedelta(seconds=60) or probe_time < now - dt.timedelta(seconds=3600):
+                    raise ValueError()
+                probe_time = probe_time.replace(microsecond=0)
+            except (ValueError, TypeError, OverflowError):
+                raise RequestError('invalid_request') from None
+            stamp = to_rfc3339(probe_time)
         cleared = False
         with self.service._store.txn() as cur:
             if source != 'manual' and not special:
                 maximum = cur.execute('SELECT COALESCE(MAX(seq),0) FROM audit').fetchone()[0]
                 if m['start_seq'] > maximum:
                     raise RequestError('stale_seq')
-                newer = cur.execute("SELECT 1 FROM audit WHERE subscription=? AND seq>? AND action IN ('cooldown','cooldown_replace') LIMIT 1", (sub,m['start_seq'])).fetchone()
+                if probe_time is not None:
+                    existing = cur.execute('SELECT checked_at FROM availability_snapshots WHERE subscription=?', (sub,)).fetchone()
+                    if existing:
+                        checked = from_rfc3339(existing['checked_at'])
+                        if checked <= now + dt.timedelta(seconds=60) and probe_time <= checked:
+                            raise RequestError('stale_seq')
+                    events = cur.execute("SELECT ts FROM audit WHERE subscription=? AND action IN ('cooldown','cooldown_replace')", (sub,)).fetchall()
+                    unparseable = False
+                    newer = False
+                    for event in events:
+                        try:
+                            if from_rfc3339(event['ts']) >= probe_time:
+                                newer = True
+                        except (ValueError, TypeError, OverflowError):
+                            unparseable = True
+                    if unparseable and not newer:
+                        # 無法解析的 audit 時間：只在該管仍有未到期冷卻時保守視為較新（不清冷卻）；
+                        # 冷卻都到期後不再擋，避免一筆壞列讓健康探測永久被寫成 rate_limit。
+                        live = [r['until'] for r in cur.execute('SELECT until FROM cooldowns WHERE subscription=?', (sub,)).fetchall()]
+                        live += [r['until'] for r in cur.execute('SELECT until FROM model_cooldowns WHERE subscription=?', (sub,)).fetchall()]
+                        for until in live:
+                            try:
+                                if from_rfc3339(until) > now:
+                                    newer = True
+                            except (ValueError, TypeError, OverflowError):
+                                newer = True
+                else:
+                    newer = cur.execute("SELECT 1 FROM audit WHERE subscription=? AND seq>? AND action IN ('cooldown','cooldown_replace') LIMIT 1", (sub,m['start_seq'])).fetchone()
                 if newer:
                     available, reason = False, 'rate_limit'
                 elif available:
@@ -101,7 +141,7 @@ class Writer:
                     rows += [(r['model'], r['until']) for r in cur.execute('SELECT model,until FROM model_cooldowns WHERE subscription=?', (sub,)).fetchall()]
                     for model, until in rows:
                         if from_rfc3339(until) > now:
-                            cur.execute("INSERT INTO audit (ts,subscription,action,model,principal,cooldown_mode,prev_until,os_user) VALUES (?,?,'cooldown_clear',?,'llmgw-checker','clear',?,'llmgw-checker')", (stamp,sub,model,until))
+                            cur.execute("INSERT INTO audit (ts,subscription,action,model,principal,cooldown_mode,prev_until,os_user) VALUES (?,?,'cooldown_clear',?,'llmgw-checker','clear',?,'llmgw-checker')", (to_rfc3339(now),sub,model,until))
                             cleared = True
                     cur.execute('DELETE FROM cooldowns WHERE subscription=?', (sub,))
                     cur.execute('DELETE FROM model_cooldowns WHERE subscription=?', (sub,))

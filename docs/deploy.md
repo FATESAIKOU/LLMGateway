@@ -1810,7 +1810,7 @@ sudo llmgwctl install --tag <tag>
 
 可用性快照（#419 批 1 起為二元投影）：`llmgwctl availability` 以管理 principal 查詢，回 schema 1 與依政策 priority 排序的 items；每項含 id、布林 `available`、`checked_at`（無有效快照時為 null）與 `source`，失敗才附白名單 reason（auth、network、timeout、parse、rate_limit、upstream_error、unknown），未知原因一律映射 unknown。`not_checked`、`stale`、`disabled` 不再作為 reason 輸出，也不再有所謂「未檢查」狀態：
 
-- **有效快照**：非 Zen 的 `checked_at` 在閉區間 `[now-3600s, now+60s]` 才算有效，輸出原 available／checked_at／source；Zen manual 不因時間失效。有效非 Zen true 若同時有未到期的整管冷卻，投影為 false、無 reason（C-3；模型級冷卻不觸發），因此呼叫方仍須保留實際請求失敗後的降級與冷卻。
+- **有效快照**：非 manual 列的 `checked_at` 在閉區間 `[now-3600s, now+60s]` 才算有效，輸出原 available／checked_at／source；Zen manual 不因時間失效。有效非 manual true 若同時有未到期的整管冷卻，投影為 false、無 reason（C-3；模型級冷卻不觸發），因此呼叫方仍須保留實際請求失敗後的降級與冷卻。
 - **過期真實失敗 false**：保持 false，直到「快照 until 或整管冷卻」到期；列上沒有 until 的失敗（auth、network 等）以 `checked_at + 24 小時`（常數 `STALE_FALSE_MAX_AGE`）為上限，之後才轉推算。
 - **其餘（無列、時間無效、過期 true、舊的特殊列）**：忽略原 checked_at／source／reason，改依未到期的整管與 snapshot 冷卻推算；有任一未到期冷卻為 false，否則 true。`checked_at=null`、`source="cooldown"`，沒有 reason。**`source=cooldown` 的 true 不是已驗證**，只表示當下沒有已知冷卻。
 - **cooldown_until**：非 Zen manual 列一律輸出未到期的整管／模型／snapshot 冷卻最大值（與 available 無關），沒有未到期冷卻時省略；有效 Zen manual 不輸出。
@@ -1818,6 +1818,12 @@ sudo llmgwctl install --tag <tag>
 - **回滾**：舊版 daemon 會恢復 `not_checked`／`stale`／`disabled` 的舊語意（保留 DB、不遷移），因此回滾是行為回退，不是維持二元契約。`lgwctl availability` 只原樣印出 API 的 JSON（含 `source=cooldown`、null 與 `cooldown_until`），不會自行補特殊 reason。
 
 升級前應檢查現有政策的各訂閱只含 priority、privacy、agents、models、availability_enabled，未知欄位會使服務拒絕啟動。政策 dry-run 只驗證政策合法，不能證明輸出成員；升級後請以 `llmgwctl availability` 核對實際 items（含被隱藏的兩管是否消失）。
+
+### availability socket 協定
+
+既有 checker UID 的完整 api／probe commit 可選帶 `probed_at`（UTC RFC 3339、`Z` 結尾），記錄探測開始時刻；允許提交時刻前 3600 秒至後 60 秒，超界及 manual／disabled／not_checked 帶此欄位均回 `invalid_request`。快照及統計的 `checked_at` 採此時間；不晚於既有快照時回 `stale_seq`（現有快照超前超過 60 秒除外）。若該管整管或模型冷卻 audit 的 cooldown／cooldown_replace 時間不早於探測開始，保留冷卻並寫入 rate_limit；同秒保守計入。不帶此欄位的舊 checker 沿用提交時刻與 start_seq 判斷。Zen 的 api／probe 提交使用相同規則與原有 UID 授權；manual 仍限 root。
+
+先升級 daemon 再升級 checker：舊 daemon 對新欄位回 `invalid_request`，新 checker 必須跳過而不能去掉欄位重送。回滾不需資料庫遷移，但舊讀取端會恢復 Zen 豁免行為。
 
 ### availability checker（背景檢查）
 
