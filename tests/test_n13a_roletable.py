@@ -13,18 +13,18 @@ RAW = (ROOT / 'policy/role-rotation.default.json').read_bytes()
 
 def test_appendix_and_sha():
     table = parse(RAW, POLICY)
-    assert {k:len(v) for k,v in table.roles.items()} == {'impl':12,'qa':11,'rev':7,'arch':4}
+    assert {k:len(v) for k,v in table.roles.items()} == {'impl':11,'qa':6,'rev':8,'arch':5}
     assert table.table_sha == hashlib.sha256(RAW).hexdigest()[:12]
 
 
 # ---- #386（2026-12-04 本人裁定）：3.8 Flash／Argon／gpt-oss 退出、Neon low 進 review ----
 
-def test_386_rev鏈含neon_low且排在hydrogen_medium之後():
+def test_386_rev鏈含neon_low且排在hydrogen_low之後():
     table = parse(RAW, POLICY)
     models = [s.model for s in table.roles['rev']]
     assert 'gemini-4-neon-low' in models
     assert models.count('gemini-4-neon-low') == 1
-    assert models.index('gemini-4-hydrogen-medium') < models.index('gemini-4-neon-low')
+    assert models.index('gemini-4-hydrogen-low') < models.index('gemini-4-neon-low')
     neon = next(s for s in table.roles['rev'] if s.model == 'gemini-4-neon-low')
     assert (neon.agent, neon.subscription, neon.tier, neon.family) == (
         'agy', 'antigravity-gemini', 'normal', 'google')
@@ -63,17 +63,27 @@ def test_388_impl與qa鏈不含已退出的免費模型():
             assert model not in models, (role, model)
 
 
-def test_388_impl與qa鏈含flint_v1_1且排在particle_1之後():
+# 線上對齊閘門（#428）：repo 預設表是無同步表時的 fallback，內容須與線上 keys 庫的 role-rotation.json 一致。
+# 下面釘 roles 的正規化 sha256（含 effort、順序、flags）；改表時必須與線上一起改、並同步更新這個值。
+ONLINE_ROLES_SHA256 = 'ab9e4f2cd61fa46fb429019734acafaa73220eacc1109f53aacbd7567a5f847a'
+
+
+def test_428_repo預設表roles與線上對齊快照一致():
+    import hashlib
+    roles = json.loads(RAW)['roles']
+    canon = json.dumps(roles, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
+    assert hashlib.sha256(canon.encode()).hexdigest() == ONLINE_ROLES_SHA256, (
+        'repo 預設輪換表與線上對齊快照不同：改表請連同線上 keys 庫一起改，並更新 ONLINE_ROLES_SHA256')
+
+
+def test_425_所有鏈不含openrouter格():
+    """#425：openrouter 免費模型（particle-1、flint-v1.1）已移除；Gateway 判斷不了其額度。"""
     table = parse(RAW, POLICY)
-    for role in ('impl', 'qa'):
-        models = [s.model for s in table.roles[role]]
-        assert models.count('recursive/flint-v1.1:free') == 1, role
-        assert models.index('particle-ai/particle-1:free') < models.index('recursive/flint-v1.1:free'), role
-        slot = next(s for s in table.roles[role] if s.model == 'recursive/flint-v1.1:free')
-        # 屬性照搬 v1.0
-        assert (slot.agent, slot.subscription, slot.effort, slot.tier, slot.family) == (
-            'opencode', 'openrouter', None, 'free', 'recursive')
-        assert slot.short_only is True and slot.unscored is True
+    for role, slots in table.roles.items():
+        assert all(s.subscription != 'openrouter' for s in slots), role
+        models = [s.model for s in slots]
+        assert 'particle-ai/particle-1:free' not in models, role
+        assert 'recursive/flint-v1.1:free' not in models, role
 
 @pytest.mark.parametrize('change', ['extra_role','family','tier','wildcard','prefix','effort','order','duplicate','flag','schema'])
 def test_invalid_table(change):
@@ -84,7 +94,7 @@ def test_invalid_table(change):
     if change == 'tier': slot['tier'] = 'other'
     if change == 'wildcard': slot['model'] = '*'
     if change == 'prefix': slot['model'] = 'opencode/test'
-    if change == 'effort': obj['roles']['arch'][0]['effort'] = 'high'
+    if change == 'effort': obj['roles']['arch'][1]['effort'] = 'high'  # agy 格的 effort 必須是 null
     if change == 'order': obj['roles']['rev'][0]['subscription'] = 'opencode-go'
     if change == 'duplicate': obj['roles']['impl'].append(copy.deepcopy(slot))
     if change == 'flag': slot['unscored'] = 1

@@ -69,7 +69,7 @@ EXPECTED_ELIGIBLE_SNAPSHOT = frozenset({
 # 永久例外：merge_check 對私有 repo 拒絕免費模型審查，這是規矩；PMO 裁定不加進 merge_rules。
 # 除非該規矩改變，否則不要把它加進 REVIEW_ELIGIBLE_MODELS 或快照。
 PERMANENT_EXCEPTIONS = frozenset({
-    ('opencode-zen', 'deepseek-v4.1-flash-free', None),
+    ('opencode-zen', 'deepseek-v4.1-flash-free', 'high'),
 })
 # 暫時例外：目前沒有（neon-low 已隨 MyPMO#674 加進 merge_rules）。
 # 日後有「待 MyPMO 補進名單」的格再放這裡，補進後連同名單常數與快照一起拿掉。
@@ -158,7 +158,7 @@ def test_unknown_model_is_ineligible():
 
 
 def test_claude_slots_family_is_model_line_423():
-    """#423：family 是模型線（對齊 MyPMO）；claude 格的 family 必須由 model 名稱決定，不再是 anthropic。"""
+    """#423：family 是模型線（對齊 MyPMO）；claude 格的 family 由 model 名稱決定，不再是 anthropic。"""
     expected = {'haiku': 'claude-haiku', 'sonnet': 'claude-sonnet', 'opus': 'claude-opus'}
     seen = set()
     for role, slots in json.loads(RAW).get('roles', {}).items():
@@ -170,17 +170,13 @@ def test_claude_slots_family_is_model_line_423():
                 seen.add(line)
             else:
                 assert not slot['family'].startswith('claude-'), (role, slot['model'], slot['family'])
-    assert seen == set(expected.values())
+    assert seen == {'claude-haiku', 'claude-sonnet'}  # 目前表只用 haiku／sonnet 兩條線（opus 格已不在表內）
 
 
-def test_rev_has_claude_candidate_after_excluding_author_line_423():
-    """#423：作者是 claude-haiku 時，排除該線後 rev 鏈仍有 Claude 候選（claude-sonnet）。
-
-    已知限制（待 PMO／本人決定，不在本單）：rev 鏈目前只有 claude-sonnet 一條 Claude 線，
-    作者是 claude-sonnet 時排除該線後沒有 Claude 候選（只剩非 Claude 的格）。
-    """
+def test_rev_has_a_claude_candidate_after_excluding_author_line_423():
+    """#423：rev 鏈有 claude-sonnet（agy）與 claude-haiku（claude-code）兩條 Claude 線，
+    作者是其中一條時，排除該線後仍有另一條 Claude 候選（對只准 Claude 的專案有意義）。"""
     slots = parse(RAW, POLICY).roles['rev']
-    left = [s for s in slots if s.family != 'claude-haiku' and s.family.startswith('claude-')]
-    assert left
-    left_sonnet = [s for s in slots if s.family != 'claude-sonnet' and s.family.startswith('claude-')]
-    assert left_sonnet == []  # 已知限制：變動時請連同 PMO 的決定一起改
+    for author_line, other in (('claude-haiku', 'claude-sonnet'), ('claude-sonnet', 'claude-haiku')):
+        left = [s for s in slots if s.family != author_line and s.family.startswith('claude-')]
+        assert left and all(s.family == other for s in left), author_line
