@@ -20,6 +20,8 @@
 - 401 unauthorized：應用層認證失敗（warn／enforce；所有 reason 的 body 逐 byte 相同，
   不加 WWW-Authenticate；#222 D2 PR-6）
 - 404 not_found：不存在的 id 或未知路徑（resolve 的未知 provider／未知 subscription 同用）
+- 404 unknown_role：有效角色名冊中查無角色（只用在 `GET /v1/roster/{role}`；其他 404
+  仍為 `not_found`）
 - 409 not_deployed：key 尚未部署（local-login 的訂閱恆視為已部署，resolve 不會因它回此碼）；
   角色路徑（`resolve?role=`）也回，帶 `skipped`（見 registry-errors「角色路徑的 409」）
 - 409 no_candidate：resolve 的 exclude 排除後沒有候選（舊路徑沒有恢復時刻）；角色路徑的
@@ -29,6 +31,8 @@
 - 413 body_too_large：body 超過 1 MB
 - 429 rate_limited：已驗簽但超過該 key 的防重放配額（HTTP 層另加 Retry-After）
 - 503 auth_unavailable：認證相依不可用（驗章工具／allowed_signers／防重放庫）
+- 503 roles_unavailable：角色名冊或輪換表沒有有效快照（`/v1/roster`、
+  `/v1/roster/{role}`、`/v1/rotation`；沿用 `resolve?role=` 的既有碼）
 - 500 internal：伺服器內部非預期錯誤
 
 舊路徑（resolve?agent=&provider=）沒有冷卻相關的錯誤碼：冷卻只是提示，不是閘門，舊路徑
@@ -102,6 +106,16 @@ def unauthorized() -> ApiError:
 # 404：不存在的 id 或未知路徑
 def not_found() -> ApiError:
     return ApiError(404, "not_found")
+
+
+# 404：有效角色名冊中查無角色（只給 GET /v1/roster/{role}；C-9）
+def unknown_role() -> ApiError:
+    return ApiError(404, "unknown_role")
+
+
+# 503：角色名冊或輪換表沒有有效快照（C-7、C-14；沿用既有碼）
+def roles_unavailable() -> ApiError:
+    return ApiError(503, "roles_unavailable")
 
 
 # 409：key 沒部署

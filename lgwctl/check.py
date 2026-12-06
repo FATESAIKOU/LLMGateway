@@ -721,6 +721,37 @@ def _check_rolesync(layout, report):
         report.ok("rolesync", "角色表同步正常")
 
 
+def _check_roster(layout, report):
+    """角色名冊（#417；C-5）：唯讀，不寫狀態檔、不影響輪換表的 rolesync 結果。
+
+    缺檔或超過 1800 秒未更新列 todo（缺檔時新端點 503，舊端點不受影響）；存在但
+    解析不過列 fail；有效且新鮮列 ok。回滾到沒有名冊解析器的舊版列不適用。
+    """
+    from lgwd import roster
+    if not os.path.isfile(os.path.join(layout.current_link, "lgwd", "roster.py")):
+        report.ok("roster", "此版本無角色名冊功能（不適用）")
+        return
+    path = layout.role_roster_file
+    try:
+        mtime = os.stat(path).st_mtime
+    except FileNotFoundError:
+        report.todo("roster", "尚未同步名冊（新端點回 503，既有服務不受影響）")
+        return
+    except OSError:
+        report.fail("roster", "名冊讀不懂")
+        return
+    try:
+        with open(path, "rb") as fh:
+            roster.parse(fh.read(roster.MAX_BYTES + 1))
+    except (OSError, roster.RosterError):
+        report.fail("roster", "名冊讀不懂")
+        return
+    if mtime < time.time() - 1800:
+        report.todo("roster", "名冊超過 30 分鐘未更新（role-sync 可能停用或失敗）")
+    else:
+        report.ok("roster", "角色名冊正常")
+
+
 def run(layout, *, report: Report | None = None, no_remote: bool = False,
         tag: str | None = None) -> int:
     report = report or Report(journal=(layout.env.get(ENV_CHECK_JOURNAL) == "1"))
@@ -740,6 +771,7 @@ def run(layout, *, report: Report | None = None, no_remote: bool = False,
         _check_list_remote(layout, report)
     _check_keysync(layout, report)
     _check_rolesync(layout, report)
+    _check_roster(layout, report)
     _check_policy(layout, report)
     _check_gh_repo(layout, report)
     return report.exit_code()

@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "roles": [
+    {
+      "name": "PMO",
+      "single": true,
+      "default_harness": "example:role-pmo@v1",
+      "harness_required": true
+    },
+    {
+      "name": "PM",
+      "single": true,
+      "default_harness": "example:role-pm@v1",
+      "harness_required": true
+    },
+    {
+      "name": "impl",
+      "single": false,
+      "default_harness": null,
+      "harness_required": false
+    },
+    {
+      "name": "rev",
+      "single": false,
+      "default_harness": null,
+      "harness_required": false
+    },
+    {
+      "name": "qa",
+      "single": false,
+      "default_harness": null,
+      "harness_required": false
+    },
+    {
+      "name": "arch",
+      "single": false,
+      "default_harness": null,
+      "harness_required": false
+    }
+  ]
+}

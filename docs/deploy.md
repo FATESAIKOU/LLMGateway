@@ -1252,6 +1252,16 @@ unit 在 `[Service]` 段設三個資源上限。它們是**保護整台主機**�
   - 「狀態檔讀不懂」：role-sync 每次都整檔 rename 寫入；等下一次 timer 覆寫，仍不行就回報 PMO。
 - **回滾後**：這一項是 ok（不適用）；不需要處置。
 
+角色名冊（#417）：`/var/lib/llmgateway/role-roster.json` 是獨立於輪換表的唯讀檔，描述角色屬性（單席、預設 harness id、是否必須明寫）。格式與驗證見 `lgwd/roster.py`（嚴格 UTF-8、拒 BOM、1 MiB 上限、拒重複鍵）。名冊**可選**：缺檔時 `/v1/roster`、`/v1/roster/{role}` 回 503 `roles_unavailable`，既有端點與選模不受影響，沒有 tag 保底。
+
+`llmgwctl check` 的 `roster` 項（唯讀）：
+
+- **ok**：「角色名冊正常」；或「此版本無角色名冊功能（不適用）」（current 指向的 release 沒有 `lgwd/roster.py`，回滾到舊版後）。
+- **todo**：「尚未同步名冊」（缺檔，新端點 503，既有服務不受影響）或「名冊超過 30 分鐘未更新」（role-sync 可能停用或失敗；仍要看 `rolesync` 項）。
+- **fail**：「名冊讀不懂」（存在但解析不過）。處置：等下一次 role-sync 覆寫；仍不行回報 PMO。
+
+升級前的 dry-run 只在名冊**存在**時驗證它；缺檔不阻止升級，沒有名冊解析器的舊 tag 也不強制執行新解析器。
+
 常用指令（皆為 `llmgwctl` 子命令，各子命令的詳細參數見其 `--help`）：
 
 - `llmgwctl cooldown-clear <訂閱 id>`：本機清除整把冷卻（需 root 或 llmgw）；清單一模型加 `--model <模型>`；改成較短的到期時刻（覆寫）用 `--until <時刻>`（RFC 3339，不得晚於現行上限）。
@@ -1389,7 +1399,7 @@ llmgwctl audit-summary --since 2026-12-04T00:00:00Z --until 2026-12-11T00:00:00Z
 會變成 503 的有兩條路徑：
 
 - **認證庫路徑**：排在單寫者鎖上的請求等滿 `busy_timeout`，StoreBusy 由 `except StoreBusy:` 接住（`lgwd/auth.py:749`），回 `unavailable(REASON_STORE_BUSY)`（`lgwd/auth.py:753`，並記 busy 計數）；其他 `StoreError`／`OSError` 走 `except (StoreError, OSError):`（`lgwd/auth.py:754`），回 `REASON_STORE_UNAVAILABLE`（`lgwd/auth.py:755`）。兩者 enforce 都回 **503 `auth_unavailable`**（回應相同，只有日誌的 `reason` 不同）。
-- **號誌路徑**：預驗章 framing 的號誌是 **32**（`lgwd/http.py:112`），取號誌最多等 **1 秒**（`lgwd/http.py:113`，`lgwd/http.py:426`）；等不到就以 `REASON_BUSY` 回 **503 `auth_unavailable`**（`lgwd/http.py:430`）。這一條與 `busy_timeout` 無關。驗章子行程的號誌是 **16**（`lgwd/sshsig.py:84`）。
+- **號誌路徑**：預驗章 framing 的號誌是 **32**（`lgwd/http.py:118`），取號誌最多等 **1 秒**（`lgwd/http.py:119`，`lgwd/http.py:457`）；等不到就以 `REASON_BUSY` 回 **503 `auth_unavailable`**（`lgwd/http.py:461`）。這一條與 `busy_timeout` 無關。驗章子行程的號誌是 **16**（`lgwd/sshsig.py:84`）。
 
 兩條都是 **fail-closed**：不放行、不重放，客戶端可以重試。warn 模式只記錄、照舊處理。
 

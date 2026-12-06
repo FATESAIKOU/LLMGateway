@@ -449,10 +449,10 @@ class IoPrerequisiteTests(unittest.TestCase):
             ("lgwd/auth.py", 753): "return unavailable(REASON_STORE_BUSY)",
             ("lgwd/auth.py", 754): "except (StoreError, OSError):",
             ("lgwd/auth.py", 755): "return unavailable(REASON_STORE_UNAVAILABLE)",
-            ("lgwd/http.py", 112): "_FRAMING_PERMITS = 32",
-            ("lgwd/http.py", 113): "_PERMIT_WAIT_SECONDS = 1.0",
-            ("lgwd/http.py", 426): "self._framing_sem.acquire(timeout=_PERMIT_WAIT_SECONDS)",
-            ("lgwd/http.py", 430): "REASON_BUSY",
+            ("lgwd/http.py", 118): "_FRAMING_PERMITS = 32",
+            ("lgwd/http.py", 119): "_PERMIT_WAIT_SECONDS = 1.0",
+            ("lgwd/http.py", 457): "self._framing_sem.acquire(timeout=_PERMIT_WAIT_SECONDS)",
+            ("lgwd/http.py", 461): "REASON_BUSY",
             ("lgwd/sshsig.py", 84): "DEFAULT_CONCURRENCY = 16",
         }
         for (path, line), keyword in expected.items():

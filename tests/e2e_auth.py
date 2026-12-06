@@ -100,6 +100,9 @@ ROUTE_TEMPLATES = {
     "resolve": "/v1/resolve",
     "roles": "/v1/roles/{role}",
     "cooldown": "/v1/subscriptions/{id}/cooldown",
+    "roster_list": "/v1/roster",
+    "roster_item": "/v1/roster/{role}",
+    "rotation": "/v1/rotation",
 }
 
 #: 假 key 檔的值（假憑證；C-955 的樣本之一）。

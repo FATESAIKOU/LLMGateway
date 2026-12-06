@@ -50,10 +50,12 @@ from .errors import (
     not_deployed,
     not_found,
     privacy_not_allowed,
+    roles_unavailable,
+    unknown_role,
     until_out_of_range,
 )
 from .keys import KeyStore
-from .policy import AGENTS, PRIVACY_LEVELS, ROLES, Policy, SubscriptionPolicy
+from .policy import AGENTS, PRIVACY_LEVELS, ROLES, SELECTABLE_ROLES, Policy, SubscriptionPolicy
 from .providers import CredentialProvider, provider_for
 from .store import Store
 from .usage import INTERNAL, UsageService, available_again_at, internal_usage, exhausted_until
@@ -146,9 +148,10 @@ class RegistryService:
         keys: KeyStore,
         clock: Clock,
         usage: UsageService | None = None,
-        *, roles_provider=None,
+        *, roles_provider=None, roster_provider=None,
     ):
         self._roles_provider = roles_provider
+        self._roster_provider = roster_provider
         self._store = Store(db_path)
         self._policy = policy
         self._keys = keys
@@ -365,6 +368,63 @@ class RegistryService:
             "agent": agent,
             "candidates": candidates,
         }
+
+    def roster_list(self) -> dict:
+        """GET /v1/roster：整份角色名冊（C-13）。
+
+        順序沿名冊檔陣列；每筆只有 ``role``、``single``、``default_harness``、
+        ``harness_required`` 四個白名單欄位，不回 ``name`` 或原始 JSON 的其他內容。
+        沒有有效名冊快照回 503 ``roles_unavailable``；不受輪換表是否存在影響。
+        """
+        roster = self._roster_provider() if self._roster_provider is not None else None
+        if roster is None:
+            raise roles_unavailable()
+        return {"schema": SCHEMA_VERSION,
+                "roles": [item.as_dict() for item in roster.roles]}
+
+    def roster_item(self, role: str) -> dict:
+        """GET /v1/roster/{role}：單一角色（C-8、C-9）。
+
+        先判快照（沒有就 503 ``roles_unavailable``），再精確、區分大小寫查角色；
+        有快照但查無角色才回 404 ``unknown_role``。
+        """
+        roster = self._roster_provider() if self._roster_provider is not None else None
+        if roster is None:
+            raise roles_unavailable()
+        item = roster.find(role)
+        if item is None:
+            raise unknown_role()
+        return item.as_dict()
+
+    def rotation(self) -> dict:
+        """GET /v1/rotation：選模實際使用的完整輪換表快照（C-14）。
+
+        唯一來源是 ``resolve?role=`` 使用的同一個 ``RoleTable``（``roles_provider``），
+        不重讀原始 keys／私庫、不重新選格、不按候選或呼叫者篩選。角色鍵按
+        ``SELECTABLE_ROLES`` 順序序列化，每個 slot 保持快照順序並明列八個欄位
+        （``short_only``／``unscored`` 缺省為 false）。沒有有效表回 503
+        ``roles_unavailable``。
+        """
+        table = self._roles_provider() if self._roles_provider is not None else None
+        if table is None:
+            raise roles_unavailable()
+        roles = {}
+        for role in SELECTABLE_ROLES:
+            slots = table.roles.get(role, ())
+            roles[role] = [
+                {
+                    "agent": slot.agent,
+                    "subscription": slot.subscription,
+                    "model": slot.model,
+                    "effort": slot.effort,
+                    "tier": slot.tier,
+                    "family": slot.family,
+                    "short_only": slot.short_only,
+                    "unscored": slot.unscored,
+                }
+                for slot in slots
+            ]
+        return {"schema": SCHEMA_VERSION, "roles": roles}
 
     def resolve(
         self,

@@ -318,6 +318,10 @@ class Sandbox:
                    (REPO_ROOT / "policy/role-rotation.default.json").read_text(encoding="utf-8"))
         self.write(self.state(".rolesync.status"), json.dumps({
             "ts": time.time(), "ok": True, "reason": "ok", "ever_ok": True}))
+        # #417：角色名冊也已同步（缺檔時 check 的 roster 項是 todo，會改變既有的 rc）。
+        self.write(self.state("role-roster.json"), json.dumps({"schema": 1, "roles": [
+            {"name": "PM", "single": True, "default_harness": None,
+             "harness_required": False}]}))
         # #289：install／upgrade 類的既有測試可保留「已經裝好 timer 的機器」
         # （enabled＋active），check 的 check-timer 才是 ok；遷移沙箱用
         # default_timer=False，不預設已裝（遷移流程要自己 enable）。
@@ -366,9 +370,9 @@ class Sandbox:
             os.chmod(path, 0o755)
 
     def _write_template(self) -> None:
-        # Role rotation files are part of the release and its policy dry-run.
+        # Role rotation／roster files are part of the release and its policy dry-run.
         for rel in ("ops-scripts/role-sync", "policy/role-rotation.default.json",
-                    "lgwd/roletable.py", "lgwd/rolesync.py"):
+                    "lgwd/roletable.py", "lgwd/rolesync.py", "lgwd/roster.py"):
             self.write(os.path.join(self.template, rel),
                        (REPO_ROOT / rel).read_text(encoding="utf-8"),
                        0o755 if rel == "ops-scripts/role-sync" else 0o644)

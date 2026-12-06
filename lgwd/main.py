@@ -32,12 +32,15 @@ from .keysync import DEFAULT_TIMEOUT as DEFAULT_KEYSYNC_TIMEOUT
 from .keysync import KeySyncTimer, default_script as default_keysync_script
 from .policy import PolicyError, load_policy
 from . import roletable
+from . import roster
 from .rolesync import RoleSyncTimer, default_script as default_rolesync_script
 from .providers import UsageDeps, provider_for, validate_endpoints
 from .registry import RegistryService
 from .usage import UsageService
 
 _LOG = logging.getLogger("lgwd.main")
+# #417：名冊 warning 的「尚未警告」標記；不能用 None，檔案不存在時 stamp 本身就是 None。
+_UNWARNED = object()
 
 # 預設值（key 路徑照 design 決定 5b；其餘無上游規定，見註）。
 _STATE_DIR = os.path.expanduser("~/.local/state/llmgateway")
@@ -221,6 +224,7 @@ class _Current:
     def __getattr__(self, name: str):
         self._owner.reload_keys_if_changed()
         self._owner.reload_roles_if_changed()
+        self._owner.reload_roster_if_changed()
         return getattr(self.service, name)
 
 
@@ -329,6 +333,13 @@ class Gateway:
         self._roles = roletable.load_valid(self._roles_path, policy)
         self._roles_stamp = stamp if self._roles is not None else None
         self._roles_warned_stamp = None  # M-2：reload 失敗的 warning 每個 stamp 只寫一次
+        # #417：獨立角色名冊（沒有 tag fallback；缺檔時新端點 503，舊端點不變）。
+        self._roster_path = prefix + "/var/lib/llmgateway/role-roster.json"
+        self._roster_lock = threading.Lock()
+        roster_stamp = _stat_stamp(self._roster_path)
+        self._roster = roster.load_valid(self._roster_path)
+        self._roster_stamp = roster_stamp if self._roster is not None else None
+        self._roster_warned_stamp = _UNWARNED
         # 啟動警告先記下、等 main() 裝好 SIGTERM／SIGINT handler 之後才寫（#297：handler
         # 安裝前的 stderr 行數是固定的，tests/test_main_sigterm_297.py 依賴它）。
         self.startup_notes: list[str] = []
@@ -338,7 +349,9 @@ class Gateway:
                 self.startup_notes.append("role table unavailable; no usable table (role path disabled)")
             else:
                 self.startup_notes.append("role table unavailable; using tag fallback")
-        self._service = RegistryService(config.db, policy, keys, self._clock, usage=self._usage, roles_provider=lambda: self._roles)
+        self._service = RegistryService(config.db, policy, keys, self._clock, usage=self._usage,
+                                        roles_provider=lambda: self._roles,
+                                        roster_provider=lambda: self._roster)
         self._current = _Current(self, self._service)
         self.api_server = make_api_server(self._current, config.api_host, config.api_port,
                                           gate=auth_runtime.gate if auth_runtime else None,
@@ -488,6 +501,32 @@ class Gateway:
             self._roles = table
             self._roles_stamp = stamp
             self._roles_warned_stamp = None
+            return True
+
+    def reload_roster_if_changed(self):
+        """名冊檔的 (mtime_ns, size, ino) 變了才重讀（#417；C-7）。
+
+        與輪換表同一套就地重載：成功整份交換；失敗不推進戳、保留最後有效快照、
+        每個壞 stamp 最多警告一次，後續請求重試。沒有 tag fallback，啟動無有效
+        快照時新端點回 503（舊端點不受影響）。
+        """
+        stamp = _stat_stamp(self._roster_path)
+        if stamp == self._roster_stamp:
+            return False
+        with self._roster_lock:
+            stamp = _stat_stamp(self._roster_path)
+            if stamp == self._roster_stamp:
+                return False
+            loaded = roster.load_valid(self._roster_path)
+            if loaded is None:
+                # 失敗不推進戳（同 stamp 每請求重試）；warning 每 stamp 只寫一次。
+                if stamp != self._roster_warned_stamp:
+                    _LOG.warning("role roster reload failed")
+                    self._roster_warned_stamp = stamp
+                return False
+            self._roster = loaded
+            self._roster_stamp = stamp
+            self._roster_warned_stamp = _UNWARNED
             return True
 
 
