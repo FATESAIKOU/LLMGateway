@@ -13,7 +13,7 @@ RAW = (ROOT / 'policy/role-rotation.default.json').read_bytes()
 
 def test_appendix_and_sha():
     table = parse(RAW, POLICY)
-    assert {k:len(v) for k,v in table.roles.items()} == {'impl':10,'qa':9,'rev':7,'arch':4}
+    assert {k:len(v) for k,v in table.roles.items()} == {'impl':11,'qa':6,'rev':7,'arch':5}
     assert table.table_sha == hashlib.sha256(RAW).hexdigest()[:12]
 
 
@@ -24,7 +24,7 @@ def test_386_rev鏈含neon_low且排在hydrogen_medium之後():
     models = [s.model for s in table.roles['rev']]
     assert 'gemini-4-neon-low' in models
     assert models.count('gemini-4-neon-low') == 1
-    assert models.index('gemini-4-hydrogen-medium') < models.index('gemini-4-neon-low')
+    assert models.index('gemini-4-hydrogen-low') < models.index('gemini-4-neon-low')
     neon = next(s for s in table.roles['rev'] if s.model == 'gemini-4-neon-low')
     assert (neon.agent, neon.subscription, neon.tier, neon.family) == (
         'agy', 'antigravity-gemini', 'normal', 'google')
@@ -63,8 +63,8 @@ def test_388_impl與qa鏈不含已退出的免費模型():
             assert model not in models, (role, model)
 
 
-def test_425_impl與qa鏈不含openrouter格():
-    """#425：openrouter 免費模型（particle-1、flint-v1.1）已自 impl／qa 鏈移除；Gateway 判斷不了其額度。"""
+def test_425_所有鏈不含openrouter格():
+    """#425：openrouter 免費模型（particle-1、flint-v1.1）已移除；Gateway 判斷不了其額度。"""
     table = parse(RAW, POLICY)
     for role, slots in table.roles.items():
         assert all(s.subscription != 'openrouter' for s in slots), role
@@ -81,7 +81,7 @@ def test_invalid_table(change):
     if change == 'tier': slot['tier'] = 'other'
     if change == 'wildcard': slot['model'] = '*'
     if change == 'prefix': slot['model'] = 'opencode/test'
-    if change == 'effort': obj['roles']['arch'][0]['effort'] = 'high'
+    if change == 'effort': obj['roles']['arch'][1]['effort'] = 'high'  # agy 格的 effort 必須是 null
     if change == 'order': obj['roles']['rev'][0]['subscription'] = 'opencode-go'
     if change == 'duplicate': obj['roles']['impl'].append(copy.deepcopy(slot))
     if change == 'flag': slot['unscored'] = 1

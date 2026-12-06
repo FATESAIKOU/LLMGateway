@@ -124,7 +124,7 @@ def test_http_role_authz(service, mode, agent_allowed, role_allowed, status, out
     finally:
         server.shutdown(); server.server_close(); thread.join()
 
-@pytest.mark.parametrize('role,public,real', [('impl',12,4),('qa',11,4),('rev',7,6),('arch',4,4)])
+@pytest.mark.parametrize('role,public,real', [('impl',11,5),('qa',6,5),('rev',7,6),('arch',5,5)])
 def test_data_role_matrix(service, role, public, real):
     slots = service._roles_provider().roles[role]
     from lgwd.policy import PRIVACY_LEVELS
@@ -941,7 +941,7 @@ def test_408_no_candidate_short_only_vs_excluded(service):
     _cool(service, [short_only], '2026-10-11T01:00:00Z')
     _cool(service, [deployed_excluded], '2026-10-11T02:00:00Z')
     # task_length=long：short_only 格以 short_only 排除，其餘格以 exclude 排除，沒有任何候選 → no_candidate
-    exclude = 'opencode-zen,antigravity-claude-oss,chatgpt-personal,ollama-cloud,claude-personal'
+    exclude = 'opencode-zen,antigravity-gemini,antigravity-claude-oss,chatgpt-personal,ollama-cloud,claude-personal'
     with pytest.raises(ApiError) as exc:
         service.resolve_role(_resolve_query(f'role=impl&task_length=long&data=public&exclude={exclude}'))
     extra = exc.value.extra
