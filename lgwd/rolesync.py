@@ -7,9 +7,12 @@ import os
 import subprocess
 import threading
 
+from lgwd.rolesync_limits import FETCH_TIMEOUT
+
 _LOG = logging.getLogger(__name__)
 DEFAULT_INTERVAL = 600.0
-DEFAULT_TIMEOUT = 120.0
+# 兩次抓取（輪換表、名冊）各 FETCH_TIMEOUT，加啟動、解析、fsync 與終止的餘裕（C-5）。
+DEFAULT_TIMEOUT = 2 * FETCH_TIMEOUT + 30
 
 def default_script(env=None):
     e = os.environ if env is None else env
@@ -62,7 +65,8 @@ class RoleSyncTimer:
             with self._lock:
                 if self._stop.is_set(): return False
                 before = self._status_identity()
-                self._proc = subprocess.Popen([self.script], env=self.env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                # stdout 丟棄；stderr 繼承進 journal（role-sync 只寫固定 warning，C-5）。
+                self._proc = subprocess.Popen([self.script], env=self.env, stdout=subprocess.DEVNULL)
                 proc = self._proc
             try:
                 proc.wait(timeout=self.timeout)
@@ -73,7 +77,8 @@ class RoleSyncTimer:
                 except subprocess.TimeoutExpired:
                     proc.kill()
                     proc.wait()
-                if not self._stop.is_set(): self._failure("timeout")
+                # C-5：輪換表已在本輪寫入 status（例如只有名冊階段逾時）就不覆寫成功結果。
+                if not self._stop.is_set() and self._status_identity() == before: self._failure("timeout")
                 return False
             if proc.returncode == 0: return True
             # L-1：非零退出且 role-sync 沒有更新 status（例如寫 status 前就崩潰）→ 補寫一份失敗狀態。

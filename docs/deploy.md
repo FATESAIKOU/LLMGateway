@@ -1242,6 +1242,12 @@ unit 在 `[Service]` 段設三個資源上限。它們是**保護整台主機**�
 
 角色表由 role-sync 子行程定期同步到 `/var/lib/llmgateway/role-rotation.json`，同步結果寫在 `/var/lib/llmgateway/.rolesync.status`。正式表不能用時，lgwd 改用 release 內的保底表（`policy/role-rotation.default.json`）；啟動時若兩者都不能用，角色表為空，啟動警告為 `role table unavailable; no usable table (role path disabled)`。
 
+role-sync 每次執行有兩個獨立的區塊（#417）：先抓輪換表，寫入 `role-rotation.json` 與 `.rolesync.sha`，**輪換表區塊結束就立即寫 `.rolesync.status`**（`ts`／`ok`／`reason`／`ever_ok` 只描述輪換表，語意不變）；之後才獨立抓名冊 `role-roster.json`（見下節）。名冊階段的任何失敗、缺檔或中斷都不寫 status、不改輪換表的結果與退出碼；輪換表失敗時仍會嘗試名冊。`.rolesync.status` 寫入失敗時，仍會嘗試名冊，最後退出碼為 1。
+
+timer 的逾時上限預設 150 秒（兩次抓取各 60 秒，加上啟動、解析與終止的餘裕，由 `lgwd/rolesync_limits.py` 的 `FETCH_TIMEOUT` 導出）。逾時時，若本輪 status 已經被輪換表區塊更新（例如只卡在名冊階段），timer 不覆寫成功結果；只有輪換階段逾時才寫 `reason=timeout`。SIGTERM 落在輪換階段時 role-sync 不寫 status，由 timer 記 `timeout`。
+
+role-sync 的觀測：固定 warning 寫到 stderr，timer 讓它繼承 lgwd 的 stderr，進 systemd journal（`journalctl -u llmgateway.service`）。stderr 只會出現下列固定字串，不含 gh 的輸出、例外原文或檔案內容：`role-sync: roster missing in keys repo; previous roster kept`、`role-sync: roster not updated; previous roster kept`、`role-sync: status write failed`。
+
 `llmgwctl check` 的 `rolesync` 項：
 
 - **ok**：「角色表同步正常」；或「此版本無角色表功能（不適用）」——current 指向的 release 沒有 `ops-scripts/role-sync`（回滾到舊版後）。後者不看表與狀態，不需要處置。
@@ -1252,7 +1258,7 @@ unit 在 `[Service]` 段設三個資源上限。它們是**保護整台主機**�
   - 「狀態檔讀不懂」：role-sync 每次都整檔 rename 寫入；等下一次 timer 覆寫，仍不行就回報 PMO。
 - **回滾後**：這一項是 ok（不適用）；不需要處置。
 
-角色名冊（#417）：`/var/lib/llmgateway/role-roster.json` 是獨立於輪換表的唯讀檔，描述角色屬性（單席、預設 harness id、是否必須明寫）。格式與驗證見 `lgwd/roster.py`（嚴格 UTF-8、拒 BOM、1 MiB 上限、拒重複鍵）。名冊**可選**：缺檔時 `/v1/roster`、`/v1/roster/{role}` 回 503 `roles_unavailable`，既有端點與選模不受影響，沒有 tag 保底。
+角色名冊（#417）：`/var/lib/llmgateway/role-roster.json` 是獨立於輪換表的唯讀檔，描述角色屬性（單席、預設 harness id、是否必須明寫）。格式與驗證見 `lgwd/roster.py`（嚴格 UTF-8、拒 BOM、1 MiB 上限、拒重複鍵）。名冊由同一個 role-sync 從 keys 庫 `role-roster.json` 獨立同步：每次抓取且驗證成功就以同目錄暫存檔、fsync、chmod 0644、rename 安裝，內容相同也重裝（mtime 會更新）。驗證失敗、keys 庫缺檔（HTTP 404，不算失敗）或中斷，都保留舊檔；名冊失敗不影響輪換表的 status 與退出碼。兩檔之間不跨檔原子，讀者只會看到完整的舊檔或完整的新檔。名冊**可選**：缺檔時 `/v1/roster`、`/v1/roster/{role}` 回 503 `roles_unavailable`，既有端點與選模不受影響，沒有 tag 保底。舊版 lgwd 忽略這個獨立檔。
 
 `llmgwctl check` 的 `roster` 項（唯讀）：
 
