@@ -369,11 +369,12 @@ llmgwctl upgrade --tag lgw-vX.Y.Z [--repo <repo>]
 
 ```bash
 sudo python3 - <<'PY'
-import sqlite3, time
+import os, sqlite3, time
 src = '/var/lib/llmgateway/llm.db'  # 依本機資料庫位置調整
-dst = src + '.bak-' + time.strftime('%Y%m%d%H%M')
+dst = src + '.bak-' + time.strftime('%Y%m%d%H%M%S')
 s = sqlite3.connect(src); d = sqlite3.connect(dst)
 s.backup(d)
+st = os.stat(src); os.chown(dst, st.st_uid, st.st_gid); os.chmod(dst, 0o600)  # 備份檔的擁有者與權限不比原檔寬
 print(dst, d.execute('PRAGMA integrity_check').fetchone()[0])  # 預期印出 ok
 PY
 ```
