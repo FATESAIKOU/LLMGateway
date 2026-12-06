@@ -71,9 +71,12 @@ def _task_if(text):
     return " ".join(" ".join(body).split())
 
 
+# issues 事件只放行：author_association 為 OWNER／MEMBER／COLLABORATOR，或本 repo 的 worker GitHub App
+# （其開的 issue 是 author_association=CONTRIBUTOR、user.type=Bot；不能放寬成任何 CONTRIBUTOR）。
 TASK_IF = (
-    "(github.event_name == 'issues' && contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), "
-    "github.event.issue.author_association)) "
+    "(github.event_name == 'issues' && (contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), "
+    "github.event.issue.author_association) "
+    "|| github.event.issue.user.login == 'pool-worker-github-app-reporw[bot]')) "
     "|| github.event.schedule == '41 2 * * *' "
     "|| (github.event_name == 'workflow_dispatch' && inputs.tickets != '')"
 )
