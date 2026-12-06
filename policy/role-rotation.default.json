@@ -29,7 +29,8 @@
       {"agent": "agy", "subscription": "antigravity-gemini", "model": "gemini-4-neon-low", "effort": null, "tier": "normal", "family": "google"},
       {"agent": "agy", "subscription": "antigravity-claude-oss", "model": "claude-sonnet-5-5-low", "effort": null, "tier": "normal", "family": "claude-sonnet"},
       {"agent": "opencode", "subscription": "ollama-cloud", "model": "deepseek-v4.1-flash", "effort": "high", "tier": "low", "family": "deepseek"},
-      {"agent": "claude-code", "subscription": "claude-personal", "model": "claude-haiku-5-5", "effort": "medium", "tier": "low", "family": "claude-haiku"}
+      {"agent": "claude-code", "subscription": "claude-personal", "model": "claude-haiku-5-5", "effort": "medium", "tier": "low", "family": "claude-haiku"},
+      {"agent": "claude-code", "subscription": "claude-personal", "model": "claude-sonnet-5-5", "effort": "medium", "tier": "normal", "family": "claude-sonnet"}
     ],
     "arch": [
       {"agent": "codex", "subscription": "chatgpt-personal", "model": "gpt-6.1-terra", "effort": "medium", "tier": "normal", "family": "openai"},

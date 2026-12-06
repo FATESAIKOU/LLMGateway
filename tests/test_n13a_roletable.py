@@ -13,7 +13,7 @@ RAW = (ROOT / 'policy/role-rotation.default.json').read_bytes()
 
 def test_appendix_and_sha():
     table = parse(RAW, POLICY)
-    assert {k:len(v) for k,v in table.roles.items()} == {'impl':11,'qa':6,'rev':7,'arch':5}
+    assert {k:len(v) for k,v in table.roles.items()} == {'impl':11,'qa':6,'rev':8,'arch':5}
     assert table.table_sha == hashlib.sha256(RAW).hexdigest()[:12]
 
 
@@ -65,7 +65,7 @@ def test_388_impl與qa鏈不含已退出的免費模型():
 
 # 線上對齊閘門（#428）：repo 預設表是無同步表時的 fallback，內容須與線上 keys 庫的 role-rotation.json 一致。
 # 下面釘 roles 的正規化 sha256（含 effort、順序、flags）；改表時必須與線上一起改、並同步更新這個值。
-ONLINE_ROLES_SHA256 = 'c56ec99102b50a9c61e408bcfaaf980d464411e124af69a282086d0bc3fb7fdb'
+ONLINE_ROLES_SHA256 = 'ab9e4f2cd61fa46fb429019734acafaa73220eacc1109f53aacbd7567a5f847a'
 
 
 def test_428_repo預設表roles與線上對齊快照一致():
