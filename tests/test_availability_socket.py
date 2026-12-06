@@ -109,6 +109,92 @@ class TestWriter(RegistryCase):
             # 舊列仍原樣保存（不清除、不遷移）；換掉的只是讀取投影。
             assert row['reason'] == reason
 
+    def test_probed_at_replay_and_stats(self):
+        stamp = to_rfc3339(self.clock.now() - dt.timedelta(seconds=10))
+        stats = {'outcome':'success','attempt_count':1,'input_tokens':3,'output_tokens':2,'cost_usd':0.01}
+        seq = self.start_seq()
+        assert self.commit(seq, source='probe', probe_stats=stats, probed_at=stamp)['checked_at'] == stamp
+        with self.service._store.txn() as cur:
+            before = [tuple(r) for r in cur.execute('SELECT * FROM availability_probe_stats')]
+        assert self.commit(seq, source='probe', probe_stats=stats, probed_at=stamp)['error'] == 'stale_seq'
+        with self.service._store.txn() as cur:
+            assert [tuple(r) for r in cur.execute('SELECT * FROM availability_probe_stats')] == before
+            assert before[0][1] == stamp
+
+    def test_probed_at_cooldown_scopes_and_same_second(self):
+        for model, delay in ((None, 1), ('beam-free', 1), (None, 0)):
+            with self.subTest(model=model, delay=delay):
+                stamp = to_rfc3339(self.clock.now())
+                self.clock.advance(seconds=delay)
+                self.cooldown(model)
+                seq = self.start_seq()  # checker may start after the probe and registration
+                result = self.commit(seq, probed_at=stamp)
+                assert result['ok'] and not result['cooldown_cleared']
+                with self.service._store.txn() as cur:
+                    row = cur.execute('SELECT * FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+                    assert (row['available'], row['reason'], row['checked_at']) == (0, 'rate_limit', stamp)
+                    assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] + cur.execute('SELECT count(*) FROM model_cooldowns').fetchone()[0] > 0
+                    cur.execute('DELETE FROM availability_snapshots')
+                self.clock.advance(seconds=2)
+
+    def test_probed_at_validation(self):
+        seq = self.start_seq()
+        for value in (to_rfc3339(self.clock.now() + dt.timedelta(seconds=61)), to_rfc3339(self.clock.now() - dt.timedelta(seconds=3601)), '2026-10-11T00:00:00+00:00', None):
+            assert self.commit(seq, probed_at=value)['error'] == 'invalid_request'
+        for msg, uid in (({'op':'commit','subscription':'opencode-zen','source':'manual','available':True}, 0), ({'op':'commit','subscription':self.sub,'source':'api','available':False,'reason':'disabled'}, 12345)):
+            assert self.writer.handle({**msg, 'probed_at':to_rfc3339(self.clock.now())}, uid)['error'] == 'invalid_request'
+        with self.service._store.txn() as cur:
+            assert cur.execute('SELECT count(*) FROM availability_snapshots').fetchone()[0] == 0
+
+    def test_zen_probe_manual_race(self):
+        self.sub = 'opencode-zen'
+        manual = {'op':'commit','subscription':self.sub,'source':'manual','available':True}
+        assert self.writer.handle(manual, 0)['ok']
+        seq = self.start_seq()
+        assert self.commit(seq, probed_at=to_rfc3339(self.clock.now()))['error'] == 'stale_seq'
+        self.clock.advance(seconds=1)
+        assert self.commit(seq, source='probe', probed_at=to_rfc3339(self.clock.now()))['ok']
+        self.clock.advance(seconds=3601)
+        item = next(x for x in self.service.availability()['items'] if x['id'] == self.sub)
+        assert item['source'] == 'cooldown'
+        assert self.writer.handle(manual, 0)['ok']
+        self.clock.advance(seconds=7200)
+        item = next(x for x in self.service.availability()['items'] if x['id'] == self.sub)
+        assert item['source'] == 'manual' and item['available']
+        assert self.writer.handle({'op':'commit','subscription':self.sub,'source':'api','available':True,'reason':None,'start_seq':seq,'cooldown_until':None,'probe_stats':None}, 999)['error'] == 'unauthorized'
+
+    def test_probed_at_old_cooldown_clear_and_replacement(self):
+        self.cooldown()
+        self.clock.advance(seconds=1)
+        stamp = to_rfc3339(self.clock.now())
+        with self.service._store.txn() as cur:
+            cur.execute("INSERT INTO audit (ts,subscription,action) VALUES (?,?,'cooldown_clear')", (stamp, self.sub))
+        assert self.commit(self.start_seq(), probed_at=stamp)['cooldown_cleared']
+        self.clock.advance(seconds=1)
+        stamp = to_rfc3339(self.clock.now())
+        with self.service._store.txn() as cur:
+            cur.execute("INSERT INTO audit (ts,subscription,action) VALUES (?,?,'cooldown_replace')", (stamp, self.sub))
+        assert self.commit(self.start_seq(), probed_at=stamp, available=False, reason='network')['ok']
+        with self.service._store.txn() as cur:
+            assert cur.execute('SELECT reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()[0] == 'rate_limit'
+
+    def test_future_snapshot_does_not_block_and_old_checker(self):
+        with self.service._store.txn() as cur:
+            cur.execute('INSERT INTO availability_snapshots VALUES (?,?,?,?,?,?)', (self.sub, 1, to_rfc3339(self.clock.now()+dt.timedelta(seconds=61)), 'api', None, None))
+        stamp = to_rfc3339(self.clock.now()-dt.timedelta(seconds=3600))
+        assert self.commit(self.start_seq(), probed_at=stamp)['checked_at'] == stamp
+        assert self.commit(self.start_seq())['checked_at'] == to_rfc3339(self.clock.now())
+
+    def test_zen_probe_cooldown_projection(self):
+        self.sub = 'opencode-zen'
+        assert self.commit(self.start_seq(), source='probe', probed_at=to_rfc3339(self.clock.now()))['ok']
+        self.cooldown()
+        item = next(x for x in self.service.availability()['items'] if x['id'] == self.sub)
+        assert not item['available'] and item['source'] == 'probe' and item['cooldown_until']
+        self.clock.advance(seconds=3601)
+        item = next(x for x in self.service.availability()['items'] if x['id'] == self.sub)
+        assert item['source'] == 'cooldown'
+
     def test_real_socket(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:

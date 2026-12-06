@@ -81,7 +81,7 @@ USAGE_SUMMARY_KEYS = ("status", "source", "fetched_at", "stale", "reason", "note
 _MODEL_MAX_CHARS = 200
 
 # 可用性讀取投影（#419 批 1；design C-1～C-3）：
-# 非 Zen 快照的有效窗口為閉區間 [now-3600s, now+60s]；Zen manual 不因時間失效。
+# 非 manual 快照的有效窗口為閉區間 [now-3600s, now+60s]；Zen manual 不因時間失效。
 _AVAILABILITY_PAST = _dt.timedelta(seconds=3600)
 _AVAILABILITY_FUTURE = _dt.timedelta(seconds=60)
 # 無 until 的真實失敗 false 最多保持這麼久，之後才轉冷卻推算（C-2；單一常數可調）。
@@ -186,7 +186,7 @@ class RegistryService:
 
     def _availability_item(self, cur, name: str, row, now: _dt.datetime) -> dict:
         """單一管的可用性投影（C-1～C-3）；同一交易內讀快照與整管冷卻。"""
-        zen = name == "opencode-zen"
+        manual = row is not None and row["source"] == "manual"
         whole = self._cooldown(cur, name, now)
         whole_until = from_rfc3339(whole["until"]) if whole else None
         model_untils = [
@@ -215,16 +215,16 @@ class RegistryService:
         in_window = checked is not None and (
             now - _AVAILABILITY_PAST <= checked <= now + _AVAILABILITY_FUTURE)
         valid = row is not None and row_reason not in _LEGACY_SPECIAL_REASONS \
-            and (zen or in_window)
-        zen_manual = zen and valid
+            and (manual or in_window)
+        zen_manual = manual and valid
 
         if valid:
             available = bool(row["available"])
             reason = None
             if not available and row_reason is not None:
                 reason = row_reason if row_reason in _FAILURE_REASONS else "unknown"
-            # C-3：有效非 Zen true 遇未到期整管冷卻時投影 false（不讀 audit；模型冷卻不觸發）。
-            if not zen and available and whole_until is not None:
+            # C-3：有效非 manual true 遇未到期整管冷卻時投影 false（不讀 audit；模型冷卻不觸發）。
+            if not manual and available and whole_until is not None:
                 available = False
             item = {
                 "id": name,
