@@ -365,7 +365,21 @@ llmgwctl upgrade --tag lgw-vX.Y.Z [--repo <repo>]
 
 **升級前檢查**
 
-以 `llmgwctl status` 確認服務為 `active`、`current` 是預期的舊版，並確認磁碟空間足夠。依本機資料庫位置，以 SQLite online backup 備份 `llm.db`，對備份執行 `PRAGMA integrity_check`，確認結果為 `ok` 後再升級。
+以 `llmgwctl status` 確認服務為 `active`、`current` 是預期的舊版，並確認磁碟空間足夠。依本機資料庫位置，以 SQLite online backup 備份 `llm.db`（不需要另外安裝 `sqlite3` 指令，用 Python 標準庫即可）：
+
+```bash
+sudo python3 - <<'PY'
+import os, sqlite3, time
+src = '/var/lib/llmgateway/llm.db'  # 依本機資料庫位置調整
+dst = src + '.bak-' + time.strftime('%Y%m%d%H%M%S')
+s = sqlite3.connect(src); d = sqlite3.connect(dst)
+s.backup(d)
+st = os.stat(src); os.chown(dst, st.st_uid, st.st_gid); os.chmod(dst, 0o600)  # 備份檔的擁有者與權限不比原檔寬
+print(dst, d.execute('PRAGMA integrity_check').fetchone()[0])  # 預期印出 ok
+PY
+```
+
+上面已對備份執行 `PRAGMA integrity_check`，確認結果為 `ok` 後再升級。
 
 **升級後驗證**
 
