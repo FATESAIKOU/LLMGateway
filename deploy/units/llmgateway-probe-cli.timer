@@ -1,0 +1,14 @@
+# LLMGateway CLI 探測 timer（#419 PR-B）：開機 3 分鐘後第一次，之後每 30 分鐘一次。
+# 不 enable（安裝與升級只放檔）；Persistent=false 明寫，不補跑錯過的時段。
+[Unit]
+Description=Run LLMGateway CLI availability probe every 30 minutes
+
+[Timer]
+Unit=llmgateway-probe-cli.service
+OnBootSec=3min
+OnUnitActiveSec=30min
+AccuracySec=1min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

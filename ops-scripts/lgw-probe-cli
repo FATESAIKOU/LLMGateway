@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""CLI 探測 wrapper（#419 PR-B；design C-5、C-9）。
+
+每個 CLI 管（chatgpt-personal、antigravity-gemini、antigravity-claude-oss、claude-personal）
+各跑一個拋棄式 ``docker run --rm``，依序執行、各自有硬性逾時；結果寫進
+``/run/llmgateway-probe/cli.tsv``（六欄，交給 lgwd/checker/handoff.py 讀取）。
+
+無狀態：不寫登入目錄、不記狀態、不呼叫任何登入或登出相關子命令；登入目錄與 token 一律以 ``:ro`` 掛入。
+stdout 不輸出結果內容；stderr 只印固定碼，不印容器輸出。
+"""
+import datetime as dt
+import fcntl
+import grp
+import os
+import re
+import signal
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.realpath(__file__))))
+from lgw.signals import classify
+
+UTC = dt.timezone.utc
+PROMPT = 'reply with the single word OK'
+CONTAINER_TIMEOUT = 60  # 每個容器硬性逾時（秒）；逾時會殺掉 docker 行程並 docker kill 該容器
+OUTPUT_LIMIT = 65536
+HANDOFF_NAME = 'cli.tsv'
+
+# 12-07 實機驗證通過（BRIEF-419-prb-addendum）。
+# agy 的入口未在實機紀錄中寫明，暫以 `agy` 作為 --entrypoint（待實機確認）。
+ENTRYPOINT = {'codex': 'codex', 'agy': 'agy', 'claude': '/usr/local/bin/claude-real'}
+CODEX_MODEL = 'gpt-6.1-terra'
+CLAUDE_MODEL = 'claude-haiku-5-5'
+AGY_MODEL = {
+    'antigravity-gemini': 'gemini-4-hydrogen-low',
+    'antigravity-claude-oss': 'claude-sonnet-5-5-low',
+}
+CODEX_HOME = '/home/worker/.codex'
+CODEX_MOUNT = '/run/mlp-codex'
+GEMINI_HOME = '/home/worker/.gemini'
+AGY_TOKEN_REL = 'antigravity-cli/antigravity-oauth-token'
+AGY_ONBOARD_REL = (
+    'config/config.json',
+    'antigravity-cli/settings.json',
+    'antigravity-cli/jetski_state.pbtxt',
+    'antigravity-cli/cache/onboarding.json',
+)
+
+# 子命令 → lgw.signals.classify 的 agent 名稱
+AGENT = {
+    'chatgpt-personal': 'codex',
+    'antigravity-gemini': 'agy',
+    'antigravity-claude-oss': 'agy',
+    'claude-personal': 'claude-code',
+}
+# 認證失敗的樣式（signals.classify 只判額度，認證另列於此）
+AUTH_RE = re.compile(
+    r'\b401\b|unauthori[sz]ed|invalid api key|token (?:expired|invalid)'
+    r'|authentication (?:failed|error)|not authenticated',
+    re.IGNORECASE,
+)
+OK_RE = re.compile(r'\bOK\b')
+
+
+def classify_result(subscription, returncode, stdout, stderr):
+    """判定一個容器的結果。回傳 ``ok``／``rate_limit``／``auth``；None 表示 unknown（不寫該列）。
+
+    成功只看 exit 0 且 stdout 含 OK（不看 stderr，codex 的啟動橫幅在 stderr）。
+    失敗只在 stderr 判額度用盡或認證失敗；其餘（含逾時、容器起不來）一律 None。
+    """
+    if returncode == 0:
+        return 'ok' if OK_RE.search(stdout or '') else None
+    if classify(AGENT[subscription], stderr or '').kind == 'exhausted':
+        return 'rate_limit'
+    if AUTH_RE.search(stderr or ''):
+        return 'auth'
+    return None
+
+
+@dataclass(frozen=True)
+class Config:
+    docker: str
+    image: str
+    user: str
+    codex_dir: str
+    agy_token: str | None
+    agy_onboard_dir: str
+    claude_env_file: str
+    run_dir: str
+    handoff_group: str
+
+    @classmethod
+    def from_env(cls, env):
+        home = os.path.expanduser('~')
+        return cls(
+            docker=env.get('LGW_PROBE_DOCKER', 'docker'),
+            image=env.get('LGW_PROBE_IMAGE', 'mlp-worker-default'),
+            user=env.get('LGW_PROBE_USER', '1000:1000'),
+            codex_dir=env.get('LGW_PROBE_CODEX_DIR', os.path.join(home, '.local/state/mlp/codex')),
+            agy_token=env.get('LGW_PROBE_AGY_TOKEN_FILE') or None,
+            agy_onboard_dir=env.get('LGW_PROBE_AGY_ONBOARD_DIR', os.path.join(home, '.local/state/mlp/agy-onboard')),
+            claude_env_file=env.get('LGW_PROBE_CLAUDE_ENV_FILE', '/etc/llmgateway/probe-cli-keys.env'),
+            run_dir=env.get('LGW_PROBE_RUN_DIR', '/run/llmgateway-probe'),
+            handoff_group=env.get('LGW_PROBE_HANDOFF_GROUP', 'llmgw-checker'),
+        )
+
+
+def _base(cfg, name):
+    return [cfg.docker, 'run', '--rm', '--name', name, '--user', cfg.user]
+
+
+def build_jobs(cfg):
+    """回傳 [(subscription, lock 名稱, 產生 argv 的函式)]；缺設定的管不列入（不提交）。"""
+    jobs = [(
+        'chatgpt-personal', 'codex',
+        lambda name: _base(cfg, name) + [
+            '-e', f'CODEX_HOME={CODEX_HOME}',
+            '-v', f'{cfg.codex_dir}:{CODEX_MOUNT}:ro',
+            '--entrypoint', ENTRYPOINT['codex'], cfg.image,
+            'exec', '--skip-git-repo-check', '-m', CODEX_MODEL, PROMPT,
+        ],
+    )]
+    if cfg.agy_token:
+        onboard = []
+        for rel in AGY_ONBOARD_REL:
+            onboard += ['-v', f'{os.path.join(cfg.agy_onboard_dir, rel)}:{GEMINI_HOME}/{rel}:ro']
+        for sub, model in AGY_MODEL.items():
+            jobs.append((sub, 'agy', lambda name, model=model: _base(cfg, name) + [
+                '-v', f'{cfg.agy_token}:{GEMINI_HOME}/{AGY_TOKEN_REL}:ro',
+                *onboard,
+                '--entrypoint', ENTRYPOINT['agy'], cfg.image,
+                '-p', PROMPT, '--model', model,
+            ]))
+    jobs.append((
+        'claude-personal', 'claude',
+        lambda name: _base(cfg, name) + [
+            '--env-file', cfg.claude_env_file,
+            '--entrypoint', ENTRYPOINT['claude'], cfg.image,
+            '-p', PROMPT, '--model', CLAUDE_MODEL,
+        ],
+    ))
+    return jobs
+
+
+def _utc_now():
+    return dt.datetime.now(UTC).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def _say(*parts):
+    print('lgw-probe-cli', *parts, file=sys.stderr)
+
+
+def _try_lock(run_dir, key):
+    """取得單一登入的 flock；拿不到回 None（不等待、不重試）。回傳的 fd 由呼叫方關閉。"""
+    path = os.path.join(run_dir, key + '.lock')
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        os.close(fd)
+        return None
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _read(fh):
+    fh.seek(0)
+    return fh.read(OUTPUT_LIMIT).decode('utf-8', 'replace')
+
+
+def _kill(proc, docker, name):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)  # start_new_session 之後 pgid＝自己記下的 pid
+    except ProcessLookupError:
+        pass
+    try:
+        subprocess.run([docker, 'kill', name], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    proc.wait()
+
+
+def _run(argv, timeout, docker, name):
+    """回傳 (失敗碼或 None, returncode, stdout, stderr)。逾時會殺掉行程群與容器。"""
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                                    start_new_session=True)
+        except OSError:
+            return 'unknown', None, '', ''
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _kill(proc, docker, name)
+            return 'timeout', None, '', ''
+        return None, code, _read(out), _read(err)
+
+
+def run_round(cfg, *, timeout=CONTAINER_TIMEOUT):
+    """依序跑每個 CLI 容器，回傳成功判定的六欄列（不含 unknown）。"""
+    rows = []
+    for sub, lock_key, make in build_jobs(cfg):
+        try:
+            fd = _try_lock(cfg.run_dir, lock_key)
+        except OSError:
+            _say(sub, 'skip', 'lock_error')
+            continue
+        if fd is None:
+            _say(sub, 'skip', 'lock_busy')
+            continue
+        try:
+            name = f'lgw-probe-{sub}-{os.getpid()}'
+            probed_at = _utc_now()  # 容器啟動之前取得（C-5、C-6）
+            failure, code, out, err = _run(make(name), timeout, cfg.docker, name)
+        finally:
+            os.close(fd)
+        if failure is not None:
+            _say(sub, 'skip', failure)
+            continue
+        reason = classify_result(sub, code, out, err)
+        if reason is None:
+            _say(sub, 'skip', 'unknown')
+            continue
+        available = reason == 'ok'
+        rows.append('\t'.join((sub, 'yes' if available else 'no', '-', reason, '-', probed_at)))
+        _say(sub, 'yes' if available else 'no', reason)
+    return rows
+
+
+def write_handoff(cfg, rows):
+    """同目錄暫存檔 → fsync → chown／chmod 0640 → rename 原子發布；失敗不留半檔。"""
+    gid = grp.getgrnam(cfg.handoff_group).gr_gid
+    path = os.path.join(cfg.run_dir, HANDOFF_NAME)
+    fd, tmp = tempfile.mkstemp(prefix='.' + HANDOFF_NAME + '.', dir=cfg.run_dir)
+    try:
+        with os.fdopen(fd, 'wb') as fh:
+            fh.write(''.join(row + '\n' for row in rows).encode('utf-8'))
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.chown(tmp, -1, gid)
+        os.chmod(tmp, 0o640)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except FileNotFoundError:
+            pass
+        raise
+    dfd = os.open(cfg.run_dir, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(dfd)
+    finally:
+        os.close(dfd)
+
+
+def main(argv=None, env=None):
+    args = sys.argv[1:] if argv is None else argv
+    if args:
+        _say('usage_error')
+        return 2
+    cfg = Config.from_env(os.environ if env is None else env)
+    rows = run_round(cfg)
+    if not rows:
+        _say('no_rows')
+        return 0
+    try:
+        write_handoff(cfg, rows)
+    except (OSError, KeyError):
+        _say('handoff', 'write_failed')
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

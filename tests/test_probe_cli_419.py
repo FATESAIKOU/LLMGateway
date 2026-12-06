@@ -1,0 +1,318 @@
+"""#419 PR-B：CLI 探測 wrapper（ops-scripts/lgw-probe-cli）的測試；只用假 docker，不碰真容器。"""
+import datetime as dt
+import fcntl
+import grp
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import stat
+import time
+from pathlib import Path
+
+from lgwd.checker.handoff import read_handoff
+from lgwd.checker import runner
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / 'ops-scripts' / 'lgw-probe-cli'
+CANARY_TOKEN = 'CANARY_TOKEN_VALUE_419'
+QUOTA_STDERR = ('error: Third-party quota reached. Please switch to Gemini models or upgrade your '
+                'subscription…\n')
+FAKE_DOCKER = '''#!/usr/bin/env python3
+import json, os, sys, time
+argv = sys.argv[1:]
+with open(os.environ['FAKE_LOG'], 'a') as fh:
+    fh.write(json.dumps(argv) + '\\n')
+if argv and argv[0] == 'kill':
+    sys.exit(0)
+with open(os.environ['FAKE_PIDS'], 'a') as fh:
+    fh.write(str(os.getpid()) + '\\n')
+entry = argv[argv.index('--entrypoint') + 1]
+key = 'claude' if 'claude' in entry else entry
+plan = json.loads(os.environ.get('FAKE_PLAN', '{}')).get(key, {})
+if plan.get('sleep'):
+    time.sleep(plan['sleep'])
+sys.stdout.write(plan.get('stdout', ''))
+sys.stderr.write(plan.get('stderr', ''))
+sys.exit(plan.get('rc', 0))
+'''
+
+
+def load_script():
+    loader = importlib.machinery.SourceFileLoader('lgw_probe_cli', str(SCRIPT))
+    spec = importlib.util.spec_from_loader('lgw_probe_cli', loader)
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    return module
+
+
+cli = load_script()
+
+
+class Env:
+    """假 docker、假登入目錄、假 env file；全部在 tmp_path 底下。"""
+
+    def __init__(self, tmp_path, monkeypatch, plan=None):
+        self.dir = tmp_path
+        self.log = tmp_path / 'docker.log'
+        self.pids = tmp_path / 'pids'
+        self.run_dir = tmp_path / 'run'
+        self.run_dir.mkdir(mode=0o750)
+        self.docker = tmp_path / 'docker'
+        self.docker.write_text(FAKE_DOCKER)
+        self.docker.chmod(0o755)
+        self.codex = tmp_path / 'codex-home'
+        self.codex.mkdir()
+        (self.codex / 'auth.json').write_text('{"fake": true}')
+        self.onboard = tmp_path / 'agy-onboard'
+        for rel in cli.AGY_ONBOARD_REL:
+            (self.onboard / rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.onboard / rel).write_text('{}')
+        self.token = tmp_path / 'antigravity-oauth-token'
+        self.token.write_text('{"fake": true}')
+        self.claude_env = tmp_path / 'probe-cli-keys.env'
+        self.claude_env.write_text(f'CLAUDE_CODE_OAUTH_TOKEN={CANARY_TOKEN}\n')
+        monkeypatch.setenv('FAKE_LOG', str(self.log))
+        monkeypatch.setenv('FAKE_PIDS', str(self.pids))
+        monkeypatch.setenv('FAKE_PLAN', json.dumps(plan or {}))
+        group = grp.getgrgid(os.getgid()).gr_name
+        self.cfg = cli.Config(
+            docker=str(self.docker), image='fake-image', user=f'{os.getuid()}:{os.getgid()}',
+            codex_dir=str(self.codex), agy_token=str(self.token), agy_onboard_dir=str(self.onboard),
+            claude_env_file=str(self.claude_env), run_dir=str(self.run_dir), handoff_group=group,
+        )
+
+    def calls(self):
+        if not self.log.exists():
+            return []
+        return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def runs(self):
+        return [argv for argv in self.calls() if argv and argv[0] == 'run']
+
+    def run_for(self, key):
+        return [argv for argv in self.runs() if key in os.path.basename(argv[argv.index('--entrypoint') + 1])]
+
+    def rows(self, **kwargs):
+        return cli.run_round(self.cfg, **kwargs)
+
+
+def _plan(**entries):
+    return {entry: value for entry, value in entries.items()}
+
+
+OK = {'rc': 0, 'stdout': 'OK\n', 'stderr': 'Reading additional input from stdin...\nOpenAI Codex v1\n'}
+
+
+def test_success_rows_have_six_fields_and_utc_stamp(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    rows = env.rows()
+    assert [row.split('\t')[0] for row in rows] == [
+        'chatgpt-personal', 'antigravity-gemini', 'antigravity-claude-oss', 'claude-personal']
+    for row in rows:
+        fields = row.split('\t')
+        assert len(fields) == 6
+        assert fields[1:5] == ['yes', '-', 'ok', '-']
+        assert re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', fields[5])
+
+
+def test_quota_and_auth_failures_map_to_fixed_codes(tmp_path, monkeypatch):
+    plan = _plan(codex={'rc': 1, 'stderr': 'ERROR: usage limit reached for this account'},
+                 agy={'rc': 3, 'stdout': '', 'stderr': QUOTA_STDERR},
+                 claude={'rc': 1, 'stderr': 'Invalid API key · Please run the setup'})
+    env = Env(tmp_path, monkeypatch, plan)
+    by_sub = {row.split('\t')[0]: row.split('\t') for row in env.rows()}
+    assert by_sub['chatgpt-personal'][1:4] == ['no', '-', 'rate_limit']
+    assert by_sub['antigravity-claude-oss'][1:4] == ['no', '-', 'rate_limit']
+    assert by_sub['antigravity-gemini'][1:4] == ['no', '-', 'rate_limit']
+    assert by_sub['claude-personal'][1:4] == ['no', '-', 'auth']
+
+
+def test_unknown_outcomes_write_no_row(tmp_path, monkeypatch):
+    plan = _plan(codex={'rc': 0, 'stdout': 'hello'},  # exit 0 但沒有 OK
+                 agy={'rc': 1, 'stderr': 'something unexpected happened'},
+                 claude={'rc': 2, 'stderr': 'at capacity, try later'})
+    env = Env(tmp_path, monkeypatch, plan)
+    assert env.rows() == []
+    assert len(env.runs()) == 4
+
+
+def test_missing_docker_and_missing_agy_token_write_no_row(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch)
+    env.cfg = cli.Config(**{**env.cfg.__dict__, 'docker': str(tmp_path / 'absent-docker')})
+    assert env.rows() == []
+    env2_dir = tmp_path / 'no-token'
+    env2_dir.mkdir()
+    env2 = Env(env2_dir, monkeypatch, _plan(codex=OK, claude=OK))
+    env2.cfg = cli.Config(**{**env2.cfg.__dict__, 'agy_token': None})
+    rows = env2.rows()
+    assert [row.split('\t')[0] for row in rows] == ['chatgpt-personal', 'claude-personal']
+    assert env2.run_for('agy') == []
+
+
+def test_timeout_kills_the_process_group_and_writes_nothing_for_it(tmp_path, monkeypatch):
+    plan = _plan(codex={'sleep': 30}, agy=OK, claude=OK)
+    env = Env(tmp_path, monkeypatch, plan)
+    started = time.monotonic()
+    rows = env.rows(timeout=1)
+    assert time.monotonic() - started < 15
+    assert [row.split('\t')[0] for row in rows] == [
+        'antigravity-gemini', 'antigravity-claude-oss', 'claude-personal']
+    assert any(argv[0] == 'kill' for argv in env.calls())
+    pids = [int(p) for p in env.pids.read_text().split()]
+    codex_pid = pids[0]
+    for _ in range(50):
+        try:
+            os.kill(codex_pid, 0)
+        except ProcessLookupError:
+            break
+        time.sleep(0.05)
+    else:
+        raise AssertionError('timed-out docker process is still alive')
+
+
+def test_flock_contention_is_per_login(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    held = os.open(env.run_dir / 'codex.lock', os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        rows = env.rows()
+    finally:
+        os.close(held)
+    assert env.run_for('codex') == []  # 同登入已被佔用：不跑、不重試
+    assert env.run_for('agy') and env.run_for('claude')  # 其他登入不受影響
+    assert 'chatgpt-personal' not in [row.split('\t')[0] for row in rows]
+
+
+def test_two_agy_containers_share_one_lock_key(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    jobs = cli.build_jobs(env.cfg)
+    keys = {sub: key for sub, key, _ in jobs}
+    assert keys['antigravity-gemini'] == keys['antigravity-claude-oss'] == 'agy'
+    assert keys['chatgpt-personal'] == 'codex' and keys['claude-personal'] == 'claude'
+    held = os.open(env.run_dir / 'agy.lock', os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        env.rows()
+    finally:
+        os.close(held)
+    assert env.run_for('agy') == []
+
+
+def test_every_login_mount_is_read_only_and_claude_has_no_login_dir(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    env.rows()
+    codex_argv = env.run_for('codex')[0]
+    mounts = [codex_argv[i + 1] for i, a in enumerate(codex_argv) if a == '-v']
+    assert mounts and all(m.endswith(':ro') for m in mounts)
+    assert any(m.startswith(str(env.codex) + ':') for m in mounts)
+    for argv in env.run_for('agy'):
+        mounts = [argv[i + 1] for i, a in enumerate(argv) if a == '-v']
+        assert len(mounts) == 1 + len(cli.AGY_ONBOARD_REL)
+        assert all(m.endswith(':ro') for m in mounts)
+    claude_argv = env.run_for('claude')[0]
+    assert '-v' not in claude_argv
+    assert not any(str(cli.GEMINI_HOME) in a or str(cli.CODEX_HOME) in a for a in claude_argv)
+
+
+def test_claude_token_value_never_in_argv(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    env.rows()
+    for argv in env.runs():
+        assert not any(CANARY_TOKEN in arg for arg in argv)
+    claude_argv = env.run_for('claude')[0]
+    assert '--env-file' in claude_argv
+    assert claude_argv[claude_argv.index('--env-file') + 1] == str(env.claude_env)
+
+
+def test_no_unknown_rows_and_no_login_commands_in_argv(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    env.rows()
+    for argv in env.runs():
+        joined = ' '.join(argv).lower()
+        assert 'login' not in joined and 'logout' not in joined and 'claude-onboarding' not in joined
+
+
+def test_write_handoff_is_atomic_and_readable_by_checker(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    rows = env.rows()
+    cli.write_handoff(env.cfg, rows)
+    path = env.run_dir / 'cli.tsv'
+    assert stat.S_IMODE(path.stat().st_mode) == 0o640
+    assert path.stat().st_gid == os.getgid()
+    assert not [p for p in env.run_dir.iterdir() if p.name.startswith('.cli.tsv.')]
+    now = dt.datetime.now(dt.timezone.utc)
+    checked = read_handoff(str(path), now=now, uid=os.getuid(), gid=os.getgid())
+    assert sorted(r.subscription for r in checked) == sorted(
+        ['chatgpt-personal', 'antigravity-gemini', 'antigravity-claude-oss', 'claude-personal'])
+
+
+def test_no_rows_writes_nothing(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex={'rc': 1, 'stderr': 'boom'},
+                                             agy={'rc': 1, 'stderr': 'boom'},
+                                             claude={'rc': 1, 'stderr': 'boom'}))
+    assert env.rows() == []
+    assert not (env.run_dir / 'cli.tsv').exists()
+
+
+def test_end_to_end_wrapper_file_to_checker_submission(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex={'rc': 1, 'stderr': 'usage limit reached'},
+                                             agy=OK,
+                                             claude={'rc': 1, 'stderr': 'Invalid API key'}))
+    cli.write_handoff(env.cfg, env.rows())
+    path = str(env.run_dir / 'cli.tsv')
+    now = dt.datetime.now(dt.timezone.utc)
+    monkeypatch.setattr(runner, 'read_handoff',
+                        lambda: read_handoff(path, now=now, uid=os.getuid(), gid=os.getgid()))
+
+    class Client:
+        def __init__(self):
+            self.calls = []
+
+        def start(self, sub):
+            self.calls.append(('start', sub))
+            return {'ok': True, 'start_seq': 3}
+
+        def commit_result(self, sub, source, available, reason, seq, **kwargs):
+            self.calls.append(('commit', sub, source, available, reason, kwargs['probed_at']))
+            return {'ok': True}
+
+    config = tmp_path / 'checker.json'
+    config.write_text(json.dumps({'subscriptions': {
+        'claude-personal': {'probe_enabled': True}, 'chatgpt-personal': {'probe_enabled': True},
+        'antigravity-gemini': {'probe_enabled': True}}}))
+    client = Client()
+    assert runner.run_once(config_path=str(config), lock_path=str(tmp_path / 'lock'),
+                           client=client, env={}) == 0
+    commits = {c[1]: c for c in client.calls if c[0] == 'commit'}
+    assert commits['chatgpt-personal'][2:5] == ('probe', False, 'rate_limit')
+    assert commits['antigravity-gemini'][2:5] == ('probe', True, None)  # ok→null（C-4）
+    assert commits['claude-personal'] is not None and commits['claude-personal'][4] == 'auth'
+    assert all(re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', c[5]) for c in commits.values())
+
+
+def test_wrapper_refuses_arguments_and_never_prints_container_output(tmp_path, monkeypatch, capsys):
+    env = Env(tmp_path, monkeypatch, _plan(codex={'rc': 0, 'stdout': 'OK CANARY_OUT'},
+                                             agy={'rc': 0, 'stdout': 'OK'},
+                                             claude={'rc': 0, 'stdout': 'OK'}))
+    assert cli.main(['extra']) == 2
+    env.rows()
+    captured = capsys.readouterr()
+    assert 'CANARY_OUT' not in captured.out + captured.err
+    assert captured.out == ''
+
+
+def test_probed_at_is_taken_before_each_container_starts(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    original = cli._utc_now
+
+    def stamped():
+        with open(env.log, 'a') as fh:
+            fh.write(json.dumps(['clock']) + '\n')
+        return original()
+
+    monkeypatch.setattr(cli, '_utc_now', stamped)
+    env.rows()
+    kinds = [argv[0] for argv in env.calls() if argv and argv[0] in ('clock', 'run')]
+    assert kinds == ['clock', 'run'] * 4
