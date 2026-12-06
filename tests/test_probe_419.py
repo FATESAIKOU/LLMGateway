@@ -129,11 +129,11 @@ def test_no_login_commands_in_probe_path():
     from pathlib import Path
     import ast
     root = Path(__file__).resolve().parents[1]
-    paths = list((root / 'lgwd/checker').rglob('*.py')) + [root / 'ops-scripts/lgw-probe']
+    paths = list((root / 'lgwd/checker').rglob('*.py')) + [root / 'ops-scripts/lgw-probe', root / 'ops-scripts/lgw-probe-cli']
     for path in paths:
         tree = ast.parse(path.read_text())
         assert not any(isinstance(node, ast.Constant) and isinstance(node.value, str)
-                       and any(word in node.value.lower() for word in ('login', 'logout'))
+                       and any(word in node.value.lower() for word in ('login', 'logout', 'claude-onboarding'))
                        for node in ast.walk(tree)), path
 
 def test_checker_zen_and_handoff_submission(tmp_path, monkeypatch):

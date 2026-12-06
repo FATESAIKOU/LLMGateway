@@ -1,0 +1,21 @@
+# LLMGateway CLI 探測（#419 PR-B）：由 llmgateway-probe-cli.timer 啟動，不單獨 enable。
+# llmgwctl install／upgrade 只會把當版目錄的這個檔裝到 /etc/systemd/system/，不啟用。
+# User／Group、docker 路徑、映像名、登入目錄與群組（LLMGW_PROBE_CLI_GROUP）都由主機 drop-in 提供，
+# 此處刻意不寫死；步驟見 docs/deploy.md「CLI 探測」。
+[Unit]
+Description=LLMGateway CLI availability probe (codex, agy, claude)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RuntimeDirectory=llmgateway-probe
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+WorkingDirectory=/opt/llmgateway/current
+ExecStartPre=-+/usr/local/bin/llmgwctl probe-keys sync
+ExecStart=/usr/bin/python3 ops-scripts/lgw-probe-cli
+SyslogIdentifier=llmgateway-probe-cli
+TimeoutStartSec=10min
+NoNewPrivileges=true
+PrivateTmp=true

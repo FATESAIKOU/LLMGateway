@@ -1845,7 +1845,7 @@ sudo llmgwctl install --tag <tag>
   ```
 
 - **金鑰環境檔（`/etc/llmgateway/checker-keys.env`，`0640 root:llmgw-checker`）**：由 systemd `EnvironmentFile=-/etc/llmgateway/checker-keys.env`（帶 `-` 前綴）注入 `OLLAMA_API_KEY` 與 `OPENCODE_ZEN_API_KEY`（`llmgw` 不在 `llmgw-checker` 群組，不可讀取）。缺檔時單位仍會正常啟動，既有 Ollama／Go adapter 缺金鑰時回報 `auth`，Zen 缺金鑰則跳過提交（`no_cred`）；每輪啟動前由 root 的 `llmgwctl probe-keys sync` 從 vault 正本確定性抽取，不需手動複製；失敗不阻擋 checker，沿用舊檔。只抽允許的鍵，值不經 AI、不進 repo。另以 `LLMGW_PROBE_CLI_GROUP` 指定 provider 群組時產生 `probe-cli-keys.env`（0640 root:該群組），供後續 CLI 探測使用；未設定則略過。衍生檔可重生，不納入備份。
-`ops-scripts/lgw-probe ollama-cloud:env:OLLAMA_API_KEY opencode-zen:env:OPENCODE_ZEN_API_KEY` 以環境變數名稱指定憑證位置；每管輸出六欄 TSV：管、yes/no、用量或 `-`、固定原因碼、冷卻截止或 `-`、探測開始的 UTC 時間。CLI 管的探測由後續 PR 實作。checker 讀取 `/run/llmgateway-probe/cli.tsv` 的同格式交接檔，僅接受四個 CLI 管；檔案須為 provider 擁有、llmgw-checker 群組、0640 的一般檔，且每列時間在目前時間前 3600 秒至後 60 秒內。無效交接資料不影響 API 管。Zen 設定可用 `credential` 指定 `env:NAME`；未指定時使用 `env:OPENCODE_ZEN_API_KEY`。Zen 缺憑證或不明確結果不提交。既有 Ollama／Go checker 行為維持不變，均由 `probe_enabled` 控制。
+`ops-scripts/lgw-probe ollama-cloud:env:OLLAMA_API_KEY opencode-zen:env:OPENCODE_ZEN_API_KEY` 以環境變數名稱指定憑證位置；每管輸出六欄 TSV：管、yes/no、用量或 `-`、固定原因碼、冷卻截止或 `-`、探測開始的 UTC 時間。CLI 管（chatgpt-personal、antigravity-gemini、antigravity-claude-oss、claude-personal）由 provider 端的探測 unit 寫交接檔，見下節「CLI 探測」。checker 讀取 `/run/llmgateway-probe/cli.tsv` 的同格式交接檔，僅接受四個 CLI 管；檔案須為 provider 擁有、llmgw-checker 群組、0640 的一般檔，且每列時間在目前時間前 3600 秒至後 60 秒內。無效交接資料不影響 API 管。Zen 設定可用 `credential` 指定 `env:NAME`；未指定時使用 `env:OPENCODE_ZEN_API_KEY`。Zen 缺憑證或不明確結果不提交。既有 Ollama／Go checker 行為維持不變，均由 `probe_enabled` 控制。
 
 交接檔或目錄不存在時靜默跳過；拒收日誌只記固定原因碼，其中 `permission` 表示存取遭拒、`owner` 包含群組不存在或擁有者不符、`io` 表示其他 I/O 錯誤。
 
@@ -1893,3 +1893,46 @@ sudo llmgwctl install --tag <tag>
   - 診斷不寫任何檔案到 repo，也不改 checker 設定；改設定由本人或 PMO 決定。
 
 Ollama 缺 key 時仍提交 `auth` 且不帶 `probed_at`；這是相容期有意保留的行為，後續工單處理。
+
+### CLI 探測（#419 PR-B）
+
+CLI 管的額度狀態不由 checker 直接探測，而是由 provider 使用者的 `llmgateway-probe-cli.service` 在拋棄式容器裡跑原版 CLI，把結果寫進交接檔 `/run/llmgateway-probe/cli.tsv`，checker 再讀取並提交（見上節「交接檔」與 design C-5、C-9）。
+
+- **架構**：`ops-scripts/lgw-probe-cli`（無狀態 Python）依序跑四個 `docker run --rm` 容器：codex（chatgpt-personal）、agy 兩次（antigravity-gemini、antigravity-claude-oss，各帶自己的模型）、claude（claude-personal）。每個容器有硬性 60 秒逾時，逾時會殺掉 docker 行程群並 `docker kill` 該容器。每個登入一把 flock（`/run/llmgateway-probe/{codex,agy,claude}.lock`，兩個 agy 共用一把），拿不到就不跑、不重試。
+- **登入目錄只讀**：codex 目錄、agy token 與 onboarding 檔一律以 `:ro` 掛入；claude 不掛登入目錄，只用 `--env-file /etc/llmgateway/probe-cli-keys.env`（值不進命令列）。程式不呼叫任何登入或登出類子命令。
+- **判定**：exit 0 且 stdout 含 `OK` → `yes ok`；非 0 且 stderr 經 `lgw.signals.classify` 判為額度用盡 → `no rate_limit`，判為認證失敗 → `no auth`；其餘（含逾時、docker 不存在、容器起不來）**不寫該列**，checker 視為探測本身失敗、不提交，既有快照由冷卻推算接手。
+- **交接檔**：全部跑完後，有有效列才以同目錄暫存檔 → fsync → `chown` 群組 `llmgw-checker` → `chmod 0640` → rename 原子發布；無有效列不寫檔。log 只印固定碼，不含容器輸出。
+- **provider 端需要的 drop-in**（不寫死在 unit 裡；以下為占位，本人依實際主機填寫）：
+
+  ```ini
+  # /etc/systemd/system/llmgateway-probe-cli.service.d/host.conf
+  [Service]
+  User=<provider 使用者>
+  # Group 必須是 llmgw-checker：RuntimeDirectory 的群組要等於 llmgw-checker（checker 的 handoff 驗證要求 0750＋該群組）
+  Group=llmgw-checker
+  # docker 用；以及 provider 自己的群組（讀 /etc/llmgateway/probe-cli-keys.env，其群組是 provider 群組）
+  SupplementaryGroups=docker <provider 使用者的群組>
+  Environment=LLMGW_PROBE_CLI_GROUP=<provider 群組名>
+  Environment=LGW_PROBE_IMAGE=<worker 映像名>
+  Environment=LGW_PROBE_USER=<uid>:<gid>
+  Environment=LGW_PROBE_CODEX_DIR=<codex 登入目錄的主機路徑>
+  Environment=LGW_PROBE_AGY_TOKEN_FILE=<agy token 單檔的主機路徑>
+  Environment=LGW_PROBE_AGY_ONBOARD_DIR=<agy onboarding 目錄的主機路徑>
+  Environment=LGW_PROBE_DOCKER=<docker 的絕對路徑>
+  ```
+
+  `ExecStartPre` 的 `llmgwctl probe-keys sync` 也需要 `LLMGW_PROBE_CLI_GROUP`，因此上面的 `Environment=` 同時作用於它。未設定 `LGW_PROBE_AGY_TOKEN_FILE` 時 agy 兩管不跑（不寫列），其餘照跑。
+
+- **啟用（本人執行，安裝與升級只放檔、不啟用）**：
+
+  ```bash
+  sudo systemctl daemon-reload
+  sudo systemctl enable --now llmgateway-probe-cli.timer
+  sudo systemctl start llmgateway-probe-cli.service   # 可選：立即跑一輪
+  sudo journalctl -u llmgateway-probe-cli.service -n 20 --no-pager
+  sudo llmgwctl check   # 觀察 unit-files 與交接檔是否被 checker 讀到
+  ```
+
+- **回退**：`sudo systemctl disable --now llmgateway-probe-cli.timer llmgateway-probe-cli.service`。交接檔逾時後 checker 不再採用，CLI 管回到快照過期後的冷卻推算；API 管不受影響。
+- **風險（額度消耗）**：每管每 30 分鐘一次最短請求，約每管每日 48 次，會消耗該訂閱額度（含 claude-personal）。`claude-personal` 的 OAuth token 與 claude 容器的行為以實機結果為準（12-07 通過）。
+- **待實機驗證**：agy 的 `--entrypoint agy` 在實機紀錄中未寫明；`LGW_PROBE_AGY_TOKEN_FILE` 的主機來源路徑未寫入任何文件，由本人在 drop-in 指定。
