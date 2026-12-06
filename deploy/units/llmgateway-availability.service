@@ -13,6 +13,7 @@ SupplementaryGroups=llmgw-avail
 RuntimeDirectory=llmgateway-checker
 RuntimeDirectoryMode=0700
 WorkingDirectory=/opt/llmgateway/current
+ExecStartPre=-+/usr/local/bin/llmgwctl probe-keys sync
 ExecStart=/usr/bin/python3 -m lgwd.checker
 EnvironmentFile=-/etc/llmgateway/checker-keys.env
 SyslogIdentifier=llmgateway-availability
