@@ -13,7 +13,7 @@ RAW = (ROOT / 'policy/role-rotation.default.json').read_bytes()
 
 def test_appendix_and_sha():
     table = parse(RAW, POLICY)
-    assert {k:len(v) for k,v in table.roles.items()} == {'impl':12,'qa':11,'rev':7,'arch':4}
+    assert {k:len(v) for k,v in table.roles.items()} == {'impl':10,'qa':9,'rev':7,'arch':4}
     assert table.table_sha == hashlib.sha256(RAW).hexdigest()[:12]
 
 
@@ -63,17 +63,14 @@ def test_388_impl與qa鏈不含已退出的免費模型():
             assert model not in models, (role, model)
 
 
-def test_388_impl與qa鏈含flint_v1_1且排在particle_1之後():
+def test_425_impl與qa鏈不含openrouter格():
+    """#425：openrouter 免費模型（particle-1、flint-v1.1）已自 impl／qa 鏈移除；Gateway 判斷不了其額度。"""
     table = parse(RAW, POLICY)
-    for role in ('impl', 'qa'):
-        models = [s.model for s in table.roles[role]]
-        assert models.count('recursive/flint-v1.1:free') == 1, role
-        assert models.index('particle-ai/particle-1:free') < models.index('recursive/flint-v1.1:free'), role
-        slot = next(s for s in table.roles[role] if s.model == 'recursive/flint-v1.1:free')
-        # 屬性照搬 v1.0
-        assert (slot.agent, slot.subscription, slot.effort, slot.tier, slot.family) == (
-            'opencode', 'openrouter', None, 'free', 'recursive')
-        assert slot.short_only is True and slot.unscored is True
+    for role, slots in table.roles.items():
+        assert all(s.subscription != 'openrouter' for s in slots), role
+        models = [s.model for s in slots]
+        assert 'particle-ai/particle-1:free' not in models, role
+        assert 'recursive/flint-v1.1:free' not in models, role
 
 @pytest.mark.parametrize('change', ['extra_role','family','tier','wildcard','prefix','effort','order','duplicate','flag','schema'])
 def test_invalid_table(change):
