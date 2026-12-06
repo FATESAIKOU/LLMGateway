@@ -68,6 +68,9 @@ def read_handoff(path=PATH, *, now=None, uid=None, gid=None):
                 _LOG.warning('handoff_rejected reason=window')
         return rows
     except OSError as exc:
-        return _reject('symlink' if exc.errno == errno.ELOOP else 'format')
-    except (KeyError, ValueError, UnicodeError, OverflowError):
+        if exc.errno == errno.ENOENT: return []
+        return _reject({errno.ELOOP: 'symlink', errno.EACCES: 'permission', errno.EPERM: 'permission'}.get(exc.errno, 'io'))
+    except KeyError:
+        return _reject('owner')
+    except (ValueError, UnicodeError, OverflowError):
         return _reject('format')

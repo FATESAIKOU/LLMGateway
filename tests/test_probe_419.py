@@ -190,9 +190,10 @@ def test_handoff_rejection_logs_are_fixed(tmp_path, caplog):
         path.write_text(data)
         path.chmod(mode)
         read_handoff(str(path), now=now, uid=os.getuid() if uid is None else uid, gid=os.getgid())
-        assert 'handoff_rejected reason=' + reason in caplog.text
+        assert caplog.messages == ['handoff_rejected reason=' + reason]
         assert 'CANARY' not in caplog.text
     check('CANARY', 'format')
+    check('CANARY\tONE\n', 'format')
     check(valid * 2, 'duplicate')
     check('CANARY' * 4000, 'size')
     check(valid, 'mode', mode=0o644)
@@ -205,7 +206,33 @@ def test_handoff_rejection_logs_are_fixed(tmp_path, caplog):
     path.symlink_to(target)
     caplog.clear()
     assert not read_handoff(str(path), now=now, uid=os.getuid(), gid=os.getgid())
-    assert 'handoff_rejected reason=symlink' in caplog.text
+    assert caplog.messages == ['handoff_rejected reason=symlink']
+
+def test_handoff_missing_is_silent(tmp_path, caplog):
+    for path in (tmp_path / 'missing.tsv', tmp_path / 'missing' / 'cli.tsv'):
+        caplog.clear()
+        assert read_handoff(str(path), uid=os.getuid(), gid=os.getgid()) == []
+        assert caplog.messages == []
+
+def test_handoff_os_errors_and_missing_group(tmp_path, monkeypatch, caplog):
+    import errno
+    import lgwd.checker.handoff as handoff
+    def fail_open(error):
+        def fail(*args, **kwargs):
+            raise OSError(error, 'CANARY')
+        return fail
+    for error, reason in ((errno.EACCES, 'permission'), (errno.EPERM, 'permission'), (errno.EIO, 'io')):
+        caplog.clear()
+        with monkeypatch.context() as patch:
+            patch.setattr(handoff.os, 'open', fail_open(error))
+            assert read_handoff(str(tmp_path / 'cli.tsv'), uid=os.getuid(), gid=os.getgid()) == []
+        assert caplog.messages == ['handoff_rejected reason=' + reason]
+    def missing_group(name):
+        raise KeyError('CANARY')
+    caplog.clear()
+    monkeypatch.setattr(handoff.grp, 'getgrnam', missing_group)
+    assert read_handoff(str(tmp_path / 'cli.tsv')) == []
+    assert caplog.messages == ['handoff_rejected reason=owner']
 
 def test_submit_reason_policy():
     from lgwd.checker.runner import _submit
