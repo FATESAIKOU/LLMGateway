@@ -442,6 +442,42 @@ class CheckerIntegrationTests(RegistryCase):
         self.assertEqual(stale["source"], "cooldown")
         self.assertNotIn("reason", stale)
 
+    def test_illegal_entries_skip_socket_and_http(self):
+        # 低-2（C-5）：非 dict、probe_enabled 非 bool 的 entry 不呼叫 socket、不呼叫上游。
+        variants = (
+            {"ollama-cloud": "yes"},
+            {"ollama-cloud": ["probe_enabled"]},
+            {"ollama-cloud": {}},
+            {"ollama-cloud": {"probe_enabled": 0}},
+            {"opencode-go": {"probe_enabled": "true"}},
+        )
+        for subs in variants:
+            with self.subTest(entry=subs):
+                self._write_cfg({"subscriptions": subs})
+                http_get, calls = _fake_http({})
+                sock_calls = []
+
+                class RecordingClient:
+                    def start(self, sub):
+                        sock_calls.append(("start", sub))
+                        return {"ok": True, "start_seq": 0}
+
+                    def commit_result(self, sub, *args, **kwargs):
+                        sock_calls.append(("commit", sub))
+                        return {"ok": True}
+
+                rc = run_once(
+                    config_path=self.cfg_path,
+                    socket_path=self.sock_path,
+                    lock_path=self.lock_path,
+                    env={"OLLAMA_API_KEY": "ol-secret", "OPENCODE_ZEN_API_KEY": "go-secret"},
+                    http_get=http_get,
+                    client=RecordingClient(),
+                )
+                self.assertEqual(rc, 0)
+                self.assertEqual(sock_calls, [])
+                self.assertEqual(calls, [])
+
     def test_missing_or_corrupt_config_writes_nothing(self):
         # 先留下一筆有效快照與基準稽核。
         with self.service._store.txn() as cur:

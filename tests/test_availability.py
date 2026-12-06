@@ -194,6 +194,44 @@ class C2CooldownProjectionTests(AvailabilityCase):
         self.clock.advance(seconds=STALE_FALSE_MAX_AGE - 7200 - 601 + 1)
         assert self.row()["available"] is True
 
+    def test_stale_false_expired_until_with_whole_cooldown_keeps_false_row(self):
+        # 低-1：過期 false 帶已過期 until，但整管冷卻未到期 → 仍保留原列（不是推算列）。
+        self.snapshot("opencode-go", -7200, available=0, reason="auth", cooldown=self.iso(-10))
+        self.whole_cooldown(offset=600)
+        item = self.row()
+        assert item["available"] is False
+        assert item["reason"] == "auth"
+        assert item["checked_at"] == self.iso(-7200)
+        assert item["source"] == "api"
+        self.clock.advance(seconds=601)
+        item = self.row()
+        assert item["available"] is True
+        assert item["checked_at"] is None
+        assert item["source"] == "cooldown"
+
+    def test_stale_false_without_until_boundary_is_strictly_within_24h(self):
+        # 低-3：checked_at + 24 小時 > now 才保持 false；恰等於 now 即轉推算（設計「滿 24 小時」）。
+        self.snapshot("opencode-go", -(STALE_FALSE_MAX_AGE - 1), available=0, reason="auth")
+        assert self.row()["available"] is False
+        self.clock.advance(seconds=1)
+        item = self.row()
+        assert item["available"] is True
+        assert item["checked_at"] is None
+        assert item["source"] == "cooldown"
+
+    def test_stale_false_reason_outside_whitelist_becomes_unknown(self):
+        # 中-3：過期 false 分支的 reason 也必須過白名單，秘密字串不外露。
+        for cooldown in (None, self.iso(300)):
+            with self.subTest(cooldown=cooldown):
+                self.snapshot("opencode-go", -7200, available=0, reason="secret-xyz",
+                              cooldown=cooldown)
+                item = self.row()
+                assert item["available"] is False
+                assert item["reason"] == "unknown"
+                assert item["checked_at"] == self.iso(-7200)
+                assert item["source"] == "api"
+                assert "secret-xyz" not in json.dumps(item)
+
     def test_stale_true_with_snapshot_until(self):
         for offset, expected in ((200, False), (-10, True), (0, True)):
             with self.subTest(until_offset=offset):
@@ -252,6 +290,27 @@ class C2CooldownProjectionTests(AvailabilityCase):
         assert "reason" not in item
         assert item["cooldown_until"] == self.iso(400)
 
+    def test_snapshot_until_is_max_when_it_is_largest(self):
+        # 中-2：snapshot until 當最大值時 cooldown_until 必須取它（只比 whole／model 會漏掉）。
+        cases = (
+            ("over_whole", 500, 300, None),
+            ("over_model", 500, None, 400),
+            ("over_both", 500, 300, 400),
+        )
+        for label, snap, whole, model in cases:
+            with self.subTest(label):
+                self.clear_cooldowns()
+                self.snapshot("opencode-go", 0, available=0, reason="rate_limit",
+                              cooldown=self.iso(snap))
+                if whole is not None:
+                    self.whole_cooldown(offset=whole)
+                if model is not None:
+                    self.model_cooldown(offset=model)
+                item = self.row()
+                assert item["available"] is False
+                assert item["reason"] == "rate_limit"
+                assert item["cooldown_until"] == self.iso(snap)
+
     def test_zen_without_manual_uses_projection(self):
         self.whole_cooldown("opencode-zen", offset=300)
         zen = self.row("opencode-zen")
@@ -259,6 +318,31 @@ class C2CooldownProjectionTests(AvailabilityCase):
         assert zen["checked_at"] is None
         assert zen["source"] == "cooldown"
         assert zen["cooldown_until"] == self.iso(300)
+
+
+class C2aValidRowsIgnoreExpiredUntilTests(AvailabilityCase):
+    def test_valid_true_with_expired_equal_or_bad_until_keeps_value(self):
+        # 中-1（C-2a）：有效 true 的過期／等於 now／壞格式 until 不翻轉，且不輸出 cooldown_until。
+        for raw in (self.iso(-10), self.iso(0), "invalid"):
+            with self.subTest(until=raw):
+                self.snapshot("opencode-go", 0, available=1, cooldown=raw)
+                item = self.row()
+                assert item["available"] is True
+                assert item["checked_at"] == self.iso(0)
+                assert item["source"] == "api"
+                assert "reason" not in item
+                assert "cooldown_until" not in item
+
+    def test_valid_false_with_expired_equal_or_bad_until_keeps_value(self):
+        for raw in (self.iso(-10), self.iso(0), "invalid"):
+            with self.subTest(until=raw):
+                self.snapshot("opencode-go", 0, available=0, reason="rate_limit", cooldown=raw)
+                item = self.row()
+                assert item["available"] is False
+                assert item["reason"] == "rate_limit"
+                assert item["checked_at"] == self.iso(0)
+                assert item["source"] == "api"
+                assert "cooldown_until" not in item
 
 
 class C3ValidTrueWithNewCooldownTests(AvailabilityCase):
