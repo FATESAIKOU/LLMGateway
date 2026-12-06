@@ -33,9 +33,9 @@ jobs:
       tests: tests
       target: ${{ matrix.target }}
   task:
-    # public repo: an issue event only counts when the issue author is the owner, a member or a collaborator
+    # public repo: an issue event counts when the issue author is the owner, a member, a collaborator or a contributor (app-bot issues are CONTRIBUTOR)
     if: >-
-      (github.event_name == 'issues' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.issue.author_association))
+      (github.event_name == 'issues' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR","CONTRIBUTOR"]'), github.event.issue.author_association))
       || github.event.schedule == '41 2 * * *'
       || (github.event_name == 'workflow_dispatch' && inputs.tickets != '')
     permissions:
