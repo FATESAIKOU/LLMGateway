@@ -113,12 +113,25 @@ class Writer:
                         if checked <= now + dt.timedelta(seconds=60) and probe_time <= checked:
                             raise RequestError('stale_seq')
                     events = cur.execute("SELECT ts FROM audit WHERE subscription=? AND action IN ('cooldown','cooldown_replace')", (sub,)).fetchall()
-                    def is_newer(event):
+                    unparseable = False
+                    newer = False
+                    for event in events:
                         try:
-                            return from_rfc3339(event['ts']) >= probe_time
+                            if from_rfc3339(event['ts']) >= probe_time:
+                                newer = True
                         except (ValueError, TypeError, OverflowError):
-                            return True
-                    newer = any(is_newer(event) for event in events)
+                            unparseable = True
+                    if unparseable and not newer:
+                        # 無法解析的 audit 時間：只在該管仍有未到期冷卻時保守視為較新（不清冷卻）；
+                        # 冷卻都到期後不再擋，避免一筆壞列讓健康探測永久被寫成 rate_limit。
+                        live = [r['until'] for r in cur.execute('SELECT until FROM cooldowns WHERE subscription=?', (sub,)).fetchall()]
+                        live += [r['until'] for r in cur.execute('SELECT until FROM model_cooldowns WHERE subscription=?', (sub,)).fetchall()]
+                        for until in live:
+                            try:
+                                if from_rfc3339(until) > now:
+                                    newer = True
+                            except (ValueError, TypeError, OverflowError):
+                                newer = True
                 else:
                     newer = cur.execute("SELECT 1 FROM audit WHERE subscription=? AND seq>? AND action IN ('cooldown','cooldown_replace') LIMIT 1", (sub,m['start_seq'])).fetchone()
                 if newer:

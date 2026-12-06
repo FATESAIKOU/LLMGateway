@@ -149,6 +149,17 @@ class TestWriter(RegistryCase):
             row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
             assert tuple(row) == (0, 'rate_limit')
 
+    def test_invalid_cooldown_audit_time_does_not_block_after_cooldown_expires(self):
+        self.cooldown()
+        with self.service._store.txn() as cur:
+            cur.execute("UPDATE audit SET ts='not-a-time' WHERE subscription=? AND action='cooldown'", (self.sub,))
+        self.clock.advance(seconds=400)  # 冷卻（300 秒）已到期；壞列仍在 audit
+        result = self.commit(self.start_seq(), probed_at=to_rfc3339(self.clock.now()))
+        assert result['ok']
+        with self.service._store.txn() as cur:
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (1, None)
+
     def test_probed_at_inclusive_time_bounds(self):
         seq = self.start_seq()
         for seconds in (-3600, 60):
