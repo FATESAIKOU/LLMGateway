@@ -1843,7 +1843,7 @@ sudo llmgwctl install --tag <tag>
   }
   ```
 
-- **金鑰環境檔（`/etc/llmgateway/checker-keys.env`，`0640 root:llmgw-checker`）**：由 systemd `EnvironmentFile=-/etc/llmgateway/checker-keys.env`（帶 `-` 前綴）注入 `OLLAMA_API_KEY` 與 `OPENCODE_ZEN_API_KEY`（`llmgw` 不在 `llmgw-checker` 群組，不可讀取）。缺檔時單位仍會正常啟動，各 API adapter 因無金鑰會回報固定碼 `auth`（快速且可見）；`lgwd` vault 輪替金鑰時須同步更新此檔。
+- **金鑰環境檔（`/etc/llmgateway/checker-keys.env`，`0640 root:llmgw-checker`）**：由 systemd `EnvironmentFile=-/etc/llmgateway/checker-keys.env`（帶 `-` 前綴）注入 `OLLAMA_API_KEY` 與 `OPENCODE_ZEN_API_KEY`（`llmgw` 不在 `llmgw-checker` 群組，不可讀取）。缺檔時單位仍會正常啟動，各 API adapter 因無金鑰會回報固定碼 `auth`（快速且可見）；每輪啟動前由 root 的 `llmgwctl probe-keys sync` 從 vault 正本確定性抽取，不需手動複製；失敗不阻擋 checker，沿用舊檔。只抽允許的鍵，值不經 AI、不進 repo。另以 `LLMGW_PROBE_CLI_GROUP` 指定 provider 群組時產生 `probe-cli-keys.env`（0640 root:該群組），供後續 CLI 探測使用；未設定則略過。衍生檔可重生，不納入備份。
 - **啟用與驗證**：升級且完成主機前置帳號／群組後執行：
 
   ```bash

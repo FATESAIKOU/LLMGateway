@@ -73,6 +73,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     sub.add_parser("sync", help="手動跑一次 key 拉取（等同 key-sync）")
 
+    p_probe_keys = sub.add_parser("probe-keys", help="同步探測憑證（需 root）")
+    p_probe_keys.add_subparsers(dest="probe_keys_command", required=True).add_parser("sync")
+
     sub.add_parser("availability", help="查看各訂閱的二元可用性投影")
     p_avset = sub.add_parser("availability-set", help="手動標記 Zen 可用性（root）")
     p_avset.add_argument("id")
@@ -185,6 +188,9 @@ def main(argv=None, env=None) -> int:
     if args_in and args_in[0] in MIGRATE_COMMANDS:
         return _migrate(args_in, env)
     args = build_parser().parse_args(args_in)
+    if args.command == "probe-keys":
+        from . import probe_keys
+        return probe_keys.run(env=env)
     layout = Layout.from_env(env)
     # #289 C-982：unit 裡跑 check 時，每行帶 syslog 優先級（舊版忽略這個變數）。
     report = Report(journal=(layout.env.get(ENV_CHECK_JOURNAL) == "1"))
