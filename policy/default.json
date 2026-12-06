@@ -17,13 +17,15 @@
       "priority": 15,
       "privacy": "general",
       "agents": ["opencode"],
-      "models": {"allow": ["beam-free", "big-pickle"], "default": "beam-free"}
+      "models": {"allow": ["beam-free", "big-pickle"], "default": "beam-free"},
+      "availability_enabled": false
     },
     "openrouter": {
       "priority": 20,
       "privacy": "public",
       "agents": ["opencode"],
-      "models": {"allow": ["*:free", "openrouter/free"], "default": "openrouter/free"}
+      "models": {"allow": ["*:free", "openrouter/free"], "default": "openrouter/free"},
+      "availability_enabled": false
     },
     "ollama-cloud": {
       "priority": 30,

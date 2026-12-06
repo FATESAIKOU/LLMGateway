@@ -101,13 +101,3 @@ class SocketClient:
             "cooldown_until": cooldown_until,
             "probe_stats": probe_stats,
         })
-
-    def commit_special(self, subscription: str, source: str, reason: str) -> dict:
-        """Commit ``disabled`` or ``not_checked`` without ``start_seq``."""
-        return self._request({
-            "op": "commit",
-            "subscription": subscription,
-            "source": source,
-            "available": False,
-            "reason": reason,
-        })

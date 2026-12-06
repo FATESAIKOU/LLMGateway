@@ -15,6 +15,7 @@ import socket
 import tempfile
 import threading
 import unittest
+from dataclasses import replace
 
 import pytest
 
@@ -25,6 +26,13 @@ from lgwd.checker.client import SocketClient
 from lgwd.checker.runner import run_once
 from lgwd.clock import to_rfc3339
 from tests.test_registry import RegistryCase
+
+
+def _enable(case, *names):
+    """出廠政策隱藏 opencode-go（C-4）；驗證讀取語意時先打開。"""
+    for name in names:
+        case.policy.subscriptions[name] = replace(
+            case.policy.subscriptions[name], availability_enabled=True)
 
 
 def _fake_http(responses: dict[str, object]):
@@ -318,6 +326,7 @@ class AdapterUnitTests(unittest.TestCase):
 class CheckerIntegrationTests(RegistryCase):
     def setUp(self):
         super().setUp()
+        _enable(self, "opencode-go")
         self.tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmpdir.cleanup)
         self.sock_path = os.path.join(self.tmpdir.name, "avail.sock")
@@ -373,7 +382,9 @@ class CheckerIntegrationTests(RegistryCase):
         self.assertEqual(items["ollama-cloud"]["checked_at"], to_rfc3339(self.clock.now()))
         self.assertTrue(items["opencode-go"]["available"])
 
-        # Register cooldown on opencode-go, then disable probe_enabled -> disabled without clearing cooldown
+        # Register cooldown on opencode-go, then disable probe_enabled. C-5：停用不提交、
+        # 不呼叫 socket、不清冷卻；既有快照保留，讀取端依 C-3／C-2 投影。
+        first_checked_at = items["opencode-go"]["checked_at"]
         self.service.register_cooldown("opencode-go", {"until": to_rfc3339(self.clock.now() + dt.timedelta(seconds=300))})
         with self.service._store.txn() as cur:
             audit_before = cur.execute("SELECT COUNT(*) FROM audit").fetchone()[0]
@@ -388,54 +399,102 @@ class CheckerIntegrationTests(RegistryCase):
         http_get2, calls2 = _fake_http({
             adapters.OLLAMA_URL: (200, {}, json.dumps({"included": {"balance_usd": 10}}).encode()),
         })
+        change_calls = []
+
+        class RecordingClient:
+            def __init__(self, inner):
+                self.inner = inner
+
+            def start(self, sub):
+                change_calls.append(("start", sub))
+                return self.inner.start(sub)
+
+            def commit_result(self, sub, *args, **kwargs):
+                change_calls.append(("commit", sub))
+                return self.inner.commit_result(sub, *args, **kwargs)
+
         run_once(
             config_path=self.cfg_path,
             socket_path=self.sock_path,
             lock_path=self.lock_path,
             env=env,
             http_get=http_get2,
+            client=RecordingClient(SocketClient(self.sock_path)),
         )
         self.assertEqual(len(calls2), 1)
+        self.assertEqual([call for call in change_calls if call[1] == "opencode-go"], [])
         items2 = self._items()
+        # 快照仍有效（C-1）；整管冷卻未到期 → C-3 投影 false、無 reason。
         self.assertFalse(items2["opencode-go"]["available"])
-        self.assertEqual(items2["opencode-go"]["reason"], "disabled")
+        self.assertNotIn("reason", items2["opencode-go"])
+        self.assertEqual(items2["opencode-go"]["checked_at"], first_checked_at)
+        self.assertEqual(items2["opencode-go"]["source"], "api")
         self.assertIsNotNone(items2["opencode-go"]["cooldown_until"])
         with self.service._store.txn() as cur:
             audit_after = cur.execute("SELECT COUNT(*) FROM audit").fetchone()[0]
         self.assertEqual(audit_after, audit_before)
 
-    def test_missing_or_corrupt_config_commits_not_checked(self):
+        # 快照過期、整管冷卻也到期 → 投影（無冷卻為 true；checked_at=null、source=cooldown）。
+        self.clock.advance(seconds=4000)
+        stale = self._items()["opencode-go"]
+        self.assertTrue(stale["available"])
+        self.assertIsNone(stale["checked_at"])
+        self.assertEqual(stale["source"], "cooldown")
+        self.assertNotIn("reason", stale)
+
+    def test_missing_or_corrupt_config_writes_nothing(self):
+        # 先留下一筆有效快照與基準稽核。
+        with self.service._store.txn() as cur:
+            cur.execute(
+                "INSERT OR REPLACE INTO availability_snapshots VALUES (?, ?, ?, ?, ?, ?)",
+                ("ollama-cloud", 1, to_rfc3339(self.clock.now()), "api", None, None),
+            )
+            audit_before = cur.execute("SELECT COUNT(*) FROM audit").fetchone()[0]
+            snapshots_before = cur.execute(
+                "SELECT subscription, available, checked_at, source, reason, cooldown_until "
+                "FROM availability_snapshots ORDER BY subscription").fetchall()
         self._write_cfg("{corrupt-json")
         http_get, calls = _fake_http({})
+        sock_calls = []
+
+        class RecordingClient:
+            def start(self, sub):
+                sock_calls.append(("start", sub))
+                return {"ok": True, "start_seq": 0}
+
+            def commit_result(self, sub, *args, **kwargs):
+                sock_calls.append(("commit", sub))
+                return {"ok": True}
+
         rc = run_once(
             config_path=self.cfg_path,
             socket_path=self.sock_path,
             lock_path=self.lock_path,
             env={},
             http_get=http_get,
+            client=RecordingClient(),
         )
         self.assertEqual(rc, 0)
         self.assertEqual(calls, [])
-        expected_ts = to_rfc3339(self.clock.now())
-        items = self._items()
-        for sub in ("ollama-cloud", "opencode-go"):
-            self.assertFalse(items[sub]["available"])
-            self.assertEqual(items[sub]["reason"], "not_checked")
-            self.assertEqual(items[sub]["checked_at"], expected_ts)
-            self.assertEqual(items[sub]["source"], "api")
-        self.assertIsNone(items["opencode-zen"]["checked_at"])
-
+        self.assertEqual(sock_calls, [])
+        # 整輪無寫入：快照原樣、沒有 not_checked／disabled 新列、稽核不變。
         with self.service._store.txn() as cur:
-            rows = {
-                r["subscription"]: dict(r)
-                for r in cur.execute("SELECT * FROM availability_snapshots").fetchall()
-            }
-        for sub in ("ollama-cloud", "opencode-go"):
-            self.assertIn(sub, rows)
-            self.assertEqual(rows[sub]["available"], 0)
-            self.assertEqual(rows[sub]["reason"], "not_checked")
-            self.assertEqual(rows[sub]["source"], "api")
-            self.assertEqual(rows[sub]["checked_at"], expected_ts)
+            audit_after = cur.execute("SELECT COUNT(*) FROM audit").fetchone()[0]
+            snapshots_after = cur.execute(
+                "SELECT subscription, available, checked_at, source, reason, cooldown_until "
+                "FROM availability_snapshots ORDER BY subscription").fetchall()
+        self.assertEqual(audit_after, audit_before)
+        self.assertEqual([tuple(r) for r in snapshots_after], [tuple(r) for r in snapshots_before])
+        items = self._items()
+        self.assertEqual(items["ollama-cloud"]["checked_at"],
+                         to_rfc3339(self.clock.now()))
+        self.assertTrue(items["ollama-cloud"]["available"])
+        # opencode-go 無快照 → 樂觀投影，不是 not_checked。
+        self.assertTrue(items["opencode-go"]["available"])
+        self.assertIsNone(items["opencode-go"]["checked_at"])
+        self.assertEqual(items["opencode-go"]["source"], "cooldown")
+        self.assertNotIn("reason", items["opencode-go"])
+        self.assertIsNone(items["opencode-zen"]["checked_at"])
 
     def test_trickle_timeout_does_not_starve_other_subscriptions(self):
         self._write_cfg({
@@ -695,6 +754,7 @@ def _go_only_round(tmp_path, caplog, name, go_response, env):
         json.dump({"subscriptions": {"opencode-go": {"probe_enabled": True}}}, fh)
     case = RegistryCase(methodName="runTest")
     case.setUp()
+    _enable(case, "opencode-go")
     server, thread = start(
         case.service,
         sock_path,
@@ -809,6 +869,7 @@ def test_cli_entrypoint_missing_config(tmp_path):
     cfg_path = str(tmp_path / "missing.json")
     case = RegistryCase(methodName="runTest")
     case.setUp()
+    _enable(case, "opencode-go")
     server, thread = start(
         case.service,
         sock_path,
@@ -819,12 +880,14 @@ def test_cli_entrypoint_missing_config(tmp_path):
         rc = checker_main.main(["--config", cfg_path, "--socket", sock_path, "--lock-file", lock_path])
         assert rc == 0
         items = {item["id"]: item for item in case.service.availability()["items"]}
-        assert items["ollama-cloud"]["reason"] == "not_checked"
-        assert items["ollama-cloud"]["checked_at"] is not None
-        assert items["ollama-cloud"]["source"] == "api"
-        assert items["opencode-go"]["reason"] == "not_checked"
-        assert items["opencode-go"]["checked_at"] is not None
-        assert items["opencode-go"]["source"] == "api"
+        # 缺檔不再提交 not_checked：沒有快照的管是樂觀投影（C-2c），也不寫任何列。
+        for sub in ("ollama-cloud", "opencode-go"):
+            assert items[sub]["available"] is True
+            assert items[sub]["checked_at"] is None
+            assert items[sub]["source"] == "cooldown"
+            assert "reason" not in items[sub]
+        with case.service._store.txn() as cur:
+            assert cur.execute("SELECT count(*) FROM availability_snapshots").fetchone()[0] == 0
     finally:
         server.shutdown()
         server.server_close()

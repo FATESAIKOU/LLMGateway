@@ -13,7 +13,6 @@ from .config import (
     DEFAULT_CONFIG_PATH,
     DEFAULT_LOCK_PATH,
     DEFAULT_SOCKET_PATH,
-    KNOWN_NON_ZEN_SUBSCRIPTIONS,
     SUBSCRIPTION_SOURCES,
     load_checker_config,
 )
@@ -51,18 +50,6 @@ def _acquire_lock(lock_path: str) -> int | None:
         raise
 
 
-def _handle_special(client: SocketClient, sub: str, source: str, reason: str) -> None:
-    resp = client.commit_special(sub, source, reason)
-    if not resp.get("ok"):
-        err = resp.get("error", "unknown")
-        if err in ("unknown_subscription", "unauthorized"):
-            _LOG.info("checker_skip subscription=%s reason=%s", sub, err)
-        else:
-            _LOG.warning("checker_commit_failed subscription=%s reason=%s", sub, err)
-    else:
-        _LOG.info("checker_committed subscription=%s available=false reason=%s", sub, reason)
-
-
 def _diag_suffix(result) -> str:
     """Fixed-token diagnostics for 401／403 only; never carries upstream text."""
     if result.http_status is None:
@@ -83,10 +70,11 @@ def _check_one(
         return
     source = SUBSCRIPTION_SOURCES.get(sub, "api")
     if not isinstance(entry, dict) or type(entry.get("probe_enabled")) is not bool:
-        _handle_special(client, sub, source, "not_checked")
+        # #419：非法 entry 不再提交特殊結果，也不呼叫 socket；既有快照留給讀取端推算。
+        _LOG.info("checker_skip_config subscription=%s", sub)
         return
     if entry["probe_enabled"] is False:
-        _handle_special(client, sub, source, "disabled")
+        _LOG.info("checker_probe_disabled subscription=%s", sub)
         return
 
     adapter = _ADAPTERS.get(sub)
@@ -150,17 +138,8 @@ def run_once(
         active_env = os.environ if env is None else env
         subs = load_checker_config(config_path)
         if subs is None:
+            # #419：缺檔／壞檔時整輪不提交、不呼叫 socket、不清冷卻；既有快照不抹。
             _LOG.warning("checker_config_invalid")
-            for sub in KNOWN_NON_ZEN_SUBSCRIPTIONS:
-                try:
-                    _handle_special(
-                        sock_client,
-                        sub,
-                        SUBSCRIPTION_SOURCES.get(sub, "api"),
-                        "not_checked",
-                    )
-                except Exception:
-                    _LOG.warning("checker_subscription_error subscription=%s", sub)
             return 0
 
         for sub, entry in subs.items():
