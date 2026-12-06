@@ -12,19 +12,49 @@
 - **THEN** 程式不寫登入檔、不複製或 rename token、不執行 login／logout，CLI 的允許刷新僅限原登入目錄；探測程式路徑的靜態掃描及執行紀錄均驗證此約束
 
 ### Requirement: CLI 探測交接
-CLI 探測（codex、agy、claude 三個容器各一）SHALL 以 provider 使用者在與 worker 相同映像的拋棄式容器執行，不複製登入；claude 僅以原版 Claude Code 帶 `CLAUDE_CODE_OAUTH_TOKEN`，經 `--env-file`（值不在 argv）；專用 timer 每 30 分鐘觸發，同登入探測以 flock 保證至多一個。wrapper SHALL 將結果附 UTC 完成時間，原子發布 `/run/llmgateway-probe/cli.tsv`；目錄為 0750 provider:llmgw-checker 且 oneshot 結束後保留，檔案 0640 同 owner/group。checker MUST 驗證交接檔、時間與來源；no_cred、bad_ref、環境故障不提交（退回批 1 冷卻推算）；socket UID 授權 MUST NOT 擴大。未解決探測前序號綁定與重播前 MUST NOT 提交 CLI 結果；Zen socket 及手動優先規則修訂核准前 MUST NOT 提交 Zen API 結果。
+CLI 探測 SHALL 由 provider 使用者在拋棄式容器執行（codex、agy、claude 各一），同登入以 flock 至多一個；wrapper SHALL 於每行加 `probed_at`（第六欄），原子發布 `/run/llmgateway-probe/cli.tsv`。checker MUST 驗證交接檔與來源，只處理 `probed_at` 在 `[now-3600s, now+60s]` 內的行並帶 `probed_at` 提交；探測本身失敗（no_cred、bad_ref、環境故障）不提交。socket UID 授權 MUST NOT 擴大。
+
+#### Scenario: 容器與目錄
+- **WHEN** wrapper 執行三個容器並發布交接
+- **THEN** 目錄 0750 provider:llmgw-checker、檔 0640 同 owner/group、oneshot 後保留；claude 僅以原版 Claude Code 帶 `CLAUDE_CODE_OAUTH_TOKEN`，經 `--env-file`（值不在 argv）；不複製登入
 
 #### Scenario: 不可信及過期交接
-- **WHEN** 交接是 symlink、錯誤 owner／mode、重複 id、超過 16 KiB、不是六欄或非四個 CLI id、時間不在 `[now-300s, now+60s]`
+- **WHEN** 交接是 symlink、錯誤 owner／mode、重複 id、超過 16 KiB、不是六欄或非四個 CLI id、probed_at 不在 `[now-3600s, now+60s]`
 - **THEN** checker 拒絕受影響資料並只記固定碼，不提交或清除冷卻
-
-#### Scenario: 探測期間新增冷卻與重播
-- **WHEN** CLI 探測開始後登記冷卻，隨後交接成功結果；或同一交接被重複讀取
-- **THEN** 若無可信探測前序號及一次性驗證，checker 不提交；冷卻不被清除且舊結果不能被刷新為新快照
 
 #### Scenario: unit 與 socket 邊界
 - **WHEN** provider 執行容器探測、checker 讀交接、服務重啟或 unit 結束
 - **THEN** provider 不取得 socket 寫入權，檔案在 oneshot 後可讀且重開機可消失；不完整交接不公開
+
+### Requirement: socket commit 的 probed_at
+availability socket 的 api／probe 完整 commit SHALL 接受選用 `probed_at`（`Z` 結尾 RFC 3339，探測開始時刻，於請求送出之前取得）：帶時快照 `checked_at` 取 `probed_at`，未帶維持提交時刻。越界 MUST 回 `invalid_request`；不晚於現有快照 `checked_at` 的 MUST 回 `stale_seq` 且不寫入；冷卻清除以 audit `ts` 對 `probed_at` 判斷。不增權限、表或持久狀態。
+
+#### Scenario: 越界與適用範圍
+- **WHEN** `probed_at` 晚於提交時刻 60 秒或早於 3600 秒，或 manual／特殊提交帶 `probed_at`
+- **THEN** 回 `invalid_request`，不改 DB
+
+#### Scenario: 冷卻清除判斷
+- **WHEN** available=true，且該管（整管或 model）有 `ts` 不早於 `probed_at` 的 cooldown／cooldown_replace audit 列（同秒視為較新）
+- **THEN** 不清冷卻、結果轉 false／rate_limit；未帶 `probed_at` 沿用 start_seq 規則
+
+#### Scenario: 重播被擋
+- **WHEN** 同一 `probed_at` 的 commit 第二次提交，或 `probed_at` 早於現有快照 checked_at
+- **THEN** 回 `stale_seq`，快照、stats、冷卻皆不變
+
+#### Scenario: 探測開始後登記冷卻
+- **WHEN** 冷卻於 `probed_at` 之後（含探測進行中，或同秒）登記，隨後帶該 `probed_at` 的成功 commit 到達
+- **THEN** 不清冷卻，快照為 false、reason `rate_limit`，checked_at 為 `probed_at`
+
+#### Scenario: 舊 checker
+- **WHEN** 不帶 `probed_at` 的 commit
+- **THEN** 與現行行為相同（提交時刻蓋章、start_seq 判斷）
+
+### Requirement: Zen 探測提交與優先序
+socket MUST 允許既有 llmgw-checker uid 提交 opencode-zen 的 api／probe commit（刪除原拒絕特例）；manual 仍僅 root。較新 `checked_at` 勝；讀取端「不過期」只適用 source=manual 的列。
+
+#### Scenario: 手動與探測競態
+- **WHEN** Zen 手動 true 後，有更新 `probed_at` 的探測 false；或探測後再手動；或 `probed_at` 早於手動 checked_at 的探測
+- **THEN** 分別為探測勝（之後依窗口過期）、手動勝且不過期、探測被拒（`stale_seq`）
 
 ### Requirement: 探測憑證抽取
 系統 SHALL 提供僅 root 可執行、無參數的 `llmgwctl probe-keys sync`，以 `lgwd/keys.py` 同一解析讀 keys.env，只抽白名單鍵到 `checker-keys.env` 與 `probe-cli-keys.env` 兩個衍生檔；輸出 MUST NOT 含值，非白名單鍵 MUST NOT 外流。`llmgateway-availability.service` 與 CLI probe service MUST 於啟動前以 `ExecStartPre=-+` 執行，失敗不阻擋啟動。
