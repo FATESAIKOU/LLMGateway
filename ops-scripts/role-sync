@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fetch and validate the independent role rotation table."""
+"""Fetch and validate the independent role rotation table and role roster."""
 import base64
 import json
 import os
@@ -13,6 +13,10 @@ ROOT = os.path.dirname(os.path.dirname(os.path.realpath(__file__)))
 sys.path.insert(0, ROOT)
 from lgwd.policy import load_policy
 from lgwd.roletable import parse, RoleTableError
+from lgwd.roster import parse as parse_roster
+from lgwd.rolesync_limits import FETCH_TIMEOUT
+
+KEYS_REPO = 'repos/FATESAIKOU/LLMGateway-keys/contents/'
 
 def atomic(path, data, mode):
     fd, tmp = tempfile.mkstemp(prefix='.rolesync-', dir=os.path.dirname(path))
@@ -24,26 +28,58 @@ def atomic(path, data, mode):
     finally:
         if os.path.exists(tmp): os.unlink(tmp)
 
+class _Terminated(RuntimeError):
+    """SIGTERM（timer 逾時或停止時送來）。"""
+
 def _terminate(_signum, _frame):
     # Interrupt subprocess.run, which kills and reaps its own gh child before unwinding.
-    raise RuntimeError("terminated")
+    raise _Terminated("terminated")
+
+def _warn(message):
+    # 只寫固定字串（C-5）：不含 gh 輸出、例外原文或檔案內容。
+    try:
+        sys.stderr.write('role-sync: ' + message + '\n'); sys.stderr.flush()
+    except OSError: pass
+
+def _sync_roster(gh, path):
+    """名冊區塊（C-4、C-5）：獨立於輪換表，任何例外都只留固定 warning，不寫 status、不改退出碼。"""
+    try:
+        try:
+            p = subprocess.run([gh, 'api', KEYS_REPO + 'role-roster.json'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=FETCH_TIMEOUT)
+        except FileNotFoundError:
+            raise RuntimeError('gh_missing')
+        except subprocess.TimeoutExpired:
+            raise RuntimeError('gh_timeout')
+        if p.returncode:
+            # keys 庫還沒有名冊檔：不算失敗，舊檔保留（只留 warning）。
+            if b'HTTP 404' in p.stderr:
+                _warn('roster missing in keys repo; previous roster kept')
+                return
+            raise RuntimeError('gh_failed')
+        response = json.loads(p.stdout)
+        raw = base64.b64decode(response['content'].replace('\n',''), validate=True)
+        parse_roster(raw)
+        atomic(path, raw, 0o644)
+    except BaseException:
+        _warn('roster not updated; previous roster kept')
 
 def main():
     signal.signal(signal.SIGTERM, _terminate)
     prefix = os.environ.get('LLMGW_PREFIX', '').rstrip('/')
     directory = prefix + '/var/lib/llmgateway'
     path = os.path.join(directory, 'role-rotation.json')
+    roster_path = os.path.join(directory, 'role-roster.json')
     status = os.path.join(directory, '.rolesync.status')
     sha_path = os.path.join(directory, '.rolesync.sha')
+    gh = os.environ.get('LGWSYNC_GH', 'gh')
     ever = False
     try:
         with open(status) as f: ever = json.load(f).get('ever_ok') is True
     except (OSError, ValueError, AttributeError): pass
     reason = 'unexpected'
     try:
-        gh = os.environ.get('LGWSYNC_GH', 'gh')
         try:
-            p = subprocess.run([gh, 'api', 'repos/FATESAIKOU/LLMGateway-keys/contents/role-rotation.json'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+            p = subprocess.run([gh, 'api', KEYS_REPO + 'role-rotation.json'], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=FETCH_TIMEOUT)
         except FileNotFoundError:
             raise RuntimeError('gh_missing')
         except subprocess.TimeoutExpired:
@@ -61,14 +97,23 @@ def main():
         atomic(path, raw, 0o644)
         atomic(sha_path, (sha+'\n').encode(), 0o600)
         ever, reason = True, 'ok'
+    except _Terminated:
+        # timer 逾時終止：輪換階段不寫 status，交給 timer 依「status 未變」記 timeout（C-5）。
+        return 1
     except RuntimeError as exc:
         reason = str(exc)
     except Exception:
         reason = 'unexpected'
+    # 輪換表區塊結束立即寫 status（語意不變）；寫失敗記下、仍嘗試名冊，最後 exit 1。
+    status_ok = True
     try:
         atomic(status, (json.dumps({'ts':time.time(), 'ok':reason == 'ok', 'reason':reason, 'ever_ok':ever})+'\n').encode(), 0o644)
     except OSError:
+        status_ok = False
+        _warn('status write failed')
+    except _Terminated:
         return 1
-    return 0 if reason == 'ok' else 1
+    _sync_roster(gh, roster_path)
+    return 0 if reason == 'ok' and status_ok else 1
 
 if __name__ == '__main__': sys.exit(main())
