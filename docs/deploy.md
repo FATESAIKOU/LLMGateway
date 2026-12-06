@@ -365,7 +365,7 @@ llmgwctl upgrade --tag lgw-vX.Y.Z [--repo <repo>]
 
 **升級前檢查**
 
-以 `llmgwctl status` 確認服務為 `active`、`current` 是預期的舊版，並確認磁碟空間足夠。依本機資料庫位置，以 SQLite online backup 備份 `llm.db`，對備份執行 `PRAGMA integrity_check`，確認結果為 `ok` 後再升級。
+以 `llmgwctl status` 確認服務為 `active`、`current` 是預期的舊版，並確認磁碟空間足夠。主機需要有 `sqlite3` 指令（沒有就先安裝，例如 `apt install sqlite3`；2026-12-06 升級 lgw-v0.11.2 時主機原本沒有）。依本機資料庫位置，以 SQLite online backup 備份 `llm.db`，對備份執行 `PRAGMA integrity_check`，確認結果為 `ok` 後再升級。
 
 **升級後驗證**
 
