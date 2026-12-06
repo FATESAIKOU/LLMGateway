@@ -121,6 +121,46 @@ class TestWriter(RegistryCase):
             assert [tuple(r) for r in cur.execute('SELECT * FROM availability_probe_stats')] == before
             assert before[0][1] == stamp
 
+    def test_older_failure_preserves_success_snapshot_and_stats(self):
+        seq = self.start_seq()
+        t2 = to_rfc3339(self.clock.now() - dt.timedelta(seconds=10))
+        t1 = to_rfc3339(self.clock.now() - dt.timedelta(seconds=11))
+        stats = {'outcome':'success','attempt_count':1,'input_tokens':3,'output_tokens':2,'cost_usd':0.01}
+        assert self.commit(seq, source='probe', probe_stats=stats, probed_at=t2)['ok']
+        with self.service._store.txn() as cur:
+            snapshot = [tuple(r) for r in cur.execute('SELECT * FROM availability_snapshots')]
+            before_stats = [tuple(r) for r in cur.execute('SELECT * FROM availability_probe_stats')]
+        failure_stats = {**stats, 'outcome':'network'}
+        result = self.commit(seq, source='probe', available=False, reason='network', probe_stats=failure_stats, probed_at=t1)
+        assert result == {'ok': False, 'error': 'stale_seq'}
+        with self.service._store.txn() as cur:
+            assert [tuple(r) for r in cur.execute('SELECT * FROM availability_snapshots')] == snapshot
+            assert [tuple(r) for r in cur.execute('SELECT * FROM availability_probe_stats')] == before_stats
+
+    def test_invalid_cooldown_audit_time_preserves_cooldown(self):
+        self.cooldown()
+        with self.service._store.txn() as cur:
+            cur.execute("UPDATE audit SET ts='not-a-time' WHERE subscription=? AND action='cooldown'", (self.sub,))
+            before = [tuple(r) for r in cur.execute('SELECT * FROM cooldowns')]
+        result = self.commit(self.start_seq(), probed_at=to_rfc3339(self.clock.now()))
+        assert result['ok'] and not result['cooldown_cleared']
+        with self.service._store.txn() as cur:
+            assert [tuple(r) for r in cur.execute('SELECT * FROM cooldowns')] == before
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (0, 'rate_limit')
+
+    def test_probed_at_inclusive_time_bounds(self):
+        seq = self.start_seq()
+        for seconds in (-3600, 60):
+            stamp = to_rfc3339(self.clock.now() + dt.timedelta(seconds=seconds))
+            assert self.commit(seq, probed_at=stamp)['checked_at'] == stamp
+
+    def test_probed_at_fractional_second_replay(self):
+        seq = self.start_seq()
+        stamp = to_rfc3339(self.clock.now() - dt.timedelta(seconds=10))
+        assert self.commit(seq, probed_at=stamp)['checked_at'] == stamp
+        assert self.commit(seq, probed_at=stamp[:-1] + '.500Z')['error'] == 'stale_seq'
+
     def test_probed_at_cooldown_scopes_and_same_second(self):
         for model, delay in ((None, 1), ('beam-free', 1), (None, 0)):
             with self.subTest(model=model, delay=delay):

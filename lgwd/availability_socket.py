@@ -113,7 +113,12 @@ class Writer:
                         if checked <= now + dt.timedelta(seconds=60) and probe_time <= checked:
                             raise RequestError('stale_seq')
                     events = cur.execute("SELECT ts FROM audit WHERE subscription=? AND action IN ('cooldown','cooldown_replace')", (sub,)).fetchall()
-                    newer = any(from_rfc3339(event['ts']) >= probe_time for event in events)
+                    def is_newer(event):
+                        try:
+                            return from_rfc3339(event['ts']) >= probe_time
+                        except (ValueError, TypeError, OverflowError):
+                            return True
+                    newer = any(is_newer(event) for event in events)
                 else:
                     newer = cur.execute("SELECT 1 FROM audit WHERE subscription=? AND seq>? AND action IN ('cooldown','cooldown_replace') LIMIT 1", (sub,m['start_seq'])).fetchone()
                 if newer:
