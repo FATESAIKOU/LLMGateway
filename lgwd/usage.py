@@ -7,6 +7,8 @@
 - 觸發判斷、in-flight 旗標、「已停止」旗標與子行程登記共用同一把鎖；
 - 失敗退避＝max(退避, Retry-After)，退避從 TTL 起算、連續失敗加倍、上限 max(30 分鐘, TTL)；
 - 快取只在記憶體（鍵＝subscription id），不進 SQLite、不進稽核；
+- 可用性投影（#441）只讀快取（`cached_usage`），不觸發取用量（`/v1/availability`
+  不得觸發上游）；
 - key／token 不進回應、log、例外訊息；失敗只記固定碼（reason）與 provider id。
 只用標準函式庫。
 """
@@ -334,6 +336,32 @@ class UsageService:
                 result = build_usage(fetcher.source, entry, now, ttl)
                 self._maybe_trigger(subscription, fetcher, entry, now, ttl)
             return result
+        except Exception as exc:  # 用量壞了不拖累主要功能
+            _LOG.warning("usage assemble failed for %s: %s", subscription, type(exc).__name__)
+            return _unknown(fetcher.source, INTERNAL)
+
+    def cached_usage(self, subscription: str, now: _dt.datetime | None = None) -> dict:
+        """可用性投影專用（#441）：只讀快取，**不觸發**背景取用量。
+
+        與 ``usage_for`` 的差別只有「不呼叫 _maybe_trigger」：`GET /v1/availability`
+        的讀取 MUST NOT 觸發上游 HTTP 或子行程（C-1、C-8），所以只能看既有的快取。
+        其餘判斷相同：沒有 fetcher → not_applicable；停用 → unknown／disabled；
+        key 未部署 → unknown／no_key（兩者都不降級）；快取過期只反映在 stale 旗標。
+        任何內部錯誤回 unknown／internal，不丟例外給呼叫方。
+        """
+        fetcher = self._fetchers.get(subscription)
+        if fetcher is None:
+            return _not_applicable(subscription, self._warn_unlisted)
+        try:
+            if not self._enabled[subscription]:
+                return _unknown(fetcher.source, DISABLED)
+            if not self._deployed(subscription):
+                return _unknown(fetcher.source, NO_KEY)
+            if now is None:
+                now = self._clock.now()
+            with self._lock:
+                entry = self._entries.get(subscription)
+                return build_usage(fetcher.source, entry, now, self._ttl[subscription])
         except Exception as exc:  # 用量壞了不拖累主要功能
             _LOG.warning("usage assemble failed for %s: %s", subscription, type(exc).__name__)
             return _unknown(fetcher.source, INTERNAL)

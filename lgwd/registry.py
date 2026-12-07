@@ -80,7 +80,7 @@ USAGE_SUMMARY_KEYS = ("status", "source", "fetched_at", "stale", "reason", "note
 # 把什麼字串都收，過期列又不刪，所以把誤送或亂送的長字串擋在寫入之前。
 _MODEL_MAX_CHARS = 200
 
-# 可用性讀取投影（#419 批 1；design C-1～C-3）：
+# 可用性讀取投影（#419 批 1；design C-1～C-3；#441 加 usage 耗盡 C-9）：
 # 非 manual 快照的有效窗口為閉區間 [now-3600s, now+60s]；Zen manual 不因時間失效。
 _AVAILABILITY_PAST = _dt.timedelta(seconds=3600)
 _AVAILABILITY_FUTURE = _dt.timedelta(seconds=60)
@@ -165,12 +165,16 @@ class RegistryService:
 
     # --- 介面 ---
     def availability(self) -> dict:
-        """唯讀的二元可用性投影（#419 批 1；spec usage-query）。
+        """唯讀的二元可用性投影（#419 批 1；spec usage-query；#441 加 usage 耗盡）。
 
-        只讀快照與冷卻，不觸發上游；`availability_enabled` 為 false 的管不輸出。
-        有效快照（C-1）優先，其次過期真實失敗 false（C-2b），其餘依未到期的整管／
-        模型／snapshot 冷卻推算（C-2c）。投影列 `source="cooldown"`、`checked_at=null`，
-        它的 true 不代表已驗證。`cooldown_until` 一律輸出未到期的最大值（Zen manual 除外）。
+        只讀快照、冷卻與既有 usage 快取，不觸發上游；`availability_enabled` 為 false
+        的管不輸出（出廠政策是 openrouter、opencode-go）。有效快照（C-1）優先，
+        其次過期真實失敗 false（C-2b），其餘依未到期的整管／模型／snapshot 冷卻
+        推算（C-2c）。任何列若有 usage 耗盡窗口（C-9：remaining_percent ≤ 0 且
+        resets_at 在未來）→ `available=false`；無有效快照時該列 `source="usage"`，
+        否則沿用快照的 source。`cooldown_until` 一律輸出未到期的整管／模型／
+        snapshot／耗盡時間的最大值（Zen manual 除外）。usage 讀不到或 status 不是
+        ok 不降級（fail-open）。
         """
         now = self._clock.now()
         items = []
@@ -181,12 +185,28 @@ class RegistryService:
                 row = cur.execute(
                     "SELECT * FROM availability_snapshots WHERE subscription = ?", (sub.name,)
                 ).fetchone()
-                items.append(self._availability_item(cur, sub.name, row, now))
+                usage = self._cached_usage(sub.name, now)
+                items.append(self._availability_item(cur, sub.name, row, now, usage))
         return {"schema": 1, "items": items}
 
-    def _availability_item(self, cur, name: str, row, now: _dt.datetime) -> dict:
-        """單一管的可用性投影（C-1～C-3）；同一交易內讀快照與整管冷卻。"""
+    def _cached_usage(self, subscription: str, now: _dt.datetime) -> dict | None:
+        """可用性投影用的 usage（#441）：只讀快取、不觸發取用量；讀不到回 None。
+
+        沒有取用量實作（not_applicable）也會回一個 usage 物件，`exhausted_until`
+        對它不是 ok 一律回 None，所以這裡不需要分辨。任何例外都當作沒有資料
+        （fail-open：不降級），只記型別名。
+        """
+        try:
+            return self._usage.cached_usage(subscription, now)
+        except Exception as exc:
+            _LOG.warning("usage unavailable for %s: %s", subscription, type(exc).__name__)
+            return None
+
+    def _availability_item(self, cur, name: str, row, now: _dt.datetime,
+                           usage: dict | None = None) -> dict:
+        """單一管的可用性投影（C-1～C-3、C-9）；同一交易內讀快照與整管冷卻。"""
         manual = row is not None and row["source"] == "manual"
+        exhausted = exhausted_until(usage, now) if usage is not None else None
         whole = self._cooldown(cur, name, now)
         whole_until = from_rfc3339(whole["until"]) if whole else None
         model_untils = [
@@ -226,6 +246,10 @@ class RegistryService:
             # C-3：有效非 manual true 遇未到期整管冷卻時投影 false（不讀 audit；模型冷卻不觸發）。
             if not manual and available and whole_until is not None:
                 available = False
+            # C-9：usage 耗盡（remaining_percent ≤ 0、resets_at 在未來）一律 false，
+            # 有效探測成功也一樣；source／checked_at 仍取快照原值。
+            if exhausted is not None:
+                available = False
             item = {
                 "id": name,
                 "available": available,
@@ -249,23 +273,40 @@ class RegistryService:
                     "reason": row_reason if row_reason in _FAILURE_REASONS else "unknown",
                 }
             else:
-                item = self._availability_projection(name, whole_until, snapshot_until)
+                item = self._availability_projection(name, whole_until, snapshot_until, exhausted)
         else:
             # C-2c：無有效快照（含過期 true、壞時間、舊特殊列、超過上限的無 until false）。
-            item = self._availability_projection(name, whole_until, snapshot_until)
+            item = self._availability_projection(name, whole_until, snapshot_until, exhausted)
         if not zen_manual:
             times = list(model_untils)
             if whole_until is not None:
                 times.append(whole_until)
             if snapshot_until is not None:
                 times.append(snapshot_until)
+            if exhausted is not None:
+                times.append(exhausted)
             if times:
                 item["cooldown_until"] = to_rfc3339(max(times))
+        elif exhausted is not None:
+            # Zen manual 通常沒有 usage；萬一耗盡，false 的理由必須看得見。
+            item["cooldown_until"] = to_rfc3339(exhausted)
         return item
 
     @staticmethod
-    def _availability_projection(name: str, whole_until, snapshot_until) -> dict:
-        """C-2c：無有效快照時依未到期的整管／snapshot 冷卻推算（模型冷卻不翻 false）。"""
+    def _availability_projection(name: str, whole_until, snapshot_until,
+                                exhausted=None) -> dict:
+        """C-2c／C-9：無有效快照時依未到期的整管／snapshot 冷卻與 usage 耗盡推算。
+
+        模型冷卻不翻 false。耗盡窗口存在時 `source="usage"`（不是 cooldown 推算），
+        `checked_at=null`。
+        """
+        if exhausted is not None:
+            return {
+                "id": name,
+                "available": False,
+                "checked_at": None,
+                "source": "usage",
+            }
         return {
             "id": name,
             "available": whole_until is None and snapshot_until is None,
