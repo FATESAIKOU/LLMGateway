@@ -16,7 +16,8 @@ from __future__ import annotations
 
 import os
 
-from . import install, capability, check, mode_history, probe, release, run as runmod, units
+from . import (install, capability, check, cli_probe_setup, mode_history, probe,
+               release, run as runmod, units)
 from .layout import CHECK_TIMER_NAME, SERVICE_NAME, TAG_PATTERN, TAG_RE
 from .report import Report
 
@@ -198,6 +199,12 @@ def upgrade(layout, *, tag: str, repo: str | None = None,
     # 已超過 5 分鐘時，enable --now 會立刻觸發一次 check；太早啟用會剛好撞上
     # lgwd 重啟，讓那一次 check 失敗、unit 短暫進入 failed。
     if not _enable_timer_after_units(layout, tag_dir, report):
+        return _rollback_after_switch(layout, saved_units, old_current, old_previous,
+                                      restart=True, report=report)
+    # #442：既有流程成功之後才自動設定 CLI 探測（一行升級）。版本裡沒有
+    # probe-cli unit、偵測不到或已設定好都在這裡跳過；硬失敗才跟其他步驟一樣
+    # 把 current／previous／unit 一起切回。
+    if cli_probe_setup.run(layout, tag_dir, report).hard_failure:
         return _rollback_after_switch(layout, saved_units, old_current, old_previous,
                                       restart=True, report=report)
     # #288：換版重啟成功、探針 ok 之後記模式；任何例外都只警告，不改結束碼。

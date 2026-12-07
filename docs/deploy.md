@@ -362,6 +362,13 @@ llmgwctl upgrade --tag lgw-vX.Y.Z [--repo <repo>]
 4. 安裝新 unit 檔並執行 `systemctl daemon-reload`。
 5. 重啟 `llmgateway.service`。
 6. **失敗自動回滾**：升級過程中任何步驟失敗，立即自動回復至上一版本（`previous`）。
+7. **CLI 探測自動設定（#442；一行升級）**：既有流程成功之後，只有新版本內有 `llmgateway-probe-cli.{service,timer}` 時才做。依固定順序：偵測 provider（只 stat／listdir，不讀登入檔內容）→ 寫 drop-in → `daemon-reload` ＋ `systemd-analyze verify` → `llmgwctl probe-keys sync` → `enable --now llmgateway-probe-cli.timer`、跑一輪 probe-cli（上限 5 分鐘）與 `llmgateway-availability.service`（上限 3 分鐘）→ 讀 `/v1/availability`，多印**一行** `CLI 探測：codex=<source>/<available> agy-gemini=… agy-claude-oss=… claude=…`（沒有結果的管是 `-`）。
+   - 偵測不到、不只一位候選使用者、缺 docker 或映像、或要寫進 drop-in 的值（使用者、群組、映像名、各路徑）含空白／`%`／引號／反斜線／控制字元 → **整段跳過、不回滾**，只印一行 `CLI 探測：未自動設定（…）`（原因固定、不含值）。
+   - drop-in 已存在、timer 已 enabled → 冪等跳過（不重寫、不重複觸發）。
+   - 只有 drop-in 寫入、verify、`daemon-reload`、timer enable 失敗才回滾整個 upgrade（新建的 drop-in 與 `.d` 空目錄會移除、timer 會停用，含先前已 enabled 的 timer）。
+   - `systemd-analyze verify` 或 `daemon-reload` **逾時**也視同失敗並回滾：無法保證 drop-in 生效時，回滾比留著不確定的設定安全。
+   - `systemctl start` 非零、逾時、`probe-keys sync` 失敗**都不算失敗、不回滾**：摘要行尾依序標 `probe-keys-failed`、`failed`、`timeout` 這幾個固定字。
+   - 手動貼 drop-in 與 enable 仍是 fallback，見「CLI 探測」章。
 
 **升級前檢查**
 
@@ -1903,7 +1910,17 @@ CLI 管的額度狀態不由 checker 直接探測，而是由 provider 使用者
 - **登入目錄只讀**：codex 目錄、agy token 與 onboarding 檔一律以 `:ro` 掛入；claude 不掛登入目錄，只用 `--env-file /etc/llmgateway/probe-cli-keys.env`（值不進命令列）。程式不呼叫任何登入或登出類子命令。
 - **判定**：exit 0 且 stdout 含 `OK` → `yes ok`；非 0 且 stderr 經 `lgw.signals.classify` 判為額度用盡 → `no rate_limit`，判為認證失敗 → `no auth`；其餘（含逾時、docker 不存在、容器起不來）**不寫該列**，checker 視為探測本身失敗、不提交，既有快照由冷卻推算接手。
 - **交接檔**：全部跑完後，有有效列才以同目錄暫存檔 → fsync → `chown` 群組 `llmgw-checker` → `chmod 0640` → rename 原子發布；無有效列不寫檔。log 只印固定碼，不含容器輸出。
-- **provider 端需要的 drop-in**（不寫死在 unit 裡；以下為占位，本人依實際主機填寫）：
+- **自動設定（#442；一行升級，建議方式）**：`sudo llmgwctl upgrade --tag <版本>` 在既有升級流程成功之後，若該版本內有 `llmgateway-probe-cli.{service,timer}`，會自己完成下面整段：
+  1. 只以 `listdir`／`lstat` 掃 `/home/*`，找同時擁有 `.local/state/mlp/codex`（目錄）與 `.local/state/mlp/agy/antigravity-oauth-token`（檔案）的**唯一**使用者（owner uid）；不讀任何登入檔內容，home／codex 目錄／token 檔是 symlink 時視為不存在，同一 uid 有多個候選 home 也視為不唯一而跳過。docker 用 `shutil.which('docker')`（否則 `/usr/bin/docker`），解析後的 realpath 必須是 root 擁有且非 group／other 可寫，並以 `docker image inspect` 確認映像存在。
+  2. 產生並原子寫入 `/etc/systemd/system/llmgateway-probe-cli.service.d/host.conf`（`root:root 0644`；**已存在就不動**），內容就是下一段的範例。
+  3. `systemctl daemon-reload` ＋ `systemd-analyze verify llmgateway-probe-cli.service`。
+  4. 以 `LLMGW_PROBE_CLI_GROUP=<provider 主群組>` 跑 `llmgwctl probe-keys sync`。
+  5. `systemctl enable --now llmgateway-probe-cli.timer`，跑一輪 probe-cli（上限 5 分鐘）與 `llmgateway-availability.service`（上限 3 分鐘），再讀 `GET /v1/availability`。
+  6. 印一行摘要 `CLI 探測：codex=<source>/<available> agy-gemini=… agy-claude-oss=… claude=…`（沒結果的管是 `-`）。`systemctl start` 非零、逾時、`probe-keys sync` 失敗都不算失敗；摘要行尾依序加固定標示 `probe-keys-failed`、`failed`（start 非零）、`timeout`（unit 一直 active 到上限），不回滾。
+
+  偵測不到、不只一位候選使用者、缺 docker／映像、或要寫進 drop-in 的值（使用者、群組、映像名、各路徑）含空白、`%`、引號、反斜線、換行或其他控制字元 → 整段跳過（`upgrade` 仍成功，只印一行 `CLI 探測：未自動設定（…）`；原因是固定字串，不含該值）。drop-in 已存在且 timer 已 enabled → 冪等跳過。只有 drop-in 寫入、`daemon-reload`、`verify`、timer enable 失敗才回滾整個 upgrade（本次新建的 drop-in 與 `.d` 空目錄會移除、timer 會停用，先前已 enabled 的 timer 也一樣）。`checker.json` 不需要改。
+
+- **provider 端需要的 drop-in**（不寫死在 unit 裡；正常由上面的 upgrade 自動產生，以下是產物內容與手動 fallback 的占位）：
 
   ```ini
   # /etc/systemd/system/llmgateway-probe-cli.service.d/host.conf
@@ -1926,7 +1943,7 @@ CLI 管的額度狀態不由 checker 直接探測，而是由 provider 使用者
 
 - **checker.json 的每管開關（選用）**：CLI 管的交接檔本身就是啟用（要先 enable probe-cli timer），checker 對交接檔裡的每一列：`checker.json` **沒有該管項目 → 提交**；有項目時只有 `"probe_enabled": true` 才提交，`false`、缺鍵或格式錯誤都不提交（當作該管的關閉開關）。不需要為了啟用 CLI 探測而改 checker.json；要單獨關掉某一管才加 `{"probe_enabled": false}`。
 
-- **啟用（本人執行，安裝與升級只放檔、不啟用）**：
+- **手動啟用（fallback；upgrade 自動設定時會自己 enable）**：
 
   ```bash
   sudo systemctl daemon-reload
@@ -1938,4 +1955,4 @@ CLI 管的額度狀態不由 checker 直接探測，而是由 provider 使用者
 
 - **回退**：`sudo systemctl disable --now llmgateway-probe-cli.timer llmgateway-probe-cli.service`。交接檔逾時後 checker 不再採用，CLI 管回到快照過期後的冷卻推算；API 管不受影響。
 - **風險（額度消耗）**：每管每 30 分鐘一次最短請求，約每管每日 48 次，會消耗該訂閱額度（含 claude-personal）。`claude-personal` 的 OAuth token 與 claude 容器的行為以實機結果為準（12-07 通過）。
-- **待實機驗證**：agy 的 `--entrypoint agy` 在實機紀錄中未寫明；`LGW_PROBE_AGY_TOKEN_FILE` 的主機來源路徑未寫入任何文件，由本人在 drop-in 指定。
+- **待實機驗證**：agy 的 `--entrypoint agy` 在實機紀錄中未寫明（#419 PR-B 待確認）。
