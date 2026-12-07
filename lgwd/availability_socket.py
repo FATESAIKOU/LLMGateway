@@ -42,6 +42,28 @@ _AUDIT_EVENT_SQL = (
     " AND action IN ('cooldown','cooldown_replace') AND model IS NULL AND "
 )
 
+def fetch_whole_sub_cooldown_events(cur, sub, probe_time):
+    """取這個訂閱在 probe_time 之後的整管層冷卻事件列（#431）。
+
+    可安全比較的定長 UTC 秒字串列用 `ts >= ?` 交給 (subscription, action, ts)
+    索引；其餘列（形狀不符、日期不合法、year 0000、時數 24 等）另外撈出來，
+    兩邊相加的集合與加索引前「全部撈出」完全相同。呼叫端照舊用 from_rfc3339
+    逐列解析（解析失敗＝保守視為有無法解析的事件）。
+
+    Writer 與等價測試共用這個函式，查詢組裝（門檻運算子、另撈條件）改壞時
+    等價測試才會跟著轉紅。
+    """
+    threshold = to_rfc3339(probe_time)
+    events = cur.execute(
+        _AUDIT_EVENT_SQL + _AUDIT_TS_CANONICAL + " AND ts >= ?",
+        (sub, _AUDIT_TS_SHAPE, threshold),
+    ).fetchall()
+    events += cur.execute(
+        _AUDIT_EVENT_SQL + "NOT (" + _AUDIT_TS_CANONICAL + ")",
+        (sub, _AUDIT_TS_SHAPE),
+    ).fetchall()
+    return events
+
 class RequestError(Exception):
     pass
 
@@ -139,17 +161,9 @@ class Writer:
                     # #436：只看整管層（model 為 NULL）的冷卻事件；model 層事件不降級整管的成功探測。
                     # #431：可解析的定長 UTC 秒字串列用 `ts >= ?` 交給索引；其餘列另外撈，
                     # 照舊解析比對（解析失敗＝保守視為有無法解析的事件）。
-                    threshold = to_rfc3339(probe_time)
                     unparseable = False
                     newer = False
-                    events = cur.execute(
-                        _AUDIT_EVENT_SQL + _AUDIT_TS_CANONICAL + " AND ts >= ?",
-                        (sub, _AUDIT_TS_SHAPE, threshold),
-                    ).fetchall()
-                    events += cur.execute(
-                        _AUDIT_EVENT_SQL + "NOT (" + _AUDIT_TS_CANONICAL + ")",
-                        (sub, _AUDIT_TS_SHAPE),
-                    ).fetchall()
+                    events = fetch_whole_sub_cooldown_events(cur, sub, probe_time)
                     for event in events:
                         try:
                             if from_rfc3339(event['ts']) >= probe_time:

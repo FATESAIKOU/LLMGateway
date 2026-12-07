@@ -253,6 +253,19 @@ class TestWriter(RegistryCase):
             assert tuple(row) == (0, 'rate_limit')
             assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 1
 
+    def test_hour_24_cooldown_ts_still_blocks(self):
+        """#431：時數 24 的列 SQLite 接受並原樣回傳，但 Python 只收 0..23；
+        要和舊行為一樣視為無法解析（保守擋下），不能在 SQL 端當成「可解析且較舊」而丟掉。"""
+        self.cooldown()
+        with self.service._store.txn() as cur:
+            cur.execute("UPDATE audit SET ts='2026-01-01T24:00:00Z' WHERE subscription=? AND action='cooldown'", (self.sub,))
+        result = self.commit(self.start_seq(), probed_at=to_rfc3339(self.clock.now()))
+        assert result['ok'] and not result['cooldown_cleared']
+        with self.service._store.txn() as cur:
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (0, 'rate_limit')
+            assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 1
+
     def test_probed_at_inclusive_time_bounds(self):
         seq = self.start_seq()
         for seconds in (-3600, 60):

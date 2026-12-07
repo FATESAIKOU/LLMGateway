@@ -21,6 +21,7 @@ from lgwd.availability_socket import (
     _AUDIT_EVENT_SQL,
     _AUDIT_TS_CANONICAL,
     _AUDIT_TS_SHAPE,
+    fetch_whole_sub_cooldown_events,
 )
 from lgwd.clock import from_rfc3339
 from lgwd.store import Store
@@ -275,16 +276,11 @@ class AuditTsClassificationEquivalenceTests(unittest.TestCase):
         self.addCleanup(self.store.close)
 
     def _new_rows(self, probe: str):
+        # 走 production 的同一個函式（不是測試端重組 SQL）：門檻運算子、另撈條件
+        # 或欄位被改壞時，這裡的分類會跟著變，等價測試才會轉紅。
         with self.store.txn() as cur:
-            rows = cur.execute(
-                _AUDIT_EVENT_SQL + _AUDIT_TS_CANONICAL + " AND ts >= ?",
-                ("opencode-zen", _AUDIT_TS_SHAPE, probe),
-            ).fetchall()
-            rows += cur.execute(
-                _AUDIT_EVENT_SQL + "NOT (" + _AUDIT_TS_CANONICAL + ")",
-                ("opencode-zen", _AUDIT_TS_SHAPE),
-            ).fetchall()
-        return rows
+            return fetch_whole_sub_cooldown_events(
+                cur, "opencode-zen", from_rfc3339(probe))
 
     def test_boundary_values_match_old_python_classification(self):
         probe_time = from_rfc3339(PROBE_TS)
