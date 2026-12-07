@@ -100,11 +100,15 @@ class DepsFactory:
     def stat(self, path):
         if self.stat_override is not None:
             return self.stat_override(path)
-        # R2-6：正式路徑要求 docker 的 realpath 是 root 擁有且非 group／other
-        # 可寫；沙箱裡的假 docker 在暫存目錄，這裡只換掉它的 stat 結果。
-        if str(path) == os.path.realpath(str(self.docker)):
+        # R2-6／R3-3：正式路徑要求 docker 的 realpath 是 root 擁有且非 group／other
+        # 可寫，父目錄也要 root 擁有；沙箱裡的假 docker 在暫存目錄（擁有者是跑測試的
+        # 使用者），這裡只換掉它與父目錄的 stat 結果。
+        docker_real = os.path.realpath(str(self.docker))
+        if str(path) == docker_real:
             info = os.stat(path)
             return SimpleNamespace(st_mode=info.st_mode, st_uid=0, st_gid=0)
+        if str(path) == os.path.dirname(docker_real):
+            return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_uid=0, st_gid=0)
         return os.stat(path)
 
     def deps(self, **extra):
@@ -141,7 +145,8 @@ class DetectTests(unittest.TestCase):
     def test_unique_provider_is_detected(self):
         import tempfile
         with tempfile.TemporaryDirectory() as tmp:
-            factory = DepsFactory(tmp)
+            # 低-2：改用 realpath 的 tmp 基底，測試不因 TMPDIR 是 symlink 而紅。
+            factory = DepsFactory(os.path.realpath(tmp))
             det = cps.detect_provider(factory.deps())
         self.assertEqual(det.user, __import__("pwd").getpwuid(os.getuid()).pw_name)
         self.assertEqual(det.group, __import__("grp").getgrgid(os.getgid()).gr_name)
@@ -329,6 +334,40 @@ class DetectTests(unittest.TestCase):
         self.assertEqual(str(caught.exception),
                          "docker 所在目錄可被 group／other 改寫")
         self.assertNotIn(parent, str(caught.exception))
+
+    def test_docker_parent_dir_not_owned_by_root_is_skipped(self):
+        """R3-3：docker realpath 的父目錄不是 root 擁有就跳過（固定原因，不含路徑）。"""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            factory = DepsFactory(tmp)
+            parent = os.path.dirname(os.path.realpath(str(factory.docker)))
+
+            def fake_stat(path):
+                if str(path) == parent:
+                    return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755,
+                                           st_uid=1000, st_gid=1000)
+                return factory.stat(path)
+
+            with self.assertRaises(cps.Skip) as caught:
+                cps.detect_provider(factory.deps(stat=fake_stat))
+        self.assertEqual(str(caught.exception), "docker 所在目錄不是 root 擁有")
+        self.assertNotIn(parent, str(caught.exception))
+
+    def test_root_owned_docker_parent_dir_is_accepted(self):
+        """R3-3：docker realpath 的父目錄 root 擁有且 0755 時照常通過。"""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            factory = DepsFactory(tmp)
+            parent = os.path.dirname(os.path.realpath(str(factory.docker)))
+
+            def fake_stat(path):
+                if str(path) == parent:
+                    return SimpleNamespace(st_mode=stat.S_IFDIR | 0o755,
+                                           st_uid=0, st_gid=0)
+                return factory.stat(path)
+
+            det = cps.detect_provider(factory.deps(stat=fake_stat))
+        self.assertEqual(det.docker, os.path.realpath(str(factory.docker)))
 
     def test_missing_docker_is_skipped(self):
         import tempfile

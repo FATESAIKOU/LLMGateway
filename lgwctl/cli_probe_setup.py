@@ -258,8 +258,8 @@ def detect_provider(deps: Deps) -> Detection:
         raise Skip("使用者或群組查不到") from None
 
     # R2-6／R3-3：which 的結果解析 symlink 後，**執行與寫入都用 realpath**；realpath
-    # 必須是 root 擁有、非 group／other 可寫，父目錄也不可被 group／other 寫入
-    # （檢查與執行才指同一個物件）。
+    # 必須是 root 擁有、非 group／other 可寫，父目錄也要 root 擁有且不可被
+    # group／other 寫入（檢查與執行才指同一個物件）。
     docker = deps.which("docker") or "/usr/bin/docker"
     try:
         docker_real = deps.realpath(docker)
@@ -274,6 +274,9 @@ def detect_provider(deps: Deps) -> Detection:
     docker_parent = _stat(deps, os.path.dirname(docker_real))
     if docker_parent is None or not stat.S_ISDIR(docker_parent.st_mode):
         raise Skip("找不到 docker")
+    # 只看 mode 不夠：非 root 擁有的目錄，擁有者仍可 chmod 成可寫再換掉 docker。
+    if docker_parent.st_uid != 0:
+        raise Skip("docker 所在目錄不是 root 擁有")
     if docker_parent.st_mode & 0o022:
         raise Skip("docker 所在目錄可被 group／other 改寫")
     try:
