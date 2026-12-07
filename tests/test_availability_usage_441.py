@@ -11,6 +11,7 @@
 import datetime as dt
 
 from lgwd.clock import to_rfc3339
+from lgwd.registry import STALE_FALSE_MAX_AGE
 from lgwd.usage import FetchResult, UsageService, failure
 from tests.test_registry import RegistryCase
 from tests.usage_fakes import FakeFetcher
@@ -217,6 +218,89 @@ class UsageAvailabilityCase(RegistryCase):
         item = self.row()
         assert item["available"] is True
         assert item["source"] == "cooldown"
+
+    def test_valid_zen_manual_is_not_downgraded_by_exhaustion(self):
+        # L-1（#445）：C-3 的 manual 例外同樣套用到 C-9；耗盡不降級、不加 cooldown_until。
+        self.snapshot("opencode-zen", 0, source="manual", available=1)
+        fetcher = FakeFetcher(base=self.clock.now())
+        self.usage = UsageService(
+            self.clock, fetchers={"opencode-zen": fetcher},
+            key_of=lambda name: "fake-key", deployed=lambda name: True)
+        self.service._usage = self.usage
+        fetcher.outcome = FetchResult(windows=self.windows(session=(0.0, 3600)))
+        self.usage.usage_for("opencode-zen", self.clock.now())
+        assert self.usage.wait_idle()
+        item = self.row("opencode-zen")
+        assert item["available"] is True
+        assert item["source"] == "manual"
+        assert item["checked_at"] == self.iso(0)
+        assert "cooldown_until" not in item
+
+    def test_stale_real_failure_keep_branch_with_exhaustion(self):
+        # L-2（#445）組合 1：C-2b keep（24 小時內）保持 false 與原 reason，
+        # cooldown_until 取耗盡時刻。
+        self.snapshot(SUB, -(STALE_FALSE_MAX_AGE - 100), source="api",
+                      available=0, reason="auth")
+        self.install_usage(self.windows(session=(0.0, 3600)))
+        item = self.row()
+        assert item["available"] is False
+        assert item["reason"] == "auth"
+        assert item["source"] == "api"
+        assert item["checked_at"] == self.iso(-(STALE_FALSE_MAX_AGE - 100))
+        assert item["cooldown_until"] == self.iso(3600)
+
+    def test_stale_real_failure_projection_branch_with_exhaustion(self):
+        # L-2（#445）組合 2：C-2b else（超過 24 小時）轉推算；耗盡使它 false、source=usage。
+        self.snapshot(SUB, -(STALE_FALSE_MAX_AGE + 1), source="api",
+                      available=0, reason="network")
+        self.install_usage(self.windows(session=(0.0, 3600)))
+        item = self.row()
+        assert item["available"] is False
+        assert item["source"] == "usage"
+        assert item["checked_at"] is None
+        assert "reason" not in item
+        assert item["cooldown_until"] == self.iso(3600)
+
+    def test_stale_real_failure_keep_with_snapshot_cooldown_and_exhaustion(self):
+        # 中-2（#445）：C-2b keep 的 cooldown 子分支——列上有未到期的 snapshot
+        # cooldown（registry.py:267 前半）時仍 keep，不轉推算；cooldown_until 取
+        # snapshot 與耗盡的最大值。
+        self.snapshot(SUB, -(STALE_FALSE_MAX_AGE - 100), source="api",
+                      available=0, reason="network", cooldown=self.iso(7200))
+        self.install_usage(self.windows(session=(0.0, 3600)))
+        item = self.row()
+        assert item["available"] is False
+        assert item["reason"] == "network"
+        assert item["source"] == "api"
+        assert item["checked_at"] == self.iso(-(STALE_FALSE_MAX_AGE - 100))
+        assert item["cooldown_until"] == self.iso(7200)
+
+    def test_stale_real_failure_keep_with_whole_cooldown_and_exhaustion(self):
+        # 中-2（#445）：列上的 snapshot cooldown 已過期、但整管冷卻未到期（registry.py:267
+        # 後半）→ 仍 keep；cooldown_until 取整管冷卻與耗盡的最大值。
+        self.snapshot(SUB, -(STALE_FALSE_MAX_AGE - 100), source="api",
+                      available=0, reason="timeout", cooldown=self.iso(-50))
+        self.whole_cooldown(offset=7200)
+        self.install_usage(self.windows(session=(0.0, 3600)))
+        item = self.row()
+        assert item["available"] is False
+        assert item["reason"] == "timeout"
+        assert item["source"] == "api"
+        assert item["checked_at"] == self.iso(-(STALE_FALSE_MAX_AGE - 100))
+        assert item["cooldown_until"] == self.iso(7200)
+
+    def test_stale_real_failure_keep_requires_unexpired_cooldown(self):
+        # 中-2（#445）：snapshot cooldown 已過期、也沒有整管冷卻時兩者皆無 → 不 keep，
+        # 轉 C-2c 推算（耗盡使它 false、source=usage）。
+        self.snapshot(SUB, -(STALE_FALSE_MAX_AGE - 100), source="api",
+                      available=0, reason="auth", cooldown=self.iso(-50))
+        self.install_usage(self.windows(session=(0.0, 3600)))
+        item = self.row()
+        assert item["available"] is False
+        assert item["source"] == "usage"
+        assert item["checked_at"] is None
+        assert "reason" not in item
+        assert item["cooldown_until"] == self.iso(3600)
 
     def test_item_shape_is_unchanged_by_usage_projection(self):
         self.install_usage(self.windows(session=(0.0, 3600)))
