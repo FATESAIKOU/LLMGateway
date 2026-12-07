@@ -438,8 +438,7 @@ CLI_SUBS = {'chatgpt-personal', 'antigravity-gemini', 'antigravity-claude-oss', 
 
 def test_handoff_rows_are_submitted_without_checker_json_entries(tmp_path, monkeypatch):
     # v0.11.7 上線踩到：checker.json 沒有 CLI 管項目時交接檔被安靜丟掉。交接檔本身就是啟用，沒項目＝提交。
-    assert _handoff_run(tmp_path, monkeypatch, {'opencode-go': {'probe_enabled': False}}) >= CLI_SUBS & {
-        'chatgpt-personal', 'antigravity-gemini', 'claude-personal'}
+    assert _handoff_run(tmp_path, monkeypatch, {'opencode-go': {'probe_enabled': False}}) == CLI_SUBS
 
 
 def test_explicit_probe_enabled_false_is_a_per_subscription_off_switch(tmp_path, monkeypatch):
@@ -449,6 +448,7 @@ def test_explicit_probe_enabled_false_is_a_per_subscription_off_switch(tmp_path,
 
 
 def test_malformed_checker_json_entry_does_not_submit_that_subscription(tmp_path, monkeypatch):
-    committed = _handoff_run(tmp_path, monkeypatch, {'claude-personal': 'on', 'chatgpt-personal': {'model': 'x'}})
-    assert 'claude-personal' not in committed and 'chatgpt-personal' not in committed
+    committed = _handoff_run(tmp_path, monkeypatch, {'claude-personal': 'on', 'chatgpt-personal': {'model': 'x'},
+                                                     'antigravity-claude-oss': None})
+    assert not ({'claude-personal', 'chatgpt-personal', 'antigravity-claude-oss'} & committed)  # 含 JSON null
     assert 'antigravity-gemini' in committed

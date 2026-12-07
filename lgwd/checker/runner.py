@@ -208,7 +208,11 @@ def run_once(
             entry = subs.get(result.subscription)
             # CLI 管的交接檔本身就是明確啟用（要 enable probe-cli timer）：checker.json 沒有該管項目＝提交；
             # 有項目時只有 probe_enabled 為 true 才提交（false／缺鍵／非 dict 都不提交，當作每管的關閉開關）。
-            enabled = entry is None or (isinstance(entry, dict) and entry.get("probe_enabled") is True)
+            if result.subscription in subs:
+                # 鍵存在：值必須是 dict 且 probe_enabled 為 true（null／字串／缺鍵都不提交）。
+                enabled = isinstance(entry, dict) and entry.get("probe_enabled") is True
+            else:
+                enabled = True  # 沒有該管項目＝提交
             if enabled:
                 try:
                     _submit(result, sock_client, "probe")
