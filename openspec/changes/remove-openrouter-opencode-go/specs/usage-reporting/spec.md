@@ -120,7 +120,7 @@ key／token MUST NOT 出現在 list 與 resolve 的新增欄位、log、稽核�
 - **THEN** 每一筆 `id` 對應的 `usage` 欄位（不含 `pipes`）與 `GET /v1/usage` 的同一筆逐值相等
 
 #### Scenario: 不含 pipes 與 credits 管子
-- **WHEN** 快取帶有 `credits` 管子，呼叫 `GET /v1/usage`
+- **WHEN** Ollama 快取有 session／weekly 窗口，呼叫 `GET /v1/usage`
 - **THEN** 回覆沒有 `pipes` 鍵，回覆字串中找不到 `credits`，`session` 與 list 的同名窗口相同，且不含任何絕對數量
 
 #### Scenario: 單筆組裝失敗只影響該筆
@@ -128,15 +128,15 @@ key／token MUST NOT 出現在 list 與 resolve 的新增欄位、log、稽核�
 - **THEN** 該筆的 `status` 為 `unknown`、`reason` 為 `internal`、`note` 為 null，該筆的 `weekly_used_usd` 與 `weekly_used_usd_fetched_at` 為 null，其他筆照常，回 200
 
 ### Requirement: 用量一覽的內容邊界
-`GET /v1/usage` MUST NOT 含 `pipes`、`key`、`token`、`endpoint`、`agents`、`models`、`cooldown`、`model_cooldowns`、`available`、`available_again_at`，也 MUST NOT 含帳號或憑證名稱。任何訂閱及欄位 MUST NOT 含金額；其他絕對數量仍不回。`id` 是政策檔的 subscription 名稱，不是帳號或 key 名。
+`GET /v1/usage` MUST NOT 含 `pipes`、`key`、`token`、`endpoint`、`agents`、`models`、`cooldown`、`model_cooldowns`、`available`、`available_again_at`，也 MUST NOT 含帳號或憑證名稱。保留的 `weekly_used_usd`、`weekly_used_usd_fetched_at` MUST 恆為 null；已移除金額來源，任何欄位 MUST NOT 含金額值，其他絕對數量仍不回。`id` 是政策檔的 subscription 名稱，不是帳號或 key 名。
 
 #### Scenario: 一覽不含的欄位
-- **WHEN** 呼叫 `GET /v1/usage`，快取含 `credits` 管子與冷卻
+- **WHEN** 呼叫 `GET /v1/usage`，快取含 Ollama 窗口且有冷卻
 - **THEN** 回覆沒有上述任何鍵，回覆字串中找不到 `credits`，且不含任何絕對數量
 
 #### Scenario: 金額 canary 只在指定欄位出現
-- **WHEN** 假上游在其他訂閱放不同金額 canary，另在 credits、帳號與憑證欄位放 canary
-- **THEN** 所有金額、credits、帳號及憑證 canary 均不出現，`weekly_used_usd` 為 null
+- **WHEN** Ollama 的假 fetcher 成功、失敗或拋出含憑證 canary 的例外，呼叫一覽
+- **THEN** 回覆不含憑證 canary，兩個金額鍵均為 null
 
 ## ADDED Requirements
 

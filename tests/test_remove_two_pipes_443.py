@@ -10,6 +10,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from lgwd.checker.config import load_checker_config
 from lgwd.checker.runner import run_once
@@ -122,9 +123,13 @@ class LegacyCheckerConfigTest(unittest.TestCase):
                 calls.append(url)
                 raise AssertionError("removed subscriptions must not be probed")
 
-            rc = run_once(config_path=str(cfg), socket_path=str(Path(tmp) / "avail.sock"),
-                          lock_path=str(lock), env={}, http_get=http_get,
-                          client=RecordingClient())
+            from lgwd.checker import runner
+            with mock.patch.object(runner, "_check_one", wraps=runner._check_one) as checked, \
+                 mock.patch.object(runner, "read_handoff", return_value=[]):
+                rc = run_once(config_path=str(cfg), socket_path=str(Path(tmp) / "avail.sock"),
+                              lock_path=str(lock), env={}, http_get=http_get,
+                              client=RecordingClient())
+            self.assertEqual({call.args[0] for call in checked.call_args_list}, {"openrouter", "opencode-go"})
         self.assertEqual(rc, 0)
         self.assertEqual(calls, [])
         self.assertEqual(sock_calls, [])
@@ -155,17 +160,25 @@ class LegacyDbRowsTest(RegistryCase):
         self.assertNotIn("openrouter", available_ids)
         self.assertNotIn("opencode-go", available_ids)
         self.assertEqual(self.service.availability()["schema"], 1)
-        self.assertEqual(self.service.list_usage_summary()["schema"], 1)
+        summary = self.service.list_usage_summary()
+        self.assertEqual(summary["schema"], 1)
+        roles = self.service.role_candidates("impl", "opencode", "public")
+        for result in (self.service.list_subscriptions(), self.service.availability(), summary, roles):
+            for legacy in ("openrouter", "opencode-go"):
+                self.assertNotIn(legacy, json.dumps(result))
         self.assertIn("ollama-cloud",
                       {c["id"] for c in self.service.role_candidates(
                           "impl", "opencode", "public")["candidates"]})
         payload = self.resolve("opencode", "ollama-cloud")
         self.assertEqual(payload["meta"]["subscription"], "ollama-cloud")
+        for legacy in ("openrouter", "opencode-go"):
+            self.assertNotIn(legacy, json.dumps(payload))
         # 舊列沒有被清掉、也沒有被讀進來。
         with self.service._store.txn() as cur:
-            self.assertEqual(cur.execute(
-                "SELECT count(*) FROM availability_snapshots WHERE subscription IN ('openrouter','opencode-go')"
-            ).fetchone()[0], 2)
+            for table in ("availability_snapshots", "cooldowns", "model_cooldowns"):
+                self.assertEqual(cur.execute(
+                    f"SELECT count(*) FROM {table} WHERE subscription IN ('openrouter','opencode-go')"
+                ).fetchone()[0], 2)
 
 
 class UsageSummaryNullTest(RegistryCase):
@@ -249,24 +262,40 @@ class LegacyKeyFileTest(unittest.TestCase):
 
 class LegacyEnvFileTest(unittest.TestCase):
     def test_checker環境含舊鍵不報錯且值不外洩(self):
+        from lgwd.checker import runner
+        from lgwd.checker.probe import probe
         canary = "canary-443-env-openrouter-value"
-        calls = []
+        starts, calls = [], []
+
+        class Client:
+            def start(self, sub):
+                starts.append(sub)
+                return {"ok": True, "start_seq": 1}
+
+            def commit_result(self, *args, **kwargs):
+                return {"ok": True, "available": True}
 
         def http_get(url, headers, timeout):
             calls.append(url)
-            raise AssertionError("no probe expected")
+            return 200, {}, b'{"balance": 10}'
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             cfg = root / "checker.json"
             cfg.write_text(json.dumps({"subscriptions": {
-                "ollama-cloud": {"probe_enabled": False},
+                "ollama-cloud": {"probe_enabled": True},
+                "opencode-zen": {"probe_enabled": True},
             }}), encoding="utf-8")
-            with self.assertLogs(level="INFO") as logs:
+            with mock.patch.object(runner, "read_handoff", return_value=[]), \
+                 mock.patch.object(runner, "probe", side_effect=lambda *a, **kw: probe(*a, **kw, zen=lambda key: (True, "ok"), clock=lambda: "2026-01-01T00:00:00Z")), \
+                 self.assertLogs("lgwd.checker.runner", level="INFO") as logs:
                 rc = run_once(config_path=str(cfg), socket_path=str(root / "avail.sock"),
                               lock_path=str(root / "checker.lock"),
-                              env={"OPENROUTER_API_KEY": canary},
-                              http_get=http_get)
+                              env={"OPENROUTER_API_KEY": canary, "OLLAMA_API_KEY": "fake",
+                                   "OPENCODE_ZEN_API_KEY": "fake"},
+                              http_get=http_get, client=Client())
         self.assertEqual(rc, 0)
-        self.assertEqual(calls, [])
-        self.assertNotIn(canary, "\n".join(logs.output))
+        self.assertEqual(set(starts), {"ollama-cloud", "opencode-zen"})
+        self.assertEqual(len(calls), 1)
+        self.assertNotIn("checker_subscription_error", "\n".join(logs.output))
+        self.assertNotIn(canary, repr((rc, calls, logs.output)))
