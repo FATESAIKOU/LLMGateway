@@ -68,6 +68,14 @@ _AUDIT_MIGRATE_COLUMNS = (
     "ref", "table_sha", "cooldown_mode", "prev_until", "os_user",
 )
 
+# #431：availability 提交（帶 probed_at）在交易內查「這把、探測開始後的整管冷卻事件」，
+# 原本只靠 seq 主鍵、整張 audit 全表掃描。索引是 additive 的：舊 DB 啟動時補、可重跑；
+# 舊版 lgwd 的 SELECT 指定欄位，多一個索引不影響它（退版安全）。
+_AUDIT_INDEX_SQL = (
+    "CREATE INDEX IF NOT EXISTS audit_subscription_action_ts"
+    " ON audit (subscription, action, ts)"
+)
+
 
 class Store:
     def __init__(self, path: str):
@@ -84,11 +92,15 @@ class Store:
         CREATE TABLE IF NOT EXISTS 不會補欄位，所以要一次 PRAGMA 檢查＋ALTER TABLE；
         可以重跑（欄位已存在就不動，不重建表、不改既有欄位型別）。舊 lgwd 的 SELECT
         指定欄位，讀到多出的欄位不受影響（支援退版）。
+
+        #431 的索引同樣是 additive：`CREATE INDEX IF NOT EXISTS` 在舊 DB 啟動時補上、
+        重跑無副作用；舊版 lgwd 不認得這個索引也不受影響。
         """
         existing = {row["name"] for row in self._conn.execute("PRAGMA table_info(audit)")}
         for column in _AUDIT_MIGRATE_COLUMNS:
             if column not in existing:
                 self._add_audit_column(column)
+        self._conn.execute(_AUDIT_INDEX_SQL)
         self._conn.commit()
 
     def _add_audit_column(self, column: str) -> None:

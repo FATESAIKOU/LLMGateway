@@ -18,6 +18,22 @@ from .clock import from_rfc3339, to_rfc3339
 PATH = '/run/llmgateway/availability.sock'
 REASONS = {'auth', 'network', 'timeout', 'parse', 'rate_limit', 'upstream_error', 'unknown', 'disabled', 'not_checked'}
 
+# #431：audit.ts 由 to_rfc3339 寫入，是定長 UTC 秒字串（20 字），字串比較與時間比較等價。
+# 只有可解析的定長字串列才交給 SQL 的 `ts >= ?`（吃 (subscription, action, ts) 索引）；
+# 其餘列（形狀不符或日期不合法）另外撈出來照舊用 from_rfc3339 解析（交易內那段迴圈），
+# 解析不了的仍保守視為「有無法解析的事件」，行為與加索引前相同。
+_AUDIT_TS_SHAPE = (
+    "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
+    "T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z"
+)
+_AUDIT_TS_CANONICAL = (
+    "ts GLOB ? AND strftime('%Y-%m-%dT%H:%M:%SZ', ts) = ts"
+)
+_AUDIT_EVENT_SQL = (
+    "SELECT ts FROM audit WHERE subscription=?"
+    " AND action IN ('cooldown','cooldown_replace') AND model IS NULL AND "
+)
+
 class RequestError(Exception):
     pass
 
@@ -113,9 +129,19 @@ class Writer:
                         if checked <= now + dt.timedelta(seconds=60) and probe_time <= checked:
                             raise RequestError('stale_seq')
                     # #436：只看整管層（model 為 NULL）的冷卻事件；model 層事件不降級整管的成功探測。
-                    events = cur.execute("SELECT ts FROM audit WHERE subscription=? AND action IN ('cooldown','cooldown_replace') AND model IS NULL", (sub,)).fetchall()
+                    # #431：可解析的定長 UTC 秒字串列用 `ts >= ?` 交給索引；其餘列另外撈，
+                    # 照舊解析比對（解析失敗＝保守視為有無法解析的事件）。
+                    threshold = to_rfc3339(probe_time)
                     unparseable = False
                     newer = False
+                    events = cur.execute(
+                        _AUDIT_EVENT_SQL + _AUDIT_TS_CANONICAL + " AND ts >= ?",
+                        (sub, _AUDIT_TS_SHAPE, threshold),
+                    ).fetchall()
+                    events += cur.execute(
+                        _AUDIT_EVENT_SQL + "NOT (" + _AUDIT_TS_CANONICAL + ")",
+                        (sub, _AUDIT_TS_SHAPE),
+                    ).fetchall()
                     for event in events:
                         try:
                             if from_rfc3339(event['ts']) >= probe_time:
