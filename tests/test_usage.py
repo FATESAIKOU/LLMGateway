@@ -745,6 +745,17 @@ class ExhaustedUntilTest(unittest.TestCase):
         usage = {"session": self.win(0, self.LATER), "weekly": None}
         self.assertEqual(available_again_at(usage, None, self.NOW, True), self.LATER)
 
+    def test_10_resets_at邊界_now前_now_now後(self):
+        # W-2（#445）：直接鎖住 `resets > now`；早於 now 與恰等於 now 都不算耗盡窗口。
+        for resets in ("2026-11-28T09:59:59Z", "2026-11-28T10:00:00Z"):
+            with self.subTest(resets_at=resets):
+                self.assertIsNone(usage_mod.exhausted_until(
+                    self.ok(session=self.win(0, resets)), self.NOW))
+        self.assertEqual(
+            usage_mod.exhausted_until(
+                self.ok(session=self.win(0, "2026-11-28T10:00:01Z")), self.NOW),
+            from_rfc3339("2026-11-28T10:00:01Z"))
+
 
 if __name__ == "__main__":
     unittest.main()
