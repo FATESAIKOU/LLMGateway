@@ -462,7 +462,7 @@ list 的每一筆多 `usage` 與 `available_again_at`，resolve 的 `meta` 多�
   ```
 
   只認 `enabled`（布林）與 `ttl_seconds`（正整數），其他鍵一律拒收。**程式**在政策沒有設定時預設關閉（`enabled: false`）；**出廠政策檔**（`policy/default.json`）自 #60 階段 C 起開啟 Claude（經本人授權）；部署前需完成 10.1／10.2 與 C1（階段 C 的前置，即以服務帳號裝原版 Claude Code、trust 固定目錄、服務的 PATH 與 `LGW_USAGE_CLAUDE_CWD` 或 `--usage-claude-cwd`，見 `openspec/changes/archive/2026-10-26-usage-in-responses/tasks.md` 第 10 節），未完成時 `usage` 會是 `unknown`／`upstream_error`。
-- **`available_again_at`**：`cooldown.until`（未來）與「用完（`remaining_percent` ≤ 0）的窗口之 `resets_at`」中最晚者；`available` 不因用量為 0 而變 false，選把規則也不變。
+- **`available_again_at`**：`cooldown.until`（未來）與「用完（`remaining_percent` ≤ 0）的窗口之 `resets_at`」中最晚者。**`available` 是粗提示**（只看部署與整管冷卻），不因用量為 0 而變 false，選把規則也不變；**權威的可用性看 `GET /v1/availability`**（已納入 usage 耗盡，見附錄「可用性快照」；openrouter、opencode-go 不在該端點，兩者的 `available` 只有粗提示可用）。
 - **`GET /v1/usage`（用量一覽）**：唯讀，只接受 GET（`POST`、`PUT`、`DELETE`、`PATCH` 回 404；其他未實作的方法如 `HEAD`、`OPTIONS` 由 Python 標準函式庫回 501）；回 `{"schema": 1, "subscriptions": [...]}`，順序與 list 相同（依 `priority`）。每筆恰十二鍵：`id`、`kind`，加上 list 的 `usage` 八個共用欄位（`status`、`source`、`fetched_at`、`stale`、`reason`、`note`、`session`、`weekly`，同一快取狀態下與 list 逐值相等），再加 `weekly_used_usd`、`weekly_used_usd_fetched_at`。沒有 `pipes`。存取控制與 list 相同：`off` 時沒有應用層認證，只靠 SSH 與本機綁定；`warn`／`enforce` 見第 8 節。用途是週報或 AI 取一覽，不必抓整份 list。
 - **`weekly_used_usd`／`weekly_used_usd_fetched_at`**：只有 OpenRouter 可以是非 null。`weekly_used_usd` 是上游 `usage_weekly` 的原值，單位 USD，不換算、不取整，不是餘額或配額。`weekly_used_usd_fetched_at` 是該金額的取得時刻（RFC 3339 UTC），與窗口的 `fetched_at` 各自獨立；金額可能在窗口失敗時仍有值，應以金額自己的時間判讀。`0` 是真的 0，表示上游回報本週用量為 0；`null` 是拿不到，**不是金額**，不得當 0 用。拿不到的原因包括：欄位缺、值無效、上游失敗、未取過、停用或未部署、超過 6 小時、跨 UTC 週一 00:00 之後（金額屬上一週）、取用量內部例外。兩鍵同時為 null。其他訂閱、list、resolve、pipes、note 仍不含金額。
 - **讀法（消費者）**：查詢不等背景請求，第一次可能是 null。先呼叫一次 `GET /v1/usage` 觸發取值；間隔 ≥ 6 秒（上游逾時為 5 秒）再讀；仍為 null 再間隔 ≥ 6 秒讀第二次；第二次也是 null 就記「金額未取得」（附窗口的 `status` 與 `reason`），不以 0 代替，也不再等待。
@@ -1808,16 +1808,17 @@ sudo llmgwctl install --tag <tag>
 
 `availability` 是獨立授權 op；管理 principal 需具備此權限才能在 enforce 模式使用 `llmgwctl availability`。
 
-可用性快照（#419 批 1 起為二元投影）：`llmgwctl availability` 以管理 principal 查詢，回 schema 1 與依政策 priority 排序的 items；每項含 id、布林 `available`、`checked_at`（無有效快照時為 null）與 `source`，失敗才附白名單 reason（auth、network、timeout、parse、rate_limit、upstream_error、unknown），未知原因一律映射 unknown。`not_checked`、`stale`、`disabled` 不再作為 reason 輸出，也不再有所謂「未檢查」狀態：
+可用性快照（#419 批 1 起為二元投影；#441 起納入 usage 耗盡）：`llmgwctl availability` 以管理 principal 查詢，回 schema 1 與依政策 priority 排序的 items；每項含 id、布林 `available`、`checked_at`（無有效快照時為 null）與 `source`，失敗才附白名單 reason（auth、network、timeout、parse、rate_limit、upstream_error、unknown），未知原因一律映射 unknown。`not_checked`、`stale`、`disabled` 不再作為 reason 輸出，也不再有所謂「未檢查」狀態。這是**權威的可用性**；`/v1/subscriptions` 的 `available` 只是「已部署＋無整管冷卻」的粗提示（不看用量），兩者不一致時以這裡為準。沒列出的管（出廠的 openrouter、opencode-go）在 `/v1/subscriptions` 只剩粗提示，`available_again_at` 仍會反映耗盡窗口：
 
 - **有效快照**：非 manual 列的 `checked_at` 在閉區間 `[now-3600s, now+60s]` 才算有效，輸出原 available／checked_at／source；Zen manual 不因時間失效。有效非 manual true 若同時有未到期的整管冷卻，投影為 false、無 reason（C-3；模型級冷卻不觸發），因此呼叫方仍須保留實際請求失敗後的降級與冷卻。
 - **過期真實失敗 false**：保持 false，直到「快照 until 或整管冷卻」到期；列上沒有 until 的失敗（auth、network 等）以 `checked_at + 24 小時`（常數 `STALE_FALSE_MAX_AGE`）為上限，之後才轉推算。
 - **其餘（無列、時間無效、過期 true、舊的特殊列）**：忽略原 checked_at／source／reason，改依未到期的整管與 snapshot 冷卻推算；有任一未到期冷卻為 false，否則 true。`checked_at=null`、`source="cooldown"`，沒有 reason。**`source=cooldown` 的 true 不是已驗證**，只表示當下沒有已知冷卻。
-- **cooldown_until**：非 Zen manual 列一律輸出未到期的整管／模型／snapshot 冷卻最大值（與 available 無關），沒有未到期冷卻時省略；有效 Zen manual 不輸出。
-- **不輸出的管**：政策欄位 `availability_enabled`（預設 true）現在同時是此 API 的顯示資格；設 false 的管整筆不列，不改 resolve／list，也不影響 checker 授權。出廠 `policy/default.json` 已把 **openrouter、opencode-go** 設 false（groq、claude-company 原本就不在出廠政策）。自訂政策請合併這兩個設定；若自行加入 groq／claude-company，也要設 false。**隱藏某管需同時改政策與 `checker.json` 的 `probe_enabled`**（只改政策：checker 仍會探測並可能清冷卻；只改 checker.json：仍不會列出），本批不處理不一致。
+- **usage 耗盡（#441，C-9）**：投影另讀 `lgwd` 已有的 usage 快取（只讀、不觸發取用量）：某管的 `session`／`weekly` 窗口 `remaining_percent ≤ 0` 且 `resets_at` 在未來（規則同 `exhausted_until`）→ 該列 `available=false`。**有效探測成功也一樣**為 false（`source`／`checked_at` 仍取快照），無有效快照時 `source="usage"`、`checked_at=null`。usage 讀不到、`status` 不是 `ok`、或該管沒有取用量實作（`not_applicable`）→ **不降級**（fail-open）；耗盡窗口過了 `resets_at` 自然回到原狀。快取由 list／resolve／`/v1/usage` 觸發，availability 自己不觸發；剛重啟或從沒查過用量時就沒有可用的耗盡資料。目前會列出且有取用量的是 ollama-cloud、claude-personal。
+- **cooldown_until**：非 Zen manual 列一律輸出未到期的整管／模型／snapshot 冷卻與 usage 耗盡 `resets_at` 的最大值（與 available 無關），沒有時省略；有效 Zen manual 不輸出。
+- **不輸出的管**：政策欄位 `availability_enabled`（預設 true）現在同時是此 API 的顯示資格；設 false 的管整筆不列，不改 resolve／list，也不影響 checker 授權。出廠 `policy/default.json` 仍把 **openrouter、opencode-go** 設 false（本人 12-07 裁定維持，兩管不進 availability；`/v1/subscriptions` 的行為不變）。自訂政策若加入 groq、claude-company，也要設 false。**隱藏某管需同時改政策與 `checker.json` 的 `probe_enabled`**（只改政策：checker 仍會探測並可能清冷卻；只改 checker.json：仍不會列出）。
 - **回滾**：舊版 daemon 會恢復 `not_checked`／`stale`／`disabled` 的舊語意（保留 DB、不遷移），因此回滾是行為回退，不是維持二元契約。`lgwctl availability` 只原樣印出 API 的 JSON（含 `source=cooldown`、null 與 `cooldown_until`），不會自行補特殊 reason。
 
-升級前應檢查現有政策的各訂閱只含 priority、privacy、agents、models、availability_enabled，未知欄位會使服務拒絕啟動。政策 dry-run 只驗證政策合法，不能證明輸出成員；升級後請以 `llmgwctl availability` 核對實際 items（含被隱藏的兩管是否消失）。
+升級前應檢查現有政策的各訂閱只含 priority、privacy、agents、models、availability_enabled，未知欄位會使服務拒絕啟動。政策 dry-run 只驗證政策合法，不能證明輸出成員；升級後請以 `llmgwctl availability` 核對實際 items（出廠政策 openrouter、opencode-go 仍不列；其他訂閱都應出現，usage 耗盡的列為 `source="usage"`）。
 
 ### availability socket 協定
 
@@ -1828,7 +1829,7 @@ sudo llmgwctl install --tag <tag>
 ### availability checker（背景檢查）
 
 - **systemd 單位**：`llmgateway-availability.service`（`Type=oneshot`、`User=llmgw-checker`、`SupplementaryGroups=llmgw-avail`、`ExecStart=/usr/bin/python3 -m lgwd.checker`）與 `llmgateway-availability.timer`（`OnBootSec=2min`、`OnUnitActiveSec=30min`）。開機 2 分鐘後執行第一輪，之後每 30 分鐘執行一次，並以單實例鎖防止重疊。
-- **設定檔（`/etc/llmgateway/checker.json`，`0640 root:llmgw-checker`）**：每輪重讀，只含開關、模型選擇與帳號環境檔路徑，**不含任何憑證值**。缺檔或 JSON 損壞時整輪 fail closed：不發送上游請求、不呼叫 socket、不提交 `not_checked`、不清冷卻，既有快照保留到過期後由讀取端依冷卻推算。`probe_enabled: false` 的管同樣不探測、不提交 `disabled`、不清冷卻；要停用探測且不再列出（例如已從出廠政策隱藏的 opencode-go），請**同時**把政策的 `availability_enabled` 設 false 並在此設 `probe_enabled: false`。出廠 `policy/default.json` 不含 `claude-company`（列了會收到 `unknown_subscription` 並跳過該管）：
+- **設定檔（`/etc/llmgateway/checker.json`，`0640 root:llmgw-checker`）**：每輪重讀，只含開關、模型選擇與帳號環境檔路徑，**不含任何憑證值**。缺檔或 JSON 損壞時整輪 fail closed：不發送上游請求、不呼叫 socket、不提交 `not_checked`、不清冷卻，既有快照保留到過期後由讀取端依冷卻推算。`probe_enabled: false` 的管同樣不探測、不提交 `disabled`、不清冷卻；它仍會出現在 `/v1/availability`（照冷卻／usage 推算），要**同時**不再列出才需把政策的 `availability_enabled` 設 false。出廠 `policy/default.json` 不含 `claude-company`（列了會收到 `unknown_subscription` 並跳過該管）：
 
   ```json
   {
