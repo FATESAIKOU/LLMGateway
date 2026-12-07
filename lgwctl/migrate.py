@@ -674,13 +674,15 @@ def _keys_env_valid(path: str) -> bool:
     低-7／低-6：語法合法但鍵名錯的檔（人工貼錯）、或同一個鍵出現兩次，舊服務的
     ``KeyStore._parse`` 都會拒收（重複鍵也是它的格式錯誤），正好打在「回舊版」
     這一步。鍵名白名單用 ``lgwd.keys.KEY_NAMES``（服務真正會載入的那一組）；
+    已移除訂閱的舊鍵名（``LEGACY_KEY_NAMES``）整行忽略，和新版 KeyStore 一致。
     載不到就當驗不過（不覆蓋舊的）。內容從驗過的 fd 讀（中-9）。
     """
     try:
-        from lgwd.keys import KEY_NAMES
+        from lgwd.keys import KEY_NAMES, LEGACY_KEY_NAMES
     except ImportError:
         return False
     allowed = set(KEY_NAMES.values())
+    legacy = set(LEGACY_KEY_NAMES)
     raw = _read_regular(path, MAX_KEYS_ENV_BYTES + 1)
     if not raw or len(raw) > MAX_KEYS_ENV_BYTES or b"\x00" in raw:
         return False
@@ -696,7 +698,11 @@ def _keys_env_valid(path: str) -> bool:
             continue
         name, sep, value = line.partition("=")
         name = name.strip()
-        if not sep or not _ENV_NAME_RE.match(name) or name not in allowed:
+        if not sep or not _ENV_NAME_RE.match(name):
+            return False
+        if name in legacy:              # #443：已移除訂閱的舊鍵名整行忽略
+            continue
+        if name not in allowed:
             return False
         if name in seen:                # 低-6：重複鍵舊 KeyStore 會拒收
             return False

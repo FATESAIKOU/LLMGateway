@@ -126,7 +126,6 @@ class HttpAuthzCase(unittest.TestCase):
             "# 測試用假 key（不是真憑證）\n"
             "CLAUDE_PERSONAL_OAUTH_TOKEN=fake-personal\n"
             "CLAUDE_COMPANY_OAUTH_TOKEN=fake-company\n"
-            "OPENROUTER_API_KEY=fake-openrouter\n"
             "OPENCODE_ZEN_API_KEY=fake-zen\n"
             "GROQ_API_KEY=fake-groq\n"
             "OLLAMA_API_KEY=fake-ollama\n",

@@ -179,7 +179,7 @@ class UsageAvailabilityCase(RegistryCase):
         assert self.row()["source"] == "usage"
 
     def test_hidden_subscriptions_are_not_affected_by_usage(self):
-        # 範圍修訂：openrouter／opencode-go 維持不列，即使有耗盡的用量資料。
+        # #443：已移除的兩管不在政策，即使有同 id 的用量資料也不會出現在 availability。
         fetcher = FakeFetcher(base=self.clock.now())
         self.fetcher = fetcher
         self.install_usage(self.windows(session=(0.0, 3600)), fetcher=fetcher)

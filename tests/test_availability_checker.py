@@ -15,7 +15,6 @@ import socket
 import tempfile
 import threading
 import unittest
-from dataclasses import replace
 
 import pytest
 
@@ -26,13 +25,6 @@ from lgwd.checker.client import SocketClient
 from lgwd.checker.runner import run_once
 from lgwd.clock import to_rfc3339
 from tests.test_registry import RegistryCase
-
-
-def _enable(case, *names):
-    """出廠政策隱藏 opencode-go（C-4）；驗證讀取語意時先打開。"""
-    for name in names:
-        case.policy.subscriptions[name] = replace(
-            case.policy.subscriptions[name], availability_enabled=True)
 
 
 def _fake_http(responses: dict[str, object]):
@@ -101,53 +93,18 @@ class AdapterUnitTests(unittest.TestCase):
         http_get, _ = _fake_http({adapters.OLLAMA_URL: (200, {}, insufficient)})
         self.assertEqual(adapters.check_ollama("k", http_get=http_get), adapters.AdapterResult(False, "parse", None))
 
-    def test_go_normal_missing_window_and_exhausted(self):
-        ok_body = json.dumps({
-            "usage": {
-                "rolling": {"status": "ok", "percent": 12, "resetsAt": "2026-12-05T13:00:00Z"},
-                "weekly": {"status": "ok", "percent": 30, "resetsAt": "2026-12-10T00:00:00Z"},
-                "monthly": {"status": "ok", "percent": 40, "resetsAt": "2027-01-01T00:00:00Z"},
-            }
-        }).encode()
-        http_get, _ = _fake_http({adapters.GO_URL: (200, {}, ok_body)})
-        self.assertEqual(adapters.check_go("k-go", http_get=http_get), adapters.AdapterResult(True, None, None))
-
-        partial_body = json.dumps({
-            "usage": {
-                "rolling": {"status": "ok", "percent": 12, "resetsAt": "2026-12-05T13:00:00Z"},
-            }
-        }).encode()
-        http_get, _ = _fake_http({adapters.GO_URL: (200, {}, partial_body)})
-        self.assertEqual(adapters.check_go("k-go", http_get=http_get), adapters.AdapterResult(True, None, None))
-
-        no_meters = json.dumps({"usage": {}}).encode()
-        http_get, _ = _fake_http({adapters.GO_URL: (200, {}, no_meters)})
-        self.assertEqual(adapters.check_go("k-go", http_get=http_get), adapters.AdapterResult(False, "parse", None))
-
-        exhausted = json.dumps({
-            "usage": {
-                "rolling": {"status": "rate-limited", "percent": 100, "resetsAt": "2026-12-05T13:00:00Z"},
-                "weekly": {"status": "ok", "percent": 10, "resetsAt": "2026-12-10T00:00:00Z"},
-            }
-        }).encode()
-        http_get, _ = _fake_http({adapters.GO_URL: (200, {}, exhausted)})
-        self.assertEqual(
-            adapters.check_go("k-go", http_get=http_get),
-            adapters.AdapterResult(False, "rate_limit", "2026-12-05T13:00:00Z"),
-        )
-
     def test_http_errors_redirect_timeout_auth_and_whitelist(self):
         for status, expected in ((401, "auth"), (403, "auth"), (429, "rate_limit"), (302, "upstream_error"), (502, "upstream_error")):
-            http_get, _ = _fake_http({adapters.GO_URL: (status, {"location": "https://evil.example/"}, b"")})
-            self.assertEqual(adapters.check_go("k", http_get=http_get), adapters.AdapterResult(False, expected, None))
+            http_get, _ = _fake_http({adapters.OLLAMA_URL: (status, {"location": "https://evil.example/"}, b"")})
+            self.assertEqual(adapters.check_ollama("k", http_get=http_get), adapters.AdapterResult(False, expected, None))
 
-        http_get, _ = _fake_http({adapters.GO_URL: TimeoutError("timed out")})
-        self.assertEqual(adapters.check_go("k", http_get=http_get), adapters.AdapterResult(False, "timeout", None))
+        http_get, _ = _fake_http({adapters.OLLAMA_URL: TimeoutError("timed out")})
+        self.assertEqual(adapters.check_ollama("k", http_get=http_get), adapters.AdapterResult(False, "timeout", None))
 
-        http_get, _ = _fake_http({adapters.GO_URL: OSError("network down")})
-        self.assertEqual(adapters.check_go("k", http_get=http_get), adapters.AdapterResult(False, "network", None))
+        http_get, _ = _fake_http({adapters.OLLAMA_URL: OSError("network down")})
+        self.assertEqual(adapters.check_ollama("k", http_get=http_get), adapters.AdapterResult(False, "network", None))
 
-        self.assertEqual(adapters.check_go(None), adapters.AdapterResult(False, "auth", None))
+        self.assertEqual(adapters.check_ollama(None), adapters.AdapterResult(False, "auth", None))
 
         for bad_url in (
             "https://evil.example/api/balance",
@@ -157,53 +114,6 @@ class AdapterUnitTests(unittest.TestCase):
         ):
             with self.assertRaises(adapters.DisallowedHostError):
                 adapters.default_http_get(bad_url, {}, 1.0)
-
-    def test_go_percent_is_used_and_nan_inf_rejected(self):
-        # percent=100 with status="ok" must still be rate_limit (percent means used, not remaining)
-        used_100 = json.dumps({
-            "usage": {
-                "rolling": {"status": "ok", "percent": 100, "resetsAt": "2026-12-05T13:00:00Z"},
-            }
-        }).encode()
-        http_get, _ = _fake_http({adapters.GO_URL: (200, {}, used_100)})
-        self.assertEqual(
-            adapters.check_go("k-go", http_get=http_get),
-            adapters.AdapterResult(False, "rate_limit", "2026-12-05T13:00:00Z"),
-        )
-
-        # percent=0 and percent=99 with status="ok" must be available
-        for pct in (0, 99):
-            body = json.dumps({
-                "usage": {
-                    "rolling": {"status": "ok", "percent": pct, "resetsAt": "2026-12-05T13:00:00Z"},
-                }
-            }).encode()
-            http_get, _ = _fake_http({adapters.GO_URL: (200, {}, body)})
-            self.assertEqual(adapters.check_go("k-go", http_get=http_get), adapters.AdapterResult(True, None, None))
-
-        # Single meter at 100 while others are ok -> rate_limit
-        one_full = json.dumps({
-            "usage": {
-                "rolling": {"status": "ok", "percent": 10, "resetsAt": "2026-12-05T13:00:00Z"},
-                "weekly": {"status": "ok", "percent": 100, "resetsAt": "2026-12-10T00:00:00Z"},
-                "monthly": {"status": "ok", "percent": 20, "resetsAt": "2027-01-01T00:00:00Z"},
-            }
-        }).encode()
-        http_get, _ = _fake_http({adapters.GO_URL: (200, {}, one_full)})
-        self.assertEqual(
-            adapters.check_go("k-go", http_get=http_get),
-            adapters.AdapterResult(False, "rate_limit", "2026-12-10T00:00:00Z"),
-        )
-
-        # NaN / Infinity must be rejected as parse, never treated as available or rate_limit
-        for bad_num in ("NaN", "Infinity", "-Infinity"):
-            ollama_bad = f'{{"included":{{"balance_usd":{bad_num}}}}}'.encode()
-            http_get, _ = _fake_http({adapters.OLLAMA_URL: (200, {}, ollama_bad)})
-            self.assertEqual(adapters.check_ollama("k", http_get=http_get), adapters.AdapterResult(False, "parse", None))
-
-            go_bad = f'{{"usage":{{"rolling":{{"status":"ok","percent":{bad_num}}}}}}}'.encode()
-            http_get, _ = _fake_http({adapters.GO_URL: (200, {}, go_bad)})
-            self.assertEqual(adapters.check_go("k", http_get=http_get), adapters.AdapterResult(False, "parse", None))
 
     def test_default_http_get_no_redirect_max_body_and_newline_key(self):
         seen_paths: list[str] = []
@@ -326,7 +236,6 @@ class AdapterUnitTests(unittest.TestCase):
 class CheckerIntegrationTests(RegistryCase):
     def setUp(self):
         super().setUp()
-        _enable(self, "opencode-go")
         self.tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmpdir.cleanup)
         self.sock_path = os.path.join(self.tmpdir.name, "avail.sock")
@@ -359,15 +268,13 @@ class CheckerIntegrationTests(RegistryCase):
         self._write_cfg({
             "subscriptions": {
                 "ollama-cloud": {"probe_enabled": True},
-                "opencode-go": {"probe_enabled": True},
                 "claude-company": {"probe_enabled": False},  # unknown_subscription -> skipped
             }
         })
         http_get, calls = _fake_http({
             adapters.OLLAMA_URL: (200, {}, json.dumps({"included": {"balance_usd": 10}}).encode()),
-            adapters.GO_URL: (200, {}, json.dumps({"usage": {"rolling": {"status": "ok", "percent": 5}}}).encode()),
         })
-        env = {"OLLAMA_API_KEY": "ol-secret", "OPENCODE_ZEN_API_KEY": "go-secret"}
+        env = {"OLLAMA_API_KEY": "ol-secret"}
         rc = run_once(
             config_path=self.cfg_path,
             socket_path=self.sock_path,
@@ -376,29 +283,25 @@ class CheckerIntegrationTests(RegistryCase):
             http_get=http_get,
         )
         self.assertEqual(rc, 0)
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 1)
         items = self._items()
         self.assertTrue(items["ollama-cloud"]["available"])
         self.assertEqual(items["ollama-cloud"]["checked_at"], to_rfc3339(self.clock.now()))
-        self.assertTrue(items["opencode-go"]["available"])
 
-        # Register cooldown on opencode-go, then disable probe_enabled. C-5：停用不提交、
+        # Register cooldown, then disable probe_enabled. C-5：停用不提交、
         # 不呼叫 socket、不清冷卻；既有快照保留，讀取端依 C-3／C-2 投影。
-        first_checked_at = items["opencode-go"]["checked_at"]
-        self.service.register_cooldown("opencode-go", {"until": to_rfc3339(self.clock.now() + dt.timedelta(seconds=300))})
+        first_checked_at = items["ollama-cloud"]["checked_at"]
+        self.service.register_cooldown("ollama-cloud", {"until": to_rfc3339(self.clock.now() + dt.timedelta(seconds=300))})
         with self.service._store.txn() as cur:
             audit_before = cur.execute("SELECT COUNT(*) FROM audit").fetchone()[0]
 
         self._write_cfg({
             "subscriptions": {
-                "ollama-cloud": {"probe_enabled": True},
-                "opencode-go": {"probe_enabled": False},
+                "ollama-cloud": {"probe_enabled": False},
             }
         })
         self.clock.advance(minutes=1)
-        http_get2, calls2 = _fake_http({
-            adapters.OLLAMA_URL: (200, {}, json.dumps({"included": {"balance_usd": 10}}).encode()),
-        })
+        http_get2, calls2 = _fake_http({})
         change_calls = []
 
         class RecordingClient:
@@ -421,22 +324,22 @@ class CheckerIntegrationTests(RegistryCase):
             http_get=http_get2,
             client=RecordingClient(SocketClient(self.sock_path)),
         )
-        self.assertEqual(len(calls2), 1)
-        self.assertEqual([call for call in change_calls if call[1] == "opencode-go"], [])
+        self.assertEqual(len(calls2), 0)
+        self.assertEqual([call for call in change_calls if call[1] == "ollama-cloud"], [])
         items2 = self._items()
         # 快照仍有效（C-1）；整管冷卻未到期 → C-3 投影 false、無 reason。
-        self.assertFalse(items2["opencode-go"]["available"])
-        self.assertNotIn("reason", items2["opencode-go"])
-        self.assertEqual(items2["opencode-go"]["checked_at"], first_checked_at)
-        self.assertEqual(items2["opencode-go"]["source"], "api")
-        self.assertIsNotNone(items2["opencode-go"]["cooldown_until"])
+        self.assertFalse(items2["ollama-cloud"]["available"])
+        self.assertNotIn("reason", items2["ollama-cloud"])
+        self.assertEqual(items2["ollama-cloud"]["checked_at"], first_checked_at)
+        self.assertEqual(items2["ollama-cloud"]["source"], "api")
+        self.assertIsNotNone(items2["ollama-cloud"]["cooldown_until"])
         with self.service._store.txn() as cur:
             audit_after = cur.execute("SELECT COUNT(*) FROM audit").fetchone()[0]
         self.assertEqual(audit_after, audit_before)
 
         # 快照過期、整管冷卻也到期 → 投影（無冷卻為 true；checked_at=null、source=cooldown）。
         self.clock.advance(seconds=4000)
-        stale = self._items()["opencode-go"]
+        stale = self._items()["ollama-cloud"]
         self.assertTrue(stale["available"])
         self.assertIsNone(stale["checked_at"])
         self.assertEqual(stale["source"], "cooldown")
@@ -525,18 +428,16 @@ class CheckerIntegrationTests(RegistryCase):
         self.assertEqual(items["ollama-cloud"]["checked_at"],
                          to_rfc3339(self.clock.now()))
         self.assertTrue(items["ollama-cloud"]["available"])
-        # opencode-go 無快照 → 樂觀投影，不是 not_checked。
-        self.assertTrue(items["opencode-go"]["available"])
-        self.assertIsNone(items["opencode-go"]["checked_at"])
-        self.assertEqual(items["opencode-go"]["source"], "cooldown")
-        self.assertNotIn("reason", items["opencode-go"])
+        # opencode-zen 無快照 → 樂觀投影，不是 not_checked。
+        self.assertTrue(items["opencode-zen"]["available"])
         self.assertIsNone(items["opencode-zen"]["checked_at"])
+        self.assertEqual(items["opencode-zen"]["source"], "cooldown")
+        self.assertNotIn("reason", items["opencode-zen"])
 
     def test_trickle_timeout_does_not_starve_other_subscriptions(self):
         self._write_cfg({
             "subscriptions": {
                 "ollama-cloud": {"probe_enabled": True},
-                "opencode-go": {"probe_enabled": True},
             }
         })
         now = [0.0]
@@ -570,28 +471,25 @@ class CheckerIntegrationTests(RegistryCase):
                 return None
 
         def mixed_http_get(url: str, headers: dict[str, str], timeout: float):
-            if url == adapters.OLLAMA_URL:
-                return adapters.default_http_get(
-                    url,
-                    headers,
-                    timeout,
-                    clock=lambda: now[0],
-                    connection_factory=TrickleConn,
-                )
-            return (200, {}, json.dumps({"usage": {"rolling": {"status": "ok", "percent": 5}}}).encode())
+            return adapters.default_http_get(
+                url,
+                headers,
+                timeout,
+                clock=lambda: now[0],
+                connection_factory=TrickleConn,
+            )
 
         rc = run_once(
             config_path=self.cfg_path,
             socket_path=self.sock_path,
             lock_path=self.lock_path,
-            env={"OLLAMA_API_KEY": "k1", "OPENCODE_ZEN_API_KEY": "k2"},
+            env={"OLLAMA_API_KEY": "k1"},
             http_get=mixed_http_get,
         )
         self.assertEqual(rc, 0)
         items = self._items()
         self.assertFalse(items["ollama-cloud"]["available"])
         self.assertEqual(items["ollama-cloud"]["reason"], "timeout")
-        self.assertTrue(items["opencode-go"]["available"])
 
     def test_lock_file_rejects_symlink(self):
         if not hasattr(os, "O_NOFOLLOW"):
@@ -635,24 +533,23 @@ class CheckerIntegrationTests(RegistryCase):
         self._write_cfg({
             "subscriptions": {
                 "ollama-cloud": {"probe_enabled": True},
-                "opencode-go": {"probe_enabled": True},
+                "opencode-go": {"probe_enabled": True},  # 已移除的管：忽略、不呼叫
             }
         })
         http_get, _ = _fake_http({
             adapters.OLLAMA_URL: RuntimeError("unexpected boom"),
-            adapters.GO_URL: (200, {}, json.dumps({"usage": {"rolling": {"status": "ok", "percent": 1}}}).encode()),
         })
         rc = run_once(
             config_path=self.cfg_path,
             socket_path=self.sock_path,
             lock_path=self.lock_path,
-            env={"OLLAMA_API_KEY": "k1", "OPENCODE_ZEN_API_KEY": "k2"},
+            env={"OLLAMA_API_KEY": "k1"},
             http_get=http_get,
         )
         self.assertEqual(rc, 0)
         items = self._items()
         self.assertIsNone(items["ollama-cloud"]["checked_at"])
-        self.assertTrue(items["opencode-go"]["available"])
+        self.assertNotIn("opencode-go", items)
 
 
 def test_socket_reset_retries_and_succeeds(tmp_path):
@@ -686,7 +583,6 @@ def test_socket_reset_retries_and_succeeds(tmp_path):
 
 def test_credential_and_upstream_canary_never_leaks(tmp_path, caplog, capsys):
     ollama_key_canary = "CANARY_OLLAMA_KEY_9981"
-    go_key_canary = "CANARY_GO_KEY_7734"
     body_canary = "CANARY_UPSTREAM_BODY_4412"
     exc_canary = "CANARY_ADAPTER_EXC_5523"
     cfg_path = str(tmp_path / "checker.json")
@@ -697,7 +593,6 @@ def test_credential_and_upstream_canary_never_leaks(tmp_path, caplog, capsys):
             {
                 "subscriptions": {
                     "ollama-cloud": {"probe_enabled": True},
-                    "opencode-go": {"probe_enabled": True},
                 }
             },
             fh,
@@ -712,17 +607,15 @@ def test_credential_and_upstream_canary_never_leaks(tmp_path, caplog, capsys):
         grp.getgrgid(os.getgid()).gr_name,
     )
     try:
-        # Round 1: 500 on ollama-cloud, 401 on opencode-go
+        # Round 1: 500 on ollama-cloud
         http_get_err, _ = _fake_http({
             adapters.OLLAMA_URL: (500, {"x-debug": body_canary}, body_canary.encode()),
-            adapters.GO_URL: (401, {"www-authenticate": body_canary}, body_canary.encode()),
         })
         # Round 2: adapter raises exception containing canary strings
         http_get_exc, _ = _fake_http({
             adapters.OLLAMA_URL: RuntimeError(f"{exc_canary} {ollama_key_canary} {body_canary}"),
-            adapters.GO_URL: ValueError(f"{exc_canary} {go_key_canary}"),
         })
-        env = {"OLLAMA_API_KEY": ollama_key_canary, "OPENCODE_ZEN_API_KEY": go_key_canary}
+        env = {"OLLAMA_API_KEY": ollama_key_canary}
         with caplog.at_level(logging.DEBUG):
             run_once(
                 config_path=cfg_path,
@@ -746,7 +639,6 @@ def test_credential_and_upstream_canary_never_leaks(tmp_path, caplog, capsys):
             audit_rows = json.dumps([dict(r) for r in cur.execute("SELECT * FROM audit").fetchall()])
         for surface in (caplog.text, captured.out, captured.err, avail_json, snap_rows, stat_rows, audit_rows):
             assert ollama_key_canary not in surface
-            assert go_key_canary not in surface
             assert body_canary not in surface
             assert exc_canary not in surface
     finally:
@@ -757,155 +649,12 @@ def test_credential_and_upstream_canary_never_leaks(tmp_path, caplog, capsys):
         case.doCleanups()
 
 
-def test_auth_diagnostics_are_fixed_tokens_only():
-    cases = [
-        ((401, {}, b'{"error":{"type":"AuthenticationError"}}'), 401, None),
-        (
-            (403, {}, b'{"type":"error","error":{"type":"EntitlementError","message":"OpenCode Go subscription required."}}'),
-            403,
-            "EntitlementError",
-        ),
-        ((403, {}, b'{"error":{"type":"PermissionError"}}'), 403, "PermissionError"),
-        ((403, {}, b'{"error":{"type":"SomethingElse"}}'), 403, "other"),
-        ((403, {}, b"<html>forbidden</html>"), 403, "none"),
-        ((403, {}, b"[" * 100000), 403, "none"),
-    ]
-    for response, status, error_type in cases:
-        http_get, _ = _fake_http({adapters.GO_URL: response})
-        res = adapters.check_go("k-go", http_get=http_get)
-        assert res.available is False
-        assert res.reason == "auth"
-        assert res.cooldown_until is None
-        assert res.http_status == status
-        assert res.error_type == error_type
-
-
-def _go_only_round(tmp_path, caplog, name, go_response, env):
-    round_dir = tmp_path / name
-    round_dir.mkdir()
-    cfg_path = str(round_dir / "checker.json")
-    sock_path = str(round_dir / "avail.sock")
-    lock_path = str(round_dir / "checker.lock")
-    with open(cfg_path, "w", encoding="utf-8") as fh:
-        json.dump({"subscriptions": {"opencode-go": {"probe_enabled": True}}}, fh)
-    case = RegistryCase(methodName="runTest")
-    case.setUp()
-    _enable(case, "opencode-go")
-    server, thread = start(
-        case.service,
-        sock_path,
-        os.geteuid(),
-        grp.getgrgid(os.getgid()).gr_name,
-    )
-    try:
-        http_get, _ = _fake_http({adapters.GO_URL: go_response})
-        with caplog.at_level(logging.INFO):
-            run_once(
-                config_path=cfg_path,
-                socket_path=sock_path,
-                lock_path=lock_path,
-                env=env,
-                http_get=http_get,
-            )
-        item = {i["id"]: i for i in case.service.availability()["items"]}["opencode-go"]
-        return item, caplog.text
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join(2)
-        case.tearDown()
-        case.doCleanups()
-
-
-def test_journal_line_carries_http_status_and_error_type(tmp_path, caplog):
-    env = {"OPENCODE_ZEN_API_KEY": "k-go"}
-    item, log = _go_only_round(tmp_path, caplog, "r401", (401, {}, b"{}"), env)
-    assert item["reason"] == "auth"
-    assert "checker_committed subscription=opencode-go available=false reason=auth http_status=401\n" in log
-
-    caplog.clear()
-    item, log = _go_only_round(
-        tmp_path,
-        caplog,
-        "r403ent",
-        (403, {}, b'{"type":"error","error":{"type":"EntitlementError","message":"x"}}'),
-        env,
-    )
-    assert item["reason"] == "auth"
-    assert "reason=auth http_status=403 error_type=EntitlementError\n" in log
-
-    caplog.clear()
-    item, log = _go_only_round(tmp_path, caplog, "r403other", (403, {}, b'{"error":{"type":"Nope"}}'), env)
-    assert "reason=auth http_status=403 error_type=other\n" in log
-
-    caplog.clear()
-    item, log = _go_only_round(tmp_path, caplog, "r403html", (403, {}, b"<html>"), env)
-    assert "reason=auth http_status=403 error_type=none\n" in log
-
-
-def test_403_message_and_type_canary_never_reach_surfaces(tmp_path, caplog, capsys):
-    msg_canary = "CANARY_403_MSG_3319"
-    key_canary = "CANARY_GO_KEY_3320"
-    type_canary = "CANARY_TYPE_3321"
-    msg_body = json.dumps({
-        "type": "error",
-        "error": {"type": "EntitlementError", "message": f"{msg_canary} {key_canary}"},
-    }).encode()
-    type_body = json.dumps({"error": {"type": f"{type_canary} {key_canary}"}}).encode()
-    env = {"OPENCODE_ZEN_API_KEY": key_canary}
-    for name, body in (("msg", msg_body), ("type", type_body)):
-        round_dir = tmp_path / name
-        round_dir.mkdir()
-        cfg_path = str(round_dir / "checker.json")
-        sock_path = str(round_dir / "avail.sock")
-        lock_path = str(round_dir / "checker.lock")
-        with open(cfg_path, "w", encoding="utf-8") as fh:
-            json.dump({"subscriptions": {"opencode-go": {"probe_enabled": True}}}, fh)
-        case = RegistryCase(methodName="runTest")
-        case.setUp()
-        server, thread = start(
-            case.service,
-            sock_path,
-            os.geteuid(),
-            grp.getgrgid(os.getgid()).gr_name,
-        )
-        try:
-            http_get, _ = _fake_http({adapters.GO_URL: (403, {"x-debug": msg_canary}, body)})
-            with caplog.at_level(logging.DEBUG):
-                run_once(
-                    config_path=cfg_path,
-                    socket_path=sock_path,
-                    lock_path=lock_path,
-                    env=env,
-                    http_get=http_get,
-                )
-            captured = capsys.readouterr()
-            avail_json = json.dumps(case.service.availability())
-            with case.service._store.txn() as cur:
-                snap_rows = json.dumps([dict(r) for r in cur.execute("SELECT * FROM availability_snapshots").fetchall()])
-                stat_rows = json.dumps([dict(r) for r in cur.execute("SELECT * FROM availability_probe_stats").fetchall()])
-                audit_rows = json.dumps([dict(r) for r in cur.execute("SELECT * FROM audit").fetchall()])
-            assert "http_status=403" in caplog.text
-            for surface in (caplog.text, captured.out, captured.err, avail_json, snap_rows, stat_rows, audit_rows):
-                assert msg_canary not in surface
-                assert key_canary not in surface
-                assert type_canary not in surface
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(2)
-            case.tearDown()
-            case.doCleanups()
-        caplog.clear()
-
-
 def test_cli_entrypoint_missing_config(tmp_path):
     sock_path = str(tmp_path / "avail.sock")
     lock_path = str(tmp_path / "checker.lock")
     cfg_path = str(tmp_path / "missing.json")
     case = RegistryCase(methodName="runTest")
     case.setUp()
-    _enable(case, "opencode-go")
     server, thread = start(
         case.service,
         sock_path,
@@ -917,7 +666,7 @@ def test_cli_entrypoint_missing_config(tmp_path):
         assert rc == 0
         items = {item["id"]: item for item in case.service.availability()["items"]}
         # 缺檔不再提交 not_checked：沒有快照的管是樂觀投影（C-2c），也不寫任何列。
-        for sub in ("ollama-cloud", "opencode-go"):
+        for sub in ("ollama-cloud", "opencode-zen"):
             assert items[sub]["available"] is True
             assert items[sub]["checked_at"] is None
             assert items[sub]["source"] == "cooldown"

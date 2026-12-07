@@ -438,7 +438,7 @@ git add keys.env.enc && git commit -m 'update keys' && git push
 
 list 的每一筆多 `usage` 與 `available_again_at`，resolve 的 `meta` 多同形狀的 `usage`。`usage` 是附加資訊：取用量壞了、卡住，list／resolve 照常回應，該筆只是 `unknown`。
 
-- **來源**：Ollama Cloud 取官方 `GET /api/balance`（用 vault 的 key，只在 lgwd 行程內；`source` 為 `ollama-api-balance`）；Claude 訂閱執行原版 Claude Code 讀 statusline 的 `rate_limits`（`claude-statusline`）；OpenRouter 用部署的 key 取額度（`openrouter-api-key`，預設開啟）。OpenCode Zen、OpenCode Go、Antigravity、ChatGPT 個人（`chatgpt-personal`）沒有取用量實作，為 `not_applicable`，`source` 為 null。
+- **來源**：Ollama Cloud 取官方 `GET /api/balance`（用 vault 的 key，只在 lgwd 行程內；`source` 為 `ollama-api-balance`）；Claude 訂閱執行原版 Claude Code 讀 statusline 的 `rate_limits`（`claude-statusline`）。OpenCode Zen、Antigravity、ChatGPT 個人（`chatgpt-personal`）沒有取用量實作，為 `not_applicable`，`source` 為 null。
 - **`reason`**（`status` 為 `unknown` 時必有；`not_applicable` 時必有 `no_quota_api` 或 `unavailable`；`ok` 時為 null，但 `stale: true` 的 `ok` 沿用最近一次失敗的碼）：
 
   | `reason` | 意思 |
@@ -454,7 +454,7 @@ list 的每一筆多 `usage` 與 `available_again_at`，resolve 的 `meta` 多�
   | `stale_expired` | 最後一次成功超過 6 小時 |
   | `internal` | 取用量路徑內部例外（只記型別名） |
   | `no_quota_api` | `not_applicable`：研究文件或官方文件明載上游沒有額度資訊來源。出廠政策目前沒有訂閱符合，碼保留給日後有實證者 |
-  | `unavailable` | `not_applicable`：上游有額度資訊，但 Gateway 取不到（例如只在帳戶 session 或呼叫方本機登入的介面上）。出廠的 `opencode-zen`、`opencode-go`、`antigravity-gemini`、`antigravity-claude-oss`、`chatgpt-personal` 都是這一類 |
+  | `unavailable` | `not_applicable`：上游有額度資訊，但 Gateway 取不到（例如只在帳戶 session 或呼叫方本機登入的介面上）。出廠的 `opencode-zen`、`antigravity-gemini`、`antigravity-claude-oss`、`chatgpt-personal` 都是這一類 |
 
   **注意**：`not_applicable` 的 `reason` 由舊版的 `null` 變為上表兩個碼之一；讀取方若以「`reason` 為 null」判斷，要改。
 
@@ -469,9 +469,9 @@ list 的每一筆多 `usage` 與 `available_again_at`，resolve 的 `meta` 多�
   ```
 
   只認 `enabled`（布林）與 `ttl_seconds`（正整數），其他鍵一律拒收。**程式**在政策沒有設定時預設關閉（`enabled: false`）；**出廠政策檔**（`policy/default.json`）自 #60 階段 C 起開啟 Claude（經本人授權）；部署前需完成 10.1／10.2 與 C1（階段 C 的前置，即以服務帳號裝原版 Claude Code、trust 固定目錄、服務的 PATH 與 `LGW_USAGE_CLAUDE_CWD` 或 `--usage-claude-cwd`，見 `openspec/changes/archive/2026-10-26-usage-in-responses/tasks.md` 第 10 節），未完成時 `usage` 會是 `unknown`／`upstream_error`。
-- **`available_again_at`**：`cooldown.until`（未來）與「用完（`remaining_percent` ≤ 0）的窗口之 `resets_at`」中最晚者。**`available` 是粗提示**（只看部署與整管冷卻），不因用量為 0 而變 false，選把規則也不變；**權威的可用性看 `GET /v1/availability`**（已納入 usage 耗盡，見附錄「可用性快照」；openrouter、opencode-go 不在該端點，兩者的 `available` 只有粗提示可用）。
+- **`available_again_at`**：`cooldown.until`（未來）與「用完（`remaining_percent` ≤ 0）的窗口之 `resets_at`」中最晚者。**`available` 是粗提示**（只看部署與整管冷卻），不因用量為 0 而變 false，選把規則也不變；**權威的可用性看 `GET /v1/availability`**（已納入 usage 耗盡，見附錄「可用性快照」）。
 - **`GET /v1/usage`（用量一覽）**：唯讀，只接受 GET（`POST`、`PUT`、`DELETE`、`PATCH` 回 404；其他未實作的方法如 `HEAD`、`OPTIONS` 由 Python 標準函式庫回 501）；回 `{"schema": 1, "subscriptions": [...]}`，順序與 list 相同（依 `priority`）。每筆恰十二鍵：`id`、`kind`，加上 list 的 `usage` 八個共用欄位（`status`、`source`、`fetched_at`、`stale`、`reason`、`note`、`session`、`weekly`，同一快取狀態下與 list 逐值相等），再加 `weekly_used_usd`、`weekly_used_usd_fetched_at`。沒有 `pipes`。存取控制與 list 相同：`off` 時沒有應用層認證，只靠 SSH 與本機綁定；`warn`／`enforce` 見第 8 節。用途是週報或 AI 取一覽，不必抓整份 list。
-- **`weekly_used_usd`／`weekly_used_usd_fetched_at`**：只有 OpenRouter 可以是非 null。`weekly_used_usd` 是上游 `usage_weekly` 的原值，單位 USD，不換算、不取整，不是餘額或配額。`weekly_used_usd_fetched_at` 是該金額的取得時刻（RFC 3339 UTC），與窗口的 `fetched_at` 各自獨立；金額可能在窗口失敗時仍有值，應以金額自己的時間判讀。`0` 是真的 0，表示上游回報本週用量為 0；`null` 是拿不到，**不是金額**，不得當 0 用。拿不到的原因包括：欄位缺、值無效、上游失敗、未取過、停用或未部署、超過 6 小時、跨 UTC 週一 00:00 之後（金額屬上一週）、取用量內部例外。兩鍵同時為 null。其他訂閱、list、resolve、pipes、note 仍不含金額。
+- **`weekly_used_usd`／`weekly_used_usd_fetched_at`**：兩鍵保留給對外介面相容，**恆為 null**（#443 移除 OpenRouter 後已沒有金額來源）。消費端不得把 null 當 0 用；其他訂閱、list、resolve、pipes、note 都不含金額。
 - **讀法（消費者）**：查詢不等背景請求，第一次可能是 null。先呼叫一次 `GET /v1/usage` 觸發取值；間隔 ≥ 6 秒（上游逾時為 5 秒）再讀；仍為 null 再間隔 ≥ 6 秒讀第二次；第二次也是 null 就記「金額未取得」（附窗口的 `status` 與 `reason`），不以 0 代替，也不再等待。
 - **相容**：兩鍵是新增欄位，舊消費端忽略即可。但嚴格檢查舊的十鍵一覽的外部讀者會壞；週報讀取端尚未實作，部署前須確認它容忍未知鍵。
 - 退版（`install.sh --tag` 回前一版）安全：欄位是新增的，舊消費端忽略即可。
@@ -481,9 +481,7 @@ list 的每一筆多 `usage` 與 `available_again_at`，resolve 的 `meta` 多�
 `policy/default.json` 裡每個 subscription 的 `models.allow` 是一組 **fnmatch 樣式**（`*`、`?`、`[...]`）。比對用的是 `fnmatch.fnmatchcase`：載入政策時，`models.default` 的涵蓋檢查在 `lgwd/policy.py` 約第 98 行的 inline fnmatch；resolve 時 model 是否被 allow 涵蓋的比對在 `lgwd/registry.py` 的 `_covered`。有三件事要特別注意：
 
 - **fnmatch 的 `*` 會匹配任何字元，包含 `/`**。所以 `*-free` 這種樣式不只匹配 `beam-free`，也會匹配 `opencode/anything-free` 之類帶斜線的 id。
-- **2026-10-27 #95 起 opencode-go 只允許 beam-free（iceman-contributor-free 以授權訓練 prompt 換免費，不進輪替）；opencode-zen 的 `*-free` 不變**：出廠政策檔裡，`opencode-zen` 的 `models.allow` 仍是 `["*-free","big-pickle"]`，`opencode-go` 改為 `["beam-free"]`。Go 不再自動放行上游新增的 `*-free` 模型；zen 維持原有萬用字元行為。
-- **2026-11-01 #149 起 opencode-go 再加上 big-pickle（明列）**：`opencode-go` 的 `models.allow` 改為 `["beam-free","big-pickle"]`，default 維持 `beam-free`；iceman-contributor-free 仍不涵蓋。
-- **想讓兩把分開控制，就得寫死清單**：把 `*-free` 換成每把各自的一份明列清單，例如 zen 的 `models.allow` 用 `["mimo-v2.6-flash-free", "glm-5.3-flash-free", "big-pickle"]`、go 的用 `["beam-free","big-pickle"]`，兩把才不會互相牽動。allow 是每把各自判斷，同一個 id 放在兩份清單裡，代表兩把都可以用它；要分開控制的是「萬用字元會把上游新增的模型一起放進來」這件事。改完 `models.allow` 之後，`models.default` 必須仍被涵蓋（見上方載入時驗證）。政策檔是 JSON，不能加註解，所以這個副作用與「要分開控制就寫死清單」的做法記在這裡。
+- **zen 用萬用字元**：`opencode-zen` 的 `models.allow` 是 `["*-free","big-pickle"]`，會把上游新增的免費模型一起放進來。要改成固定清單就寫死每個 id，`models.default` 必須仍被涵蓋（見下方載入時驗證）。政策檔是 JSON，不能加註解，所以這個副作用與「要分開控制就寫死清單」的做法記在這裡。
 
 `models.default`（非 null）載入時必須被同一筆的 `models.allow` 樣式涵蓋，否則 lgwd 不啟動（fail-closed）。
 
@@ -1815,17 +1813,17 @@ sudo llmgwctl install --tag <tag>
 
 `availability` 是獨立授權 op；管理 principal 需具備此權限才能在 enforce 模式使用 `llmgwctl availability`。
 
-可用性快照（#419 批 1 起為二元投影；#441 起納入 usage 耗盡）：`llmgwctl availability` 以管理 principal 查詢，回 schema 1 與依政策 priority 排序的 items；每項含 id、布林 `available`、`checked_at`（無有效快照時為 null）與 `source`，失敗才附白名單 reason（auth、network、timeout、parse、rate_limit、upstream_error、unknown），未知原因一律映射 unknown。`not_checked`、`stale`、`disabled` 不再作為 reason 輸出，也不再有所謂「未檢查」狀態。這是**權威的可用性**；`/v1/subscriptions` 的 `available` 只是「已部署＋無整管冷卻」的粗提示（不看用量），兩者不一致時以這裡為準。沒列出的管（出廠的 openrouter、opencode-go）在 `/v1/subscriptions` 只剩粗提示，`available_again_at` 仍會反映耗盡窗口：
+可用性快照（#419 批 1 起為二元投影；#441 起納入 usage 耗盡）：`llmgwctl availability` 以管理 principal 查詢，回 schema 1 與依政策 priority 排序的 items；每項含 id、布林 `available`、`checked_at`（無有效快照時為 null）與 `source`，失敗才附白名單 reason（auth、network、timeout、parse、rate_limit、upstream_error、unknown），未知原因一律映射 unknown。`not_checked`、`stale`、`disabled` 不再作為 reason 輸出，也不再有所謂「未檢查」狀態。這是**權威的可用性**；`/v1/subscriptions` 的 `available` 只是「已部署＋無整管冷卻」的粗提示（不看用量），兩者不一致時以這裡為準。
 
 - **有效快照**：非 manual 列的 `checked_at` 在閉區間 `[now-3600s, now+60s]` 才算有效，輸出原 available／checked_at／source；Zen manual 不因時間失效。有效非 manual true 若同時有未到期的整管冷卻，投影為 false、無 reason（C-3；模型級冷卻不觸發），因此呼叫方仍須保留實際請求失敗後的降級與冷卻。
 - **過期真實失敗 false**：保持 false，直到「快照 until 或整管冷卻」到期；列上沒有 until 的失敗（auth、network 等）以 `checked_at + 24 小時`（常數 `STALE_FALSE_MAX_AGE`）為上限，之後才轉推算。
 - **其餘（無列、時間無效、過期 true、舊的特殊列）**：忽略原 checked_at／source／reason，改依未到期的整管與 snapshot 冷卻推算；有任一未到期冷卻為 false，否則 true。`checked_at=null`、`source="cooldown"`，沒有 reason。**`source=cooldown` 的 true 不是已驗證**，只表示當下沒有已知冷卻。
 - **usage 耗盡（#441，C-9）**：投影另讀 `lgwd` 已有的 usage 快取（只讀、不觸發取用量）：某管的 `session`／`weekly` 窗口 `remaining_percent ≤ 0` 且 `resets_at` 在未來（規則同 `exhausted_until`）→ 該列 `available=false`。**有效探測成功也一樣**為 false（`source`／`checked_at` 仍取快照），無有效快照時 `source="usage"`、`checked_at=null`。usage 讀不到、`status` 不是 `ok`、或該管沒有取用量實作（`not_applicable`）→ **不降級**（fail-open）；耗盡窗口過了 `resets_at` 自然回到原狀。快取由 list／resolve／`/v1/usage` 觸發，availability 自己不觸發；剛重啟或從沒查過用量時就沒有可用的耗盡資料。目前會列出且有取用量的是 ollama-cloud、claude-personal。
 - **cooldown_until**：非 Zen manual 列一律輸出未到期的整管／模型／snapshot 冷卻與 usage 耗盡 `resets_at` 的最大值（與 available 無關），沒有時省略；有效 Zen manual 不輸出。
-- **不輸出的管**：政策欄位 `availability_enabled`（預設 true）現在同時是此 API 的顯示資格；設 false 的管整筆不列，不改 resolve／list，也不影響 checker 授權。出廠 `policy/default.json` 仍把 **openrouter、opencode-go** 設 false（本人 12-07 裁定維持，兩管不進 availability；`/v1/subscriptions` 的行為不變）。自訂政策若加入 groq、claude-company，也要設 false。**隱藏某管需同時改政策與 `checker.json` 的 `probe_enabled`**（只改政策：checker 仍會探測並可能清冷卻；只改 checker.json：仍不會列出）。
+- **不輸出的管**：政策欄位 `availability_enabled`（預設 true）現在同時是此 API 的顯示資格；設 false 的管整筆不列，不改 resolve／list，也不影響 checker 授權。出廠 `policy/default.json` 的訂閱全部開啟（#443 移除 opencode-go、openrouter 之後，兩者不再存在）。自訂政策若加入 groq、claude-company，也要設 false。**隱藏某管需同時改政策與 `checker.json` 的 `probe_enabled`**（只改政策：checker 仍會探測並可能清冷卻；只改 checker.json：仍不會列出）。
 - **回滾**：舊版 daemon 會恢復 `not_checked`／`stale`／`disabled` 的舊語意（保留 DB、不遷移），因此回滾是行為回退，不是維持二元契約。`lgwctl availability` 只原樣印出 API 的 JSON（含 `source=cooldown`、null 與 `cooldown_until`），不會自行補特殊 reason。
 
-升級前應檢查現有政策的各訂閱只含 priority、privacy、agents、models、availability_enabled，未知欄位會使服務拒絕啟動。政策 dry-run 只驗證政策合法，不能證明輸出成員；升級後請以 `llmgwctl availability` 核對實際 items（出廠政策 openrouter、opencode-go 仍不列；其他訂閱都應出現，usage 耗盡的列為 `source="usage"`）。
+升級前應檢查現有政策的各訂閱只含 priority、privacy、agents、models、availability_enabled，未知欄位會使服務拒絕啟動。政策 dry-run 只驗證政策合法，不能證明輸出成員；升級後請以 `llmgwctl availability` 核對實際 items（出廠政策的每個訂閱都應出現，usage 耗盡的列為 `source="usage"`）。舊政策檔若仍含已移除的 `opencode-go`／`openrouter`，lgwd 會在啟動時整段忽略並記一行 log（#443）。**keys 庫若仍有 `OPENROUTER_API_KEY` 行，會被忽略（不讀值、不記值，只記一行不含值的 log）**，不需要先人工改檔；`OPENCODE_ZEN_API_KEY` 留給 `opencode-zen`，不受影響。
 
 ### availability socket 協定
 
@@ -1842,7 +1840,6 @@ sudo llmgwctl install --tag <tag>
   {
     "subscriptions": {
       "ollama-cloud": {"probe_enabled": true},
-      "opencode-go": {"probe_enabled": false},
       "opencode-zen": {"probe_enabled": true, "credential": "env:OPENCODE_ZEN_API_KEY"},
       "claude-personal": {"probe_enabled": false, "model": "<model-id>", "env_file": "/etc/llmgateway/checker-claude-personal.env"},
       "claude-company": {"probe_enabled": false, "model": "<model-id>", "env_file": "/etc/llmgateway/checker-claude-company.env"},
@@ -1852,8 +1849,8 @@ sudo llmgwctl install --tag <tag>
   }
   ```
 
-- **金鑰環境檔（`/etc/llmgateway/checker-keys.env`，`0640 root:llmgw-checker`）**：由 systemd `EnvironmentFile=-/etc/llmgateway/checker-keys.env`（帶 `-` 前綴）注入 `OLLAMA_API_KEY` 與 `OPENCODE_ZEN_API_KEY`（`llmgw` 不在 `llmgw-checker` 群組，不可讀取）。缺檔時單位仍會正常啟動，既有 Ollama／Go adapter 缺金鑰時回報 `auth`，Zen 缺金鑰則跳過提交（`no_cred`）；每輪啟動前由 root 的 `llmgwctl probe-keys sync` 從 vault 正本確定性抽取，不需手動複製；失敗不阻擋 checker，沿用舊檔。只抽允許的鍵，值不經 AI、不進 repo。另以 `LLMGW_PROBE_CLI_GROUP` 指定 provider 群組時產生 `probe-cli-keys.env`（0640 root:該群組），供後續 CLI 探測使用；未設定則略過。衍生檔可重生，不納入備份。
-`ops-scripts/lgw-probe ollama-cloud:env:OLLAMA_API_KEY opencode-zen:env:OPENCODE_ZEN_API_KEY` 以環境變數名稱指定憑證位置；每管輸出六欄 TSV：管、yes/no、用量或 `-`、固定原因碼、冷卻截止或 `-`、探測開始的 UTC 時間。CLI 管（chatgpt-personal、antigravity-gemini、antigravity-claude-oss、claude-personal）由 provider 端的探測 unit 寫交接檔，見下節「CLI 探測」。checker 讀取 `/run/llmgateway-probe/cli.tsv` 的同格式交接檔，僅接受四個 CLI 管；檔案須為 provider 擁有、llmgw-checker 群組、0640 的一般檔，且每列時間在目前時間前 3600 秒至後 60 秒內。無效交接資料不影響 API 管。Zen 設定可用 `credential` 指定 `env:NAME`；未指定時使用 `env:OPENCODE_ZEN_API_KEY`。Zen 缺憑證或不明確結果不提交。既有 Ollama／Go checker 行為維持不變，均由 `probe_enabled` 控制。
+- **金鑰環境檔（`/etc/llmgateway/checker-keys.env`，`0640 root:llmgw-checker`）**：由 systemd `EnvironmentFile=-/etc/llmgateway/checker-keys.env`（帶 `-` 前綴）注入 `OLLAMA_API_KEY` 與 `OPENCODE_ZEN_API_KEY`（`llmgw` 不在 `llmgw-checker` 群組，不可讀取）。缺檔時單位仍會正常啟動，既有 Ollama adapter 缺金鑰時回報 `auth`，Zen 缺金鑰則跳過提交（`no_cred`）；每輪啟動前由 root 的 `llmgwctl probe-keys sync` 從 vault 正本確定性抽取，不需手動複製；失敗不阻擋 checker，沿用舊檔。只抽允許的鍵，值不經 AI、不進 repo。另以 `LLMGW_PROBE_CLI_GROUP` 指定 provider 群組時產生 `probe-cli-keys.env`（0640 root:該群組），供後續 CLI 探測使用；未設定則略過。衍生檔可重生，不納入備份。
+`ops-scripts/lgw-probe ollama-cloud:env:OLLAMA_API_KEY opencode-zen:env:OPENCODE_ZEN_API_KEY` 以環境變數名稱指定憑證位置；每管輸出六欄 TSV：管、yes/no、用量或 `-`、固定原因碼、冷卻截止或 `-`、探測開始的 UTC 時間。CLI 管（chatgpt-personal、antigravity-gemini、antigravity-claude-oss、claude-personal）由 provider 端的探測 unit 寫交接檔，見下節「CLI 探測」。checker 讀取 `/run/llmgateway-probe/cli.tsv` 的同格式交接檔，僅接受四個 CLI 管；檔案須為 provider 擁有、llmgw-checker 群組、0640 的一般檔，且每列時間在目前時間前 3600 秒至後 60 秒內。無效交接資料不影響 API 管。Zen 設定可用 `credential` 指定 `env:NAME`；未指定時使用 `env:OPENCODE_ZEN_API_KEY`。Zen 缺憑證或不明確結果不提交。既有 Ollama checker 行為維持不變，由 `probe_enabled` 控制。
 
 交接檔或目錄不存在時靜默跳過；拒收日誌只記固定原因碼，其中 `permission` 表示存取遭拒、`owner` 包含群組不存在或擁有者不符、`io` 表示其他 I/O 錯誤。
 
@@ -1873,32 +1870,6 @@ sudo llmgwctl install --tag <tag>
   ```
 
 - **Zen 與交接檔提交的 journal 欄位（#435）**：`_submit` 路徑（`opencode-zen` 的 api 提交與 CLI 交接檔的 probe 提交）每次提交成功記一行 `checker_committed subscription=<管> submitted_available=<true|false> submitted_reason=<原因碼|none> stored_available=<true|false> stored_reason=<原因碼|none> downgraded=<true|false>`：`stored_*` 是 socket 回應的實際寫入值；`downgraded=true` 表示送出的是成功、寫入卻是 false（探測開始後該管有較新的整管冷卻事件，被轉成 `rate_limit`）。舊 daemon 回應沒有 `available` 鍵時，`stored_*` 與 `downgraded` 記 `unknown`。被跳過記 `checker_skip subscription=<管> reason=<原因碼>`；提交失敗記 `checker_commit_failed subscription=<管> reason=<socket 錯誤碼>`。這些行只含固定原因碼，不含金鑰與上游內容。
-- **診斷 Go 用量 auth**：checker 對 `opencode-go` 回 `available:false, reason:auth` 時，journal 的 `checker_committed` 行會多帶 `http_status=401|403`；403 另帶 `error_type=<白名單字串|other|none>`（白名單：`EntitlementError`、`PermissionError`、`AuthenticationError`；非 JSON 為 `none`）。reason 碼不變，仍是 `auth`，回應原文與金鑰值都不進日誌。
-  - **401**＝key 不被接受（打錯、已撤銷，或不是 Go 訂閱者的 personal key）。
-  - **403 `EntitlementError`**＝key 有效，但 workspace 沒有有效的 Go 訂閱。
-  - 唯讀診斷：金鑰值不經 AI、不上命令列。以 root 從 `checker-keys.env` 讀出 key，寫進 `umask 077` 的暫存設定檔，由 `curl -K -` 從 stdin 讀入（header 不進 argv），回應寫進暫存檔；腳本只印 `http=<狀態碼>` 與 `error.type`，最後把兩個暫存檔 `shred -u` 掉：
-
-  ```bash
-  sudo bash <<'EOF'
-  set -eu
-  umask 077
-  cfg=$(mktemp)
-  body=$(mktemp)
-  trap 'shred -u "$cfg" "$body" 2>/dev/null; rm -f "$cfg" "$body"' EXIT
-  {
-    printf 'header = "Authorization: Bearer '
-    grep -E '^OPENCODE_ZEN_API_KEY=' /etc/llmgateway/checker-keys.env | head -n1 | cut -d= -f2- | tr -d '\r\n'
-    printf '"\n'
-  } > "$cfg"
-  code=$(curl -sS -K - -o "$body" -w '%{http_code}' https://opencode.ai/inference/go/v1/usage < "$cfg")
-  etype=$(sed -n 's/.*"error":{"type":"\([A-Za-z]*\)".*/\1/p' "$body" | head -n1)
-  echo "http=$code"
-  echo "error.type=${etype:-none}"
-  EOF
-  ```
-
-  - 結果判讀：`http=401` → 依上一條的 401 處理，與本人確認 Go personal key 的名稱與放置，不要自行改鍵名；`http=403` 且 `error.type=EntitlementError` → 沒有 Go 訂閱，把 checker.json 的 `opencode-go` 設為 `{"probe_enabled": false}`，不要硬查。
-  - 診斷不寫任何檔案到 repo，也不改 checker 設定；改設定由本人或 PMO 決定。
 
 Ollama 缺 key 時仍提交 `auth` 且不帶 `probed_at`；這是相容期有意保留的行為，後續工單處理。
 

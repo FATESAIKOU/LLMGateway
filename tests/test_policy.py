@@ -36,8 +36,7 @@ def _good_policy(**over):
     base = {
         "subscriptions": {
             "claude-personal": _sub(10, ("claude-code",)),
-            "openrouter": _sub(20, ("opencode",),
-                               ("*:free", "openrouter/free"), "openrouter/free"),
+            "ollama-cloud": _sub(20, ("opencode",)),
         },
         "until_max_ahead_seconds": 691200,
     }
@@ -54,16 +53,12 @@ class LoadDefaultPolicyTests(unittest.TestCase):
     def test_default_policy_loads(self):
         policy = load_policy(str(REPO_ROOT / "policy" / "default.json"))
         order = [s.name for s in policy.in_priority_order()]
-        # #347 §5.1：agy 拆兩管（gemini priority 35、claude-oss 36）
-        self.assertEqual(order, ["opencode-zen", "opencode-go", "openrouter",
-                                 "ollama-cloud", "antigravity-gemini",
+        # #347 §5.1：agy 拆兩管（gemini priority 35、claude-oss 36）；#443 移除兩管
+        self.assertEqual(order, ["opencode-zen", "ollama-cloud", "antigravity-gemini",
                                  "antigravity-claude-oss", "chatgpt-personal",
                                  "claude-personal"])
         self.assertEqual(policy.subscriptions["claude-personal"].agents, ("claude-code",))
         self.assertEqual(policy.subscriptions["opencode-zen"].agents, ("opencode",))
-        self.assertEqual(policy.subscriptions["openrouter"].models_allow,
-                         ("*:free", "openrouter/free"))
-        self.assertEqual(policy.subscriptions["openrouter"].agents, ("opencode",))
         self.assertIn("claude-code", policy.subscriptions["ollama-cloud"].agents)
         self.assertEqual(policy.subscriptions["antigravity-gemini"].agents, ("agy",))
         self.assertEqual(policy.subscriptions["antigravity-claude-oss"].agents, ("agy",))
@@ -79,39 +74,26 @@ class LoadDefaultPolicyTests(unittest.TestCase):
         # #187 P4：chatgpt-personal 排在 claude-personal 之前（見 test_C20）。
         policy = load_policy(str(REPO_ROOT / "policy" / "default.json"))
         self.assertEqual(set(policy.subscriptions),
-                         {"claude-personal", "opencode-zen", "opencode-go",
-                          "openrouter", "ollama-cloud", "antigravity-gemini",
+                         {"claude-personal", "opencode-zen",
+                          "ollama-cloud", "antigravity-gemini",
                           "antigravity-claude-oss", "chatgpt-personal"})
         self.assertEqual([s.name for s in policy.in_priority_order()],
-                         ["opencode-zen", "opencode-go", "openrouter",
-                          "ollama-cloud", "antigravity-gemini",
+                         ["opencode-zen", "ollama-cloud", "antigravity-gemini",
                           "antigravity-claude-oss", "chatgpt-personal",
                           "claude-personal"])
         self.assertEqual(policy.subscriptions["claude-personal"].models_default,
                          "claude-sonnet-5-5")
 
-    def test_openrouter出廠預設openrouter_free(self):
-        # 出廠政策檔：openrouter 的 default 是 openrouter/free，allow 含 *:free 與
-        # openrouter/free 兩個樣式（literal id 也要在樣式裡才選得到）
-        policy = load_policy(str(REPO_ROOT / "policy" / "default.json"))
-        or_sub = policy.subscriptions["openrouter"]
-        self.assertEqual(or_sub.models_default, "openrouter/free")
-        self.assertIn("*:free", or_sub.models_allow)
-        self.assertIn("openrouter/free", or_sub.models_allow)
-        self.assertEqual(len(or_sub.models_allow), 2)
-
-    def test_出廠八筆訂閱的models_default(self):
+    def test_出廠六筆訂閱的models_default(self):
         # 出廠政策檔逐筆釘住：各筆各自有 default（#50 起 claude-personal 預設
-        # claude-sonnet-5-5，claude-company 已移除；#77 加 opencode-go；
-        # #88 加 groq、#128 移除；#107 加 antigravity；#187 P4 加
-        # chatgpt-personal；#347 §5.1 antigravity 拆兩管）。非 null 的 default 必須被同一筆的 allow 樣式涵蓋
+        # claude-sonnet-5-5，claude-company 已移除；#88 加 groq、#128 移除；
+        # #107 加 antigravity；#187 P4 加 chatgpt-personal；#347 §5.1 antigravity
+        # 拆兩管；#443 移除 opencode-go、openrouter）。非 null 的 default 必須被同一筆的 allow 樣式涵蓋
         # （allow 是 fnmatch 樣式；lgwd 沒有現成的比對函式，測試內用 fnmatchcase 檢查）。
         policy = load_policy(str(REPO_ROOT / "policy" / "default.json"))
         expected = {
             "claude-personal": "claude-sonnet-5-5",
             "opencode-zen": "mimo-v2.6-flash-free",
-            "opencode-go": "beam-free",
-            "openrouter": "openrouter/free",
             "ollama-cloud": "deepseek-v4.1-flash",
             "antigravity-gemini": "gemini-4-hydrogen-low",
             "antigravity-claude-oss": "claude-sonnet-5-5-medium",
@@ -148,19 +130,6 @@ class LoadDefaultPolicyTests(unittest.TestCase):
         self.assertTrue(_covered(zen, "big-pickle"))
         self.assertTrue(_covered(zen, "spark-2-free"))  # 其他 *-free 的 id
         self.assertFalse(_covered(zen, "muse-spark-1.3"))  # 付費的 id
-
-    def test_go_allow涵蓋default與免費模型(self):
-        # #95：opencode-go 的 allow 明列；#149 起再加上 big-pickle。
-        # default 被涵蓋，big-pickle 被涵蓋（#149），iceman-contributor-free
-        # 不再涵蓋（#95：以授權訓練 prompt 換免費、不進輪替），
-        # allow 以外的（付費的 kimi-k3）不被涵蓋。
-        policy = load_policy(str(REPO_ROOT / "policy" / "default.json"))
-        go = policy.subscriptions["opencode-go"]
-        self.assertEqual(go.models_allow, ("beam-free", "big-pickle"))
-        self.assertFalse(_covered(go, "iceman-contributor-free"))  # #95 起 iceman 不再涵蓋
-        self.assertTrue(_covered(go, "beam-free"))  # default
-        self.assertTrue(_covered(go, "big-pickle"))  # #149
-        self.assertFalse(_covered(go, "kimi-k3"))  # 付費的 id
 
     def test_antigravity兩管出廠20個字面模型id(self):
         # #347 §5.1（修訂 3f）：antigravity 拆兩管，依 `agy models` 分組。
@@ -224,7 +193,7 @@ class LoadDefaultPolicyTests(unittest.TestCase):
             policy = load_policy(_write_json(tmpdir, obj))
             self.assertEqual(
                 [s.name for s in policy.in_priority_order()],
-                ["claude-personal", "ollama-cloud", "openrouter"],
+                ["claude-personal", "ollama-cloud"],
             )
 
 
@@ -241,7 +210,7 @@ class PolicyValidationTests(unittest.TestCase):
     def test_unknown_subscription_key_rejected(self):
         with self.assertRaises(PolicyError):
             obj = _good_policy()
-            obj["subscriptions"]["something-else"] = obj["subscriptions"].pop("openrouter")
+            obj["subscriptions"]["something-else"] = obj["subscriptions"].pop("ollama-cloud")
             self._reload(obj)
 
     def test_claude_agents_restricted(self):
@@ -257,21 +226,6 @@ class PolicyValidationTests(unittest.TestCase):
             obj = _good_policy()
             obj["subscriptions"]["opencode-zen"] = _sub(10, ("opencode", "claude-code"))
             self._reload(obj)
-
-    def test_go_must_only_allow_opencode(self):
-        # #77：opencode-go 和 zen 一樣，agents 不是剛好 ["opencode"] 就拒收
-        for agents in (["opencode", "claude-code"], ["claude-code"], []):
-            with self.subTest(agents=agents):
-                with self.assertRaises(PolicyError):
-                    obj = _good_policy()
-                    obj["subscriptions"]["opencode-go"] = _sub(15, agents)
-                    self._reload(obj)
-
-    def test_go_agents剛好opencode可載入(self):
-        obj = _good_policy()
-        obj["subscriptions"]["opencode-go"] = _sub(15, ("opencode",))
-        policy = self._reload(obj)
-        self.assertEqual(policy.subscriptions["opencode-go"].agents, ("opencode",))
 
     def test_groq_must_only_allow_opencode(self):
         # #88：groq 的端點是 OpenAI 相容的，claude-code 接不進去；agents 不是剛好
@@ -291,29 +245,6 @@ class PolicyValidationTests(unittest.TestCase):
         self.assertEqual(policy.subscriptions["groq"].agents, ("opencode",))
         self.assertEqual(policy.subscriptions["groq"].models_default,
                          "openai/gpt-oss-120b")
-
-    def test_openrouter_only_free_models(self):
-        for allow in (["*"], ["*:free", "*"], ["openrouter/free"], ["*:free", "openrouter/free", "*"]):
-            with self.subTest(allow=allow):
-                with self.assertRaises(PolicyError):
-                    obj = _good_policy()
-                    obj["subscriptions"]["openrouter"]["models"]["allow"] = allow
-                    self._reload(obj)
-
-    def test_openrouter_agents_must_only_allow_opencode(self):
-        # 政策檔把 openrouter 的 agents 改寫 → 拒收（免費模型只經過 opencode；
-        # resolve 才不會把 Claude Code 指到 OpenRouter）
-        for agents in (["claude-code", "opencode"], ["claude-code"], []):
-            with self.subTest(agents=agents):
-                with self.assertRaises(PolicyError):
-                    obj = _good_policy()
-                    obj["subscriptions"]["openrouter"]["agents"] = agents
-                    self._reload(obj)
-
-    def test_openrouter_agents剛好opencode可載入(self):
-        obj = _good_policy()
-        policy = self._reload(obj)
-        self.assertEqual(policy.subscriptions["openrouter"].agents, ("opencode",))
 
     def test_antigravity可載入且agents只給agy(self):
         # #107：沒有憑證的訂閱（kind local-login）。用臨時政策檔（出廠政策另有測試）。
@@ -393,17 +324,17 @@ class PolicyValidationTests(unittest.TestCase):
     def test_agy以外的新鍵仍拒收(self):
         # 白名單仍是固定集合：只有兩管 agy 與 chatgpt-personal 等固定 id 被接受，其他新鍵照樣拒收
         obj = _good_policy()
-        obj["subscriptions"]["google"] = obj["subscriptions"].pop("openrouter")
+        obj["subscriptions"]["google"] = obj["subscriptions"].pop("ollama-cloud")
         with self.assertRaises(PolicyError) as ctx:
             self._reload(obj)
         self.assertIn("unknown key", str(ctx.exception))
 
     def test_bad_numbers_rejected(self):
         for mutate in (
-            lambda o: o["subscriptions"]["openrouter"].update(priority=-1),
-            lambda o: o["subscriptions"]["openrouter"].update(priority="20"),
-            lambda o: o["subscriptions"]["openrouter"].update(priority=True),
-            lambda o: o["subscriptions"]["openrouter"].pop("priority"),
+            lambda o: o["subscriptions"]["ollama-cloud"].update(priority=-1),
+            lambda o: o["subscriptions"]["ollama-cloud"].update(priority="20"),
+            lambda o: o["subscriptions"]["ollama-cloud"].update(priority=True),
+            lambda o: o["subscriptions"]["ollama-cloud"].pop("priority"),
             lambda o: o.update(until_max_ahead_seconds=0),
             lambda o: o.update(until_max_ahead_seconds=None),
             lambda o: o.update(until_max_ahead_seconds=True),
@@ -439,11 +370,11 @@ class PolicyValidationTests(unittest.TestCase):
 
     def test_bad_models_rejected(self):
         for mutate in (
-            lambda o: o["subscriptions"]["openrouter"].update(models=[]),
-            lambda o: o["subscriptions"]["openrouter"]["models"].update(allow=[]),
-            lambda o: o["subscriptions"]["openrouter"]["models"].update(allow=[1]),
-            lambda o: o["subscriptions"]["openrouter"]["models"].update(default=7),
-            lambda o: o["subscriptions"]["openrouter"].pop("models"),
+            lambda o: o["subscriptions"]["ollama-cloud"].update(models=[]),
+            lambda o: o["subscriptions"]["ollama-cloud"]["models"].update(allow=[]),
+            lambda o: o["subscriptions"]["ollama-cloud"]["models"].update(allow=[1]),
+            lambda o: o["subscriptions"]["ollama-cloud"]["models"].update(default=7),
+            lambda o: o["subscriptions"]["ollama-cloud"].pop("models"),
         ):
             with self.subTest(mutate=getattr(mutate, "__name__", "?")):
                 with self.assertRaises(PolicyError):
@@ -488,10 +419,10 @@ class PolicyValidationTests(unittest.TestCase):
 
     def test_usage合法(self):
         policy = self._usage({"claude-personal": {"enabled": True},
-                              "openrouter": {"enabled": False, "ttl_seconds": 600}})
+                              "ollama-cloud": {"enabled": False, "ttl_seconds": 600}})
         self.assertIs(policy.usage["claude-personal"].enabled, True)
         self.assertIsNone(policy.usage["claude-personal"].ttl_seconds)
-        self.assertEqual(policy.usage["openrouter"].ttl_seconds, 600)
+        self.assertEqual(policy.usage["ollama-cloud"].ttl_seconds, 600)
 
     def test_usage_明確關閉_解析為False(self):
         policy = self._usage({"claude-personal": {"enabled": False}})
@@ -502,7 +433,7 @@ class PolicyValidationTests(unittest.TestCase):
             "usage不是object": [],
             "usage是字串": "x",
             "未知id": {"nope": {"enabled": True}},
-            "政策裡沒有的id": {"ollama-cloud": {"enabled": True}},
+            "政策裡沒有的id": {"claude-company": {"enabled": True}},
             "值不是object": {"claude-personal": True},
             "內層未知鍵": {"claude-personal": {"enable": False}},
             "enabled是字串": {"claude-personal": {"enabled": "yes"}},
@@ -527,16 +458,16 @@ class PolicyValidationTests(unittest.TestCase):
         # canary 放在各個字串位置，例外訊息都不准出現
         cases = []
         obj = _good_policy()
-        obj["subscriptions"][CANARY] = obj["subscriptions"].pop("openrouter")
+        obj["subscriptions"][CANARY] = obj["subscriptions"].pop("ollama-cloud")
         cases.append(obj)
         obj = _good_policy()
-        obj["subscriptions"]["openrouter"]["agents"] = [CANARY]
+        obj["subscriptions"]["ollama-cloud"]["agents"] = [CANARY]
         cases.append(obj)
         obj = _good_policy()
-        obj["subscriptions"]["openrouter"]["models"]["allow"] = [CANARY]
+        obj["subscriptions"]["ollama-cloud"]["models"]["allow"] = [CANARY]
         cases.append(obj)
         obj = _good_policy()
-        obj["subscriptions"]["openrouter"]["models"]["default"] = 5
+        obj["subscriptions"]["ollama-cloud"]["models"]["default"] = 5
         cases.append(obj)
         for obj in cases:
             with tempfile.TemporaryDirectory() as tmpdir:
@@ -546,7 +477,7 @@ class PolicyValidationTests(unittest.TestCase):
                     self.assertNotIn(CANARY, str(exc))
                 else:
                     # 合法值（models.allow）可載入也確認一次
-                    self.assertIn(CANARY, policy.subscriptions["openrouter"].models_allow)
+                    self.assertIn(CANARY, policy.subscriptions["ollama-cloud"].models_allow)
 
 
 class _FakeEndpointProvider(lgwd_providers.CredentialProvider):
@@ -577,7 +508,7 @@ class ValidateEndpointsTests(unittest.TestCase):
     def test_出廠endpoint與null都通過(self):
         # 沒有丟錯即可
         self._endpoint("https://opencode.ai/zen/v1")
-        self._endpoint("https://openrouter.ai/api")
+        self._endpoint("https://ollama-cloud.ai/api")
         self._endpoint(None)  # claude-subscription：agent 直連
 
     def test_query憑證樣式被拒(self):
@@ -618,19 +549,19 @@ class RoleAndPrivacyPolicyTests(PolicyValidationTests):
 
     def test_部分角色表可載入(self):
         obj = _good_policy()
-        obj["roles"] = {"impl": {"floor": "public", "order": ["openrouter"]}}
+        obj["roles"] = {"impl": {"floor": "public", "order": ["ollama-cloud"]}}
         policy = self._reload(obj)
         self.assertEqual(set(policy.roles), {"impl"})
 
     def test_floor缺漏拒收(self):
         obj = _good_policy()
-        obj["roles"] = {"PMO": {"order": ["openrouter"]}}
+        obj["roles"] = {"PMO": {"order": ["ollama-cloud"]}}
         with self.assertRaises(PolicyError):
             self._reload(obj)
 
     def test_角色物件多餘鍵拒收(self):
         obj = _good_policy()
-        obj["roles"] = {"PMO": {"floor": "real", "order": ["openrouter"], "x": 1}}
+        obj["roles"] = {"PMO": {"floor": "real", "order": ["ollama-cloud"], "x": 1}}
         with self.assertRaises(PolicyError):
             self._reload(obj)
 
@@ -642,7 +573,7 @@ class RoleAndPrivacyPolicyTests(PolicyValidationTests):
 
     def test_order重複拒收(self):
         obj = _good_policy()
-        obj["roles"] = {"PMO": {"floor": "real", "order": ["openrouter", "openrouter"]}}
+        obj["roles"] = {"PMO": {"floor": "real", "order": ["ollama-cloud", "ollama-cloud"]}}
         with self.assertRaises(PolicyError):
             self._reload(obj)
 
@@ -654,19 +585,19 @@ class RoleAndPrivacyPolicyTests(PolicyValidationTests):
 
     def test_privacy非法拒收(self):
         obj = _good_policy()
-        obj["subscriptions"]["openrouter"]["privacy"] = "private"
+        obj["subscriptions"]["ollama-cloud"]["privacy"] = "private"
         with self.assertRaises(PolicyError):
             self._reload(obj)
 
     def test_floor值非法_private拒收(self):
         obj = _good_policy()
-        obj["roles"] = {"PMO": {"floor": "private", "order": ["openrouter"]}}
+        obj["roles"] = {"PMO": {"floor": "private", "order": ["ollama-cloud"]}}
         with self.assertRaises(PolicyError):
             self._reload(obj)
 
     def test_floor值非法_null拒收(self):
         obj = _good_policy()
-        obj["roles"] = {"PMO": {"floor": None, "order": ["openrouter"]}}
+        obj["roles"] = {"PMO": {"floor": None, "order": ["ollama-cloud"]}}
         with self.assertRaises(PolicyError):
             self._reload(obj)
 
@@ -701,8 +632,6 @@ class RoleAndPrivacyPolicyTests(PolicyValidationTests):
             {
                 "claude-personal": "real",
                 "opencode-zen": "public",
-                "opencode-go": "general",
-                "openrouter": "public",
                 "ollama-cloud": "real",
                 # #347 §5a（本人 2026-11-28 核准）：agy 兩管與 chatgpt-personal 放寬為 real
                 "antigravity-gemini": "real",
@@ -715,18 +644,15 @@ class RoleAndPrivacyPolicyTests(PolicyValidationTests):
             {
                 "PMO": ("real", ("claude-personal", "ollama-cloud")),
                 "PM": ("real", ("claude-personal", "ollama-cloud")),
-                "impl": ("public", ("opencode-zen", "opencode-go", "openrouter",
-                                    "antigravity-gemini", "antigravity-claude-oss",
-                                    "ollama-cloud", "chatgpt-personal",
-                                    "claude-personal")),
-                "rev": ("public", ("openrouter", "opencode-zen", "opencode-go",
-                                   "antigravity-gemini", "antigravity-claude-oss",
-                                   "ollama-cloud", "chatgpt-personal",
-                                   "claude-personal")),
-                "qa": ("public", ("opencode-zen", "opencode-go", "openrouter",
-                                  "antigravity-gemini", "antigravity-claude-oss",
-                                  "ollama-cloud", "chatgpt-personal",
-                                  "claude-personal")),
+                "impl": ("public", ("opencode-zen", "antigravity-gemini",
+                                    "antigravity-claude-oss", "ollama-cloud",
+                                    "chatgpt-personal", "claude-personal")),
+                "rev": ("public", ("opencode-zen", "antigravity-gemini",
+                                   "antigravity-claude-oss", "ollama-cloud",
+                                   "chatgpt-personal", "claude-personal")),
+                "qa": ("public", ("opencode-zen", "antigravity-gemini",
+                                  "antigravity-claude-oss", "ollama-cloud",
+                                  "chatgpt-personal", "claude-personal")),
                 # #347 §5.1：arch 角色（floor public；兩管＋chatgpt-personal＋claude-personal＋ollama-cloud）
                 "arch": ("public", ("antigravity-gemini", "antigravity-claude-oss",
                                     "chatgpt-personal", "claude-personal", "ollama-cloud")),
@@ -774,14 +700,13 @@ class RoleAndPrivacyPolicyTests(PolicyValidationTests):
         self.assertEqual(by_level("real"),
                          {"claude-personal", "ollama-cloud", "antigravity-gemini",
                           "antigravity-claude-oss", "chatgpt-personal"})
-        self.assertEqual(by_level("general") - by_level("real"), {"opencode-go"})
+        self.assertEqual(by_level("general") - by_level("real"), set())
         self.assertEqual({n for n, s in policy.subscriptions.items() if s.privacy == "public"},
-                         {"opencode-zen", "openrouter"})
+                         {"opencode-zen"})
         for role in ("impl", "rev", "qa", "arch"):
             with self.subTest(role=role):
                 real_order = [x for x in policy.roles[role].order if x in by_level("real")]
                 self.assertNotIn("opencode-zen", real_order)
-                self.assertNotIn("openrouter", real_order)
                 self.assertTrue(real_order)
 
     def test_C20_impl與qa的order優先chatgpt_personal(self):
@@ -801,11 +726,11 @@ class RoleAndPrivacyPolicyTests(PolicyValidationTests):
         agy_subs = ("antigravity-gemini", "antigravity-claude-oss")
         # 拿掉 agy 兩管後，順序與 P4 之前逐字相同（相對順序不變）
         self.assertEqual(tuple(x for x in impl if x not in agy_subs),
-                         ("opencode-zen", "opencode-go", "openrouter",
-                          "ollama-cloud", "chatgpt-personal", "claude-personal"))
+                         ("opencode-zen", "ollama-cloud", "chatgpt-personal",
+                          "claude-personal"))
         self.assertEqual(tuple(x for x in qa if x not in agy_subs),
-                         ("opencode-zen", "opencode-go", "openrouter",
-                          "ollama-cloud", "chatgpt-personal", "claude-personal"))
+                         ("opencode-zen", "ollama-cloud", "chatgpt-personal",
+                          "claude-personal"))
         # PMO／PM 不加（#347 §5.1 只補 impl/qa/rev/arch）
         for role in ("PMO", "PM"):
             with self.subTest(role=role):
@@ -822,22 +747,22 @@ class RoleAndPrivacyPolicyTests(PolicyValidationTests):
     def test_驗證順序_訂閱id先於角色鍵(self):
         obj = _good_policy()
         obj["subscriptions"]["nope"] = _sub(10, ("opencode",))
-        obj["roles"] = {"foo": {"floor": "public", "order": ["openrouter"]}}
+        obj["roles"] = {"foo": {"floor": "public", "order": ["ollama-cloud"]}}
         with self.assertRaises(PolicyError) as ctx:
             self._reload(obj)
         self.assertIn("unknown key", str(ctx.exception))
 
     def test_驗證順序_角色鍵先於floor(self):
         obj = _good_policy()
-        obj["roles"] = {"foo": {"floor": "public", "order": ["openrouter"]},
-                        "PMO": {"order": ["openrouter"]}}
+        obj["roles"] = {"foo": {"floor": "public", "order": ["ollama-cloud"]},
+                        "PMO": {"order": ["ollama-cloud"]}}
         with self.assertRaises(PolicyError) as ctx:
             self._reload(obj)
         self.assertIn("unknown role", str(ctx.exception))
 
     def test_驗證順序_floor先於order(self):
         obj = _good_policy()
-        obj["roles"] = {"PMO": {"order": ["openrouter"]}}
+        obj["roles"] = {"PMO": {"order": ["ollama-cloud"]}}
         with self.assertRaises(PolicyError) as ctx:
             self._reload(obj)
         self.assertIn("floor is required", str(ctx.exception))

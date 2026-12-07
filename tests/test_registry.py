@@ -24,7 +24,6 @@ from lgwd.store import _AUDIT_MIGRATE_COLUMNS, Store
 from lgwd import usage as lgwd_usage
 from lgwd.usage import FetchResult, UsageService, failure
 from lgwd.usage_ollama import OllamaUsageFetcher
-from lgwd.usage_openrouter import OpenRouterUsageFetcher
 from tests.usage_fakes import FakeFetcher, windows
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -35,17 +34,14 @@ UTC = _dt.timezone.utc
 CANARY = {
     "claude-personal": "canary-registry-personal-0001",
     "claude-company": "canary-registry-company-0002",
-    "openrouter": "canary-registry-openrouter-0003",
     "opencode-zen": "canary-registry-zen-0004",
-    # #77：opencode-go 與 zen 共用同一個鍵名，值只有一份
-    "opencode-go": "canary-registry-zen-0004",
     "groq": "canary-registry-groq-0006",
     "ollama-cloud": "canary-registry-ollama-0005",
 }
 
 
 def key_text(values: dict[str, str]) -> str:
-    """組 key 檔；同一個鍵名只寫一行（opencode-zen／opencode-go 共用 Zen 的鍵名）。"""
+    """組 key 檔；同一個鍵名只寫一行。"""
     by_name: dict[str, str] = {}
     for sub, value in values.items():
         by_name.setdefault(KEY_NAMES[sub], value)
@@ -129,10 +125,7 @@ class JsonSchemaTest(RegistryCase):
     def test_provider欄位(self):
         expected = {
             "claude-personal": ("anthropic", "claude-subscription", None),
-            "openrouter": ("openrouter", "api-key", "https://openrouter.ai/api"),
             "opencode-zen": ("opencode-zen", "api-key", "https://opencode.ai/zen/v1"),
-            "opencode-go": ("opencode-go", "api-key",
-                            "https://opencode.ai/inference/go/openai/v1"),
             "ollama-cloud": ("ollama-cloud", "api-key", "https://ollama.com"),
             "antigravity-gemini": ("google", "local-login", None),
             "antigravity-claude-oss": ("google", "local-login", None),
@@ -152,20 +145,16 @@ class JsonSchemaTest(RegistryCase):
         # lgwd/providers.py 為準）；Claude 訂閱是 null（由 agent 直連）。
         expected = {
             "claude-personal": None,
-            "openrouter": "https://openrouter.ai/api",
             "ollama-cloud": "https://ollama.com",
             "opencode-zen": "https://opencode.ai/zen/v1",
-            "opencode-go": "https://opencode.ai/inference/go/openai/v1",
             "antigravity-gemini": None,
             "antigravity-claude-oss": None,
             "chatgpt-personal": None,
         }
         agents = {
             "claude-personal": "claude-code",
-            "openrouter": "opencode",
             "ollama-cloud": "opencode",
             "opencode-zen": "opencode",
-            "opencode-go": "opencode",
             "antigravity-gemini": "agy",
             "antigravity-claude-oss": "agy",
             "chatgpt-personal": "codex",
@@ -179,33 +168,25 @@ class JsonSchemaTest(RegistryCase):
     def test_能不能用(self):
         items = _by_id(self.list_items())
         self.assertTrue(items["claude-personal"]["available"])
-        # key 沒部署 → false；opencode-go 與 zen 共用同一個鍵名，一起變 false
+        # key 沒部署 → false
         self.keys_path.write_text(
             key_text({k: v for k, v in CANARY.items()
-                      if k not in ("opencode-zen", "opencode-go")}),
+                      if k not in ("opencode-zen",)}),
             encoding="utf-8",
         )
         self.keys.reload()
         items = _by_id(self.list_items())
         self.assertFalse(items["opencode-zen"]["available"])
-        self.assertFalse(items["opencode-go"]["available"])
         # 有未來的 until → false
         self.cooldown("claude-personal", "2026-10-11T15:00:00Z")
         self.assertFalse(_by_id(self.list_items())["claude-personal"]["available"])
 
     def test_models欄位(self):
         items = _by_id(self.list_items())
-        self.assertEqual(items["openrouter"]["models"]["allow"], ["*:free", "openrouter/free"])
-        self.assertEqual(items["openrouter"]["models"]["default"], "openrouter/free")
         self.assertEqual(items["opencode-zen"]["models"]["allow"], ["*-free", "big-pickle"])
         self.assertEqual(
             items["opencode-zen"]["models"]["default"],
             "mimo-v2.6-flash-free",
-        )
-        self.assertEqual(items["opencode-go"]["models"]["allow"], ["beam-free", "big-pickle"])
-        self.assertEqual(
-            items["opencode-go"]["models"]["default"],
-            "beam-free",
         )
 
     def test_list照出廠值帶出models_default(self):
@@ -214,8 +195,6 @@ class JsonSchemaTest(RegistryCase):
         expected = {
             "claude-personal": "claude-sonnet-5-5",
             "opencode-zen": "mimo-v2.6-flash-free",
-            "opencode-go": "beam-free",
-            "openrouter": "openrouter/free",
             "ollama-cloud": "deepseek-v4.1-flash",
             "antigravity-gemini": "gemini-4-hydrogen-low",
             "antigravity-claude-oss": "claude-sonnet-5-5-medium",
@@ -373,7 +352,7 @@ class LocalLoginTest(RegistryCase):
             service.close()
         self.assertEqual(
             [item["id"] for item in items],
-            ["opencode-zen", "opencode-go", "openrouter", "ollama-cloud",
+            ["opencode-zen", "ollama-cloud",
              "antigravity-gemini", "chatgpt-personal", "claude-personal"],
         )
 
@@ -677,7 +656,7 @@ class ListTest(RegistryCase):
         self.assertEqual(priorities, sorted(priorities))
         self.assertEqual(
             [item["id"] for item in items],
-            ["opencode-zen", "opencode-go", "openrouter", "ollama-cloud",
+            ["opencode-zen", "ollama-cloud",
              "antigravity-gemini", "antigravity-claude-oss", "chatgpt-personal",
              "claude-personal"],
         )
@@ -720,12 +699,10 @@ class RoleCandidatesTest(RegistryCase):
         return {
             "subscriptions": {
                 "opencode-zen": _privacy_sub(10, "public"),
-                "opencode-go": _privacy_sub(15, "general"),
-                "openrouter": _privacy_sub(20, "public",
-                                           allow=("*:free", "openrouter/free")),
+                "groq": _privacy_sub(15, "general"),
             },
             "roles": {"qa": {"floor": "public",
-                             "order": ["opencode-zen", "opencode-go", "openrouter"]}},
+                             "order": ["opencode-zen", "groq"]}},
             "until_max_ahead_seconds": 691200,
         }
 
@@ -737,22 +714,20 @@ class RoleCandidatesTest(RegistryCase):
         self.assertEqual(payload["role"], "impl")
         self.assertEqual(payload["data"], "real")
         self.assertEqual(payload["agent"], "opencode")
-        # order: zen(public) → go(general) → openrouter(public) → ollama(real)
-        # → claude-personal(real；只給 claude-code)
+        # order: zen(public) → ollama(real) → claude-personal(real；只給 claude-code)
         self.assertEqual(self.ids(payload), ["ollama-cloud"])
         self.assertEqual([row["rank"] for row in payload["candidates"]], [1])
         blob = json.dumps(payload, ensure_ascii=False)
-        for absent in ("opencode-zen", "opencode-go", "openrouter",
-                       "claude-personal", "groq"):
+        for absent in ("opencode-zen", "claude-personal", "groq"):
             self.assertNotIn(absent, blob)
 
     def test_impl取public候選順序照order(self):
         payload = self.role("impl", "opencode", "public")
         self.assertEqual(self.ids(payload),
-                         ["opencode-zen", "opencode-go", "openrouter", "ollama-cloud"])
-        self.assertEqual([row["rank"] for row in payload["candidates"]], [1, 2, 3, 4])
+                         ["opencode-zen", "ollama-cloud"])
+        self.assertEqual([row["rank"] for row in payload["candidates"]], [1, 2])
         self.assertEqual([row["privacy"] for row in payload["candidates"]],
-                         ["public", "general", "public", "real"])
+                         ["public", "real"])
         # groq 不在任何 order；claude-personal 不給 opencode
         self.assertNotIn("groq", self.ids(payload))
         self.assertNotIn("claude-personal", self.ids(payload))
@@ -772,10 +747,10 @@ class RoleCandidatesTest(RegistryCase):
             "subscriptions": {
                 "opencode-zen": _privacy_sub(10, "public"),
                 "ollama-cloud": _privacy_sub(30, "real"),
-                "opencode-go": _privacy_sub(15, "general"),
+                "groq": _privacy_sub(15, "general"),
             },
             "roles": {"qa": {"floor": "public",
-                             "order": ["opencode-zen", "ollama-cloud", "opencode-go"]}},
+                             "order": ["opencode-zen", "ollama-cloud", "groq"]}},
             "until_max_ahead_seconds": 691200,
         }
         service = self._service_with(obj)
@@ -785,7 +760,7 @@ class RoleCandidatesTest(RegistryCase):
                              [("ollama-cloud", 1)])
             general = service.role_candidates("qa", "opencode", "general")
             self.assertEqual([(r["id"], r["rank"]) for r in general["candidates"]],
-                             [("ollama-cloud", 1), ("opencode-go", 2)])
+                             [("ollama-cloud", 1), ("groq", 2)])
         finally:
             service.close()
 
@@ -802,7 +777,7 @@ class RoleCandidatesTest(RegistryCase):
                          {"big-pickle": {"until": "2026-10-11T16:00:00Z"}})
         self.assertFalse(zen["available"])
         self.assertEqual(self.ids(payload),
-                         ["opencode-zen", "opencode-go", "openrouter", "ollama-cloud"])
+                         ["opencode-zen", "ollama-cloud"])
 
     def test_available照key部署與冷卻(self):
         # #104：available＝key 已部署且整把沒冷卻；未部署只在該欄照實呈現，
@@ -810,8 +785,7 @@ class RoleCandidatesTest(RegistryCase):
         payload = self.role("impl", "opencode", "public")
         self.assertEqual(
             [(row["id"], row["rank"], row["available"]) for row in payload["candidates"]],
-            [("opencode-zen", 1, True), ("opencode-go", 2, True),
-             ("openrouter", 3, True), ("ollama-cloud", 4, True)])
+            [("opencode-zen", 1, True), ("ollama-cloud", 2, True)])
         for row in payload["candidates"]:
             self.assertIsNone(row["cooldown"])
         # ollama-cloud 的 key 未部署：仍在候選、rank 不變，只有 available 變 False
@@ -821,8 +795,8 @@ class RoleCandidatesTest(RegistryCase):
         self.keys.reload()
         payload = self.role("impl", "opencode", "public")
         self.assertEqual(self.ids(payload),
-                         ["opencode-zen", "opencode-go", "openrouter", "ollama-cloud"])
-        self.assertEqual([row["rank"] for row in payload["candidates"]], [1, 2, 3, 4])
+                         ["opencode-zen", "ollama-cloud"])
+        self.assertEqual([row["rank"] for row in payload["candidates"]], [1, 2])
         rows = {row["id"]: row for row in payload["candidates"]}
         self.assertFalse(rows["ollama-cloud"]["available"])
         self.assertIsNone(rows["ollama-cloud"]["cooldown"])
@@ -841,7 +815,7 @@ class RoleCandidatesTest(RegistryCase):
             self.assertEqual(payload["data"], "real")
             self.assertEqual(payload["candidates"], [])
             blob = json.dumps(payload, ensure_ascii=False)
-            for absent in ("opencode-zen", "opencode-go", "openrouter"):
+            for absent in ("opencode-zen", "groq", "ollama-cloud"):
                 self.assertNotIn(absent, blob)
         finally:
             service.close()
@@ -851,20 +825,20 @@ class RoleCandidatesTest(RegistryCase):
         obj = {
             "subscriptions": {
                 "opencode-zen": _privacy_sub(10, "public"),
-                "opencode-go": _privacy_sub(15, "general"),
+                "groq": _privacy_sub(15, "general"),
                 "ollama-cloud": _privacy_sub(30, "real"),
             },
             "roles": {"qa": {"floor": "public",
-                             "order": ["opencode-zen", "opencode-go", "ollama-cloud"]}},
+                             "order": ["opencode-zen", "groq", "ollama-cloud"]}},
             "until_max_ahead_seconds": 691200,
         }
         service = self._service_with(obj)
         try:
             public = service.role_candidates("qa", "opencode", "public")
             self.assertEqual(self.ids(public),
-                             ["opencode-zen", "opencode-go", "ollama-cloud"])
+                             ["opencode-zen", "groq", "ollama-cloud"])
             general = service.role_candidates("qa", "opencode", "general")
-            self.assertEqual(self.ids(general), ["opencode-go", "ollama-cloud"])
+            self.assertEqual(self.ids(general), ["groq", "ollama-cloud"])
         finally:
             service.close()
 
@@ -877,10 +851,10 @@ class RoleCandidatesTest(RegistryCase):
                     "agents": ["opencode"],
                     "models": {"allow": ["*"], "default": None},
                 },
-                "opencode-go": _privacy_sub(15, "general"),
+                "groq": _privacy_sub(15, "general"),
             },
             "roles": {"impl": {"floor": "public",
-                               "order": ["ollama-cloud", "opencode-go"]}},
+                               "order": ["ollama-cloud", "groq"]}},
             "until_max_ahead_seconds": 691200,
         }
         service = self._service_with(obj)
@@ -888,9 +862,9 @@ class RoleCandidatesTest(RegistryCase):
             public = service.role_candidates("impl", "opencode", "public")
             self.assertEqual(
                 [(r["id"], r["privacy"]) for r in public["candidates"]],
-                [("ollama-cloud", "public"), ("opencode-go", "general")])
+                [("ollama-cloud", "public"), ("groq", "general")])
             general = service.role_candidates("impl", "opencode", "general")
-            self.assertEqual(self.ids(general), ["opencode-go"])
+            self.assertEqual(self.ids(general), ["groq"])
         finally:
             service.close()
 
@@ -1154,13 +1128,6 @@ class ModelCooldownTest(RegistryCase):
         self.assertIsNone(item["cooldown"])   # 整把沒被動到
         self.assertTrue(item["available"])    # 模型冷卻不改 available
 
-    def test_opencode_go的iceman登錄冷卻被拒(self):
-        # #95：iceman-contributor-free 不再涵蓋，登錄冷卻 model 也應被拒（400 bad_request）
-        err = self.assert_api_error(
-            400, "bad_request", self.cooldown_raw, "opencode-go",
-            {"until": "2026-10-11T15:00:00Z", "model": "iceman-contributor-free"})
-        self.assertEqual(self.model_cooldowns("opencode-go"), {})
-
     def test_同一模型重複登錄取較晚的(self):
         self.cooldown_raw("opencode-zen", {
             "until": "2026-10-11T15:00:00Z", "model": "big-pickle"})
@@ -1409,16 +1376,9 @@ class ModelCooldownListTest(RegistryCase):
     def test_模型id可含斜線與冒號(self):
         self.cooldown_raw("ollama-cloud", {
             "until": "2026-10-11T15:00:00Z", "model": "a:b/c"})
-        self.cooldown_raw("openrouter", {
-            "until": "2026-10-11T16:00:00Z", "model": "openrouter/free"})
         items = _by_id(self.list_items())
         self.assertEqual(items["ollama-cloud"]["model_cooldowns"],
                          {"a:b/c": {"until": "2026-10-11T15:00:00Z"}})
-        self.assertEqual(items["openrouter"]["model_cooldowns"],
-                         {"openrouter/free": {"until": "2026-10-11T16:00:00Z"}})
-        # 不影響 models 的內容
-        self.assertEqual(items["openrouter"]["models"]["allow"],
-                         ["*:free", "openrouter/free"])
 
     def test_list也帶模型冷卻(self):
         self.cooldown_raw("opencode-zen", {
@@ -1447,8 +1407,8 @@ class AuditTest(RegistryCase):
 
     def test_稽核只追加且沒有key(self):
         self.resolve("claude-code", "anthropic", subscription="claude-personal")
-        self.resolve("opencode", "openrouter")
-        self.cooldown("openrouter", "2026-10-18T00:00:00Z")
+        self.resolve("opencode", "ollama-cloud")
+        self.cooldown("ollama-cloud", "2026-10-18T00:00:00Z")
         rows = self.service._store.audit_all()
         self.assertEqual([r["action"] for r in rows], ["resolve", "resolve", "cooldown"])
         # 資料庫檔案（含所有表）沒有任何 key 的值
@@ -1587,9 +1547,7 @@ class ResolveTest(RegistryCase):
         lgwd_providers.PROVIDERS = {
             "claude-personal": _FakeApiKeyProvider(),
             "claude-company": _FakeApiKeyProvider(),
-            "openrouter": original["openrouter"],
             "opencode-zen": original["opencode-zen"],
-            "opencode-go": original["opencode-go"],
             "groq": original["groq"],
             "ollama-cloud": original["ollama-cloud"],
         }
@@ -1775,7 +1733,7 @@ class ResolveTest(RegistryCase):
         # 釘住 zen、key 未部署：3.5 的 403 先於步驟 6 的 409 not_deployed
         self.keys_path.write_text(
             key_text({k: v for k, v in CANARY.items()
-                      if k not in ("opencode-zen", "opencode-go")}),
+                      if k not in ("opencode-zen",)}),
             encoding="utf-8")
         self.keys.reload()
         err = self.assert_api_error(
@@ -1911,50 +1869,6 @@ class ResolveTest(RegistryCase):
     def test_供應商自己的模型id(self):
         payload = self.resolve("opencode", "opencode-zen", model="big-pickle")
         self.assertEqual(payload["meta"]["model"], "big-pickle")  # 供應商 id，不帶 opencode/ 前綴
-
-    def test_opencode_go的env是go的endpoint與provider_id(self):
-        # #77：Go 走自己的 provider id 與 endpoint；key 與 zen 共用同一個值
-        # #95：iceman-contributor-free 不再 allow，改用 beam-free
-        payload = self.resolve("opencode", "opencode-go",
-                               model="beam-free")
-        self.assertEqual(payload["meta"]["subscription"], "opencode-go")
-        self.assertEqual(payload["meta"]["provider"], "opencode-go")
-        self.assertEqual(payload["meta"]["endpoint"],
-                         "https://opencode.ai/inference/go/openai/v1")
-        env = payload["env"]
-        self.assertEqual(env["OPENCODE_PROVIDER_ID"], "opencode-go")
-        self.assertEqual(env["OPENCODE_API_KEY"], CANARY["opencode-zen"])
-        self.assertEqual(env["OPENCODE_MODEL"], "beam-free")
-        self.assertEqual(env["OPENCODE_SMALL_MODEL"], "beam-free")
-        self.assertNotIn("OPENCODE_CONFIG_CONTENT", payload)
-
-    def test_opencode_go的iceman模型被拒(self):
-        # #95：iceman-contributor-free 不再涵蓋（以授權訓練 prompt 換免費、不進輪替）
-        err = self.assert_api_error(
-            403, "model_not_allowed", self.resolve,
-            "opencode", "opencode-go", model="iceman-contributor-free")
-        self.assertNotIn("env", err.body())
-
-    def test_opencode_go的big_pickle被允許(self):
-        # #149：big-pickle 明列入 allow
-        payload = self.resolve("opencode", "opencode-go", model="big-pickle")
-        self.assertEqual(payload["meta"]["model"], "big-pickle")
-
-    def test_opencode_go的預設模型(self):
-        payload = self.resolve("opencode", "opencode-go")
-        self.assertEqual(payload["meta"]["model"], "beam-free")
-
-    def test_opencode_go_allow以外的模型被拒(self):
-        # kimi-k3 不符合 *-free（Issue #77 的驗收）
-        err = self.assert_api_error(
-            403, "model_not_allowed", self.resolve,
-            "opencode", "opencode-go", model="kimi-k3")
-        self.assertNotIn("env", err.body())
-
-    def test_opencode_go只給opencode(self):
-        err = self.assert_api_error(
-            403, "agent_not_allowed", self.resolve, "claude-code", "opencode-go")
-        self.assertNotIn("env", err.body())
 
     def test_未知provider(self):
         self.assert_api_error(404, "not_found", self.resolve, "opencode", "NoSuchProvider")
@@ -2543,16 +2457,13 @@ class UsageRegistryCase(RegistryCase):
         self.ollama = FakeFetcher(base=self.clock.now())
         self.claude = FakeFetcher(enabled=False, base=self.clock.now())
         self.claude.source = "fake-claude"
-        self.openrouter = FakeFetcher(base=self.clock.now())
-        self.openrouter.source = "fake-openrouter"
         self.build()
         self.addCleanup(self.usage.stop)
 
     def build(self, policy=None, **settings):
         self.usage = UsageService(
             self.clock,
-            fetchers={"ollama-cloud": self.ollama, "claude-personal": self.claude,
-                      "openrouter": self.openrouter},
+            fetchers={"ollama-cloud": self.ollama, "claude-personal": self.claude},
             settings=settings,
             key_of=lambda s: self.keys.get(s), deployed=self.keys.deployed)
         self.service.close()
@@ -2609,8 +2520,8 @@ class ListUsageTest(UsageRegistryCase):
         self.assertIsInstance(zen["note"], str)
         self.assertTrue(zen["note"])
         self.settle()
-        self.assertEqual(self.item("openrouter")["usage"]["status"], "ok")
-        self.assertEqual(self.item("opencode-go")["usage"]["status"], "not_applicable")
+        self.assertEqual(self.item("ollama-cloud")["usage"]["status"], "ok")
+        self.assertEqual(self.item("opencode-zen")["usage"]["status"], "not_applicable")
 
     def test_schema仍為1且既有欄位不變(self):
         item = self.item("ollama-cloud")
@@ -2771,14 +2682,14 @@ class ResolveUsageTest(UsageRegistryCase):
     def test_整合層_驗九鍵集與available_again_at不變(self):
         # 整合層（list／resolve）驗鍵集與 available_again_at 不變
         self.settle()
-        item = self.item("openrouter")
+        item = self.item("ollama-cloud")
         self.assertEqual(set(item["usage"]), SHAPE)
         self.assertIn("pipes", item["usage"])
         self.assertIn("available_again_at", item)
-        # openrouter 在 FakeFetcher 下 session 為 75%，非 0，故 available_again_at 為 None
+        # FakeFetcher 的窗口不是 0，故 available_again_at 為 None
         self.assertIsNone(item["available_again_at"])
 
-        res = self.resolve("opencode", "openrouter")
+        res = self.resolve("opencode", "ollama-cloud")
         self.assertEqual(set(res["meta"]["usage"]), SHAPE)
         self.assertIn("pipes", res["meta"]["usage"])
         self.assertNotIn("available_again_at", res["meta"])
@@ -2801,8 +2712,8 @@ class ResolveUsageTest(UsageRegistryCase):
         cases = [
             (400, "bad_request", dict(agent="opencode", provider=None)),
             (404, "not_found", dict(agent="opencode", provider="nope")),
-            (403, "agent_not_allowed", dict(agent="claude-code", provider="openrouter")),
-            (403, "model_not_allowed", dict(agent="opencode", provider="openrouter", model="gpt")),
+            (403, "agent_not_allowed", dict(agent="opencode", provider="anthropic")),
+            (403, "model_not_allowed", dict(agent="opencode", provider="opencode-zen", model="kimi-k3")),
             (409, "no_candidate", dict(agent="opencode", provider="ollama-cloud",
                                        exclude="ollama-cloud")),
         ]
@@ -2897,54 +2808,6 @@ class UsageSecretsTest(UsageRegistryCase):
                 self.assertNotIn(value, blob)
                 self.assertNotIn(value.encode(), self.db_bytes())
 
-    def test_openrouter假回應帶canary_list與resolve不外洩數字與key樣式(self):
-        # N-2: OpenRouter 假 HTTP 回應帶 canary 數字與 key 樣式，list／resolve 回覆不外洩
-        canary_limit = 12345.678
-        canary_rem = 4938.2712
-        canary_key = "sk-or-v1-canary-secret-token"
-
-        fake_body = json.dumps({
-            "data": {
-                "limit": canary_limit,
-                "limit_remaining": canary_rem,
-                "free_model_daily_requests": {"used": 10, "limit": 50, "remaining": 40},
-                "key": canary_key,
-            }
-        }).encode("utf-8")
-
-        def fake_http(url, headers, timeout):
-            return 200, {}, fake_body
-
-        from lgwd.usage_openrouter import OpenRouterUsageFetcher
-        real_openrouter_fetcher = OpenRouterUsageFetcher(http_get=fake_http, clock=self.clock)
-        self.usage = UsageService(
-            self.clock,
-            fetchers={"ollama-cloud": self.ollama, "claude-personal": self.claude,
-                      "openrouter": real_openrouter_fetcher},
-            settings={},
-            key_of=lambda s: self.keys.get(s), deployed=self.keys.deployed)
-        self.service.close()
-        self.service = RegistryService(self.db_path, self.policy, self.keys,
-                                       self.clock, usage=self.usage)
-
-        self.list_items()
-        self.settle()
-
-        item = self.item("openrouter")
-        res = self.resolve("opencode", "openrouter")
-
-        blob = json.dumps([item, res], ensure_ascii=False)
-        self.assertNotIn("12345.678", blob)
-        self.assertNotIn("4938.2712", blob)
-        self.assertNotIn("canary-secret-token", blob)
-        self.assertNotIn("sk-or-v1", blob)
-        self.assertNotIn("limit_remaining", blob)
-        self.assertNotIn("free_model_daily_requests", blob)
-        # N-B：pipes 裡確實有 id 為 credits 的一根（list 與 resolve 都要）
-        self.assertTrue(any(p.get("id") == "credits" for p in item["usage"]["pipes"]))
-        self.assertTrue(any(p.get("id") == "credits" for p in res["meta"]["usage"]["pipes"]))
-
-
 class RealFetcherTtlTest(RegistryCase):
     """真的 provider 掛點上的 TTL 常數（spec「TTL 與下限」）：Claude 下限 1800、Ollama 下限 60。"""
 
@@ -2958,7 +2821,7 @@ class RealFetcherTtlTest(RegistryCase):
         path.write_text(json.dumps(obj), encoding="utf-8")
         policy = load_policy(str(path))
         fetchers = {name: lgwd_providers.provider_for(name).make_usage_fetcher(UsageDeps())
-                    for name in ("claude-personal", "ollama-cloud", "openrouter")}
+                    for name in ("claude-personal", "ollama-cloud")}
         return UsageService(self.clock, fetchers=fetchers, settings=policy.usage)
 
     def test_沒有usage段_真的無段_Ollama120_Claude1800(self):
@@ -2966,25 +2829,19 @@ class RealFetcherTtlTest(RegistryCase):
         service = self.usage_for(drop_usage=True)
         self.assertEqual(service._ttl["ollama-cloud"], 120)
         self.assertEqual(service._ttl["claude-personal"], 1800)
-        self.assertEqual(service._ttl["openrouter"], 120)
         self.assertFalse(service._enabled["claude-personal"])
         self.assertTrue(service._enabled["ollama-cloud"])
-        self.assertTrue(service._enabled["openrouter"])
 
     def test_明確disabled_Claude1800(self):
         service = self.usage_for(**{"claude-personal": {"enabled": False}})
         self.assertEqual(service._ttl["claude-personal"], 1800)
-        self.assertEqual(service._ttl["openrouter"], 120)
         self.assertFalse(service._enabled["claude-personal"])
         self.assertTrue(service._enabled["ollama-cloud"])
-        self.assertTrue(service._enabled["openrouter"])
 
     def test_出廠政策開啟_Claude不是disabled(self):
         service = self.usage_for()
         self.assertTrue(service._enabled["claude-personal"])
-        self.assertTrue(service._enabled["openrouter"])
         self.assertEqual(service._ttl["claude-personal"], 1800)
-        self.assertEqual(service._ttl["openrouter"], 120)
 
     def test_出廠政策開啟_已部署key_list_not_fetched_yet_觸發一次(self):
         # C3 行為：出廠政策（enabled: true）＋已部署的 key → list 回 not_fetched_yet
@@ -3023,16 +2880,6 @@ class RealFetcherTtlTest(RegistryCase):
     def test_Ollama調高有效(self):
         self.assertEqual(self.usage_for(**{"ollama-cloud": {"ttl_seconds": 300}})._ttl["ollama-cloud"], 300)
 
-    def test_OpenRouter設1_夾到60並記log(self):
-        with self.assertLogs("lgwd.usage", level="WARNING") as logs:
-            service = self.usage_for(**{"openrouter": {"ttl_seconds": 1}})
-        self.assertEqual(service._ttl["openrouter"], 60)
-        self.assertEqual(len(logs.output), 1)
-
-    def test_OpenRouter調高有效(self):
-        self.assertEqual(self.usage_for(**{"openrouter": {"ttl_seconds": 300}})._ttl["openrouter"], 300)
-
-
 class ExternalHostsTest(unittest.TestCase):
     def test_外連範圍(self):
         clock = FakeClock()
@@ -3040,38 +2887,30 @@ class ExternalHostsTest(unittest.TestCase):
 
         def http(url, headers, timeout):
             requests.append(url)
-            if "ollama.com" in url:
-                body = json.dumps({"included": {
-                    "session": {"remaining_percent": 75,
-                                "resets_at": "2026-10-25T07:00:00Z"},
-                    "weekly": {"remaining_percent": 40,
-                               "resets_at": "2026-10-28T00:00:00Z"}}}).encode()
-            else:
-                body = json.dumps({"data": {
-                    "free_model_daily_requests": {"used": 10, "limit": 50,
-                                                 "remaining": 40}}}).encode()
+            body = json.dumps({"included": {
+                "session": {"remaining_percent": 75,
+                            "resets_at": "2026-10-25T07:00:00Z"},
+                "weekly": {"remaining_percent": 40,
+                           "resets_at": "2026-10-28T00:00:00Z"}}}).encode()
             return 200, {}, body
 
         fetchers = {
             "ollama-cloud": OllamaUsageFetcher(http_get=http),
-            "openrouter": OpenRouterUsageFetcher(http_get=http, clock=clock),
         }
         service = UsageService(clock, fetchers=fetchers, settings={},
                               key_of=lambda s: "canary", deployed=lambda s: True)
         service.usage_for("ollama-cloud")
         self.assertTrue(service.wait_idle())
-        service.usage_for("openrouter")
-        self.assertTrue(service.wait_idle())
 
         hosts = {urlsplit(u).hostname for u in requests}
-        self.assertEqual(hosts, {"ollama.com", "openrouter.ai"})
+        self.assertEqual(hosts, {"ollama.com"})
 
 
 
 # --- #204 PR1：usage 九鍵、reason 細分、note（契約 C-2～C-4c；spec usage-reporting；design D5、D9）---
 
 NOT_APPLICABLE_REASONS = ("no_quota_api", "unavailable")
-FACTORY_NOT_APPLICABLE = ("opencode-zen", "opencode-go", "antigravity-gemini",
+FACTORY_NOT_APPLICABLE = ("opencode-zen", "antigravity-gemini",
                           "antigravity-claude-oss", "chatgpt-personal")
 
 # C-4c 的快照：PR1 前（現行 main 的 usage 組裝）以 list 與 resolve 的非 usage 欄位輸出，手抄成常數；policy 的 allow 變更時要同步此常數（不是凍結的歷史快照）。
@@ -3088,30 +2927,6 @@ _PRE_PR1_SNAPSHOT = {'list': [{'agents': ['opencode'],
            'models': {'allow': ['*-free', 'big-pickle'], 'default': 'mimo-v2.6-flash-free'},
            'priority': 10,
            'provider': 'opencode-zen',
-           'schema': 1},
-          {'agents': ['opencode'],
-           'available': True,
-           'available_again_at': None,
-           'cooldown': None,
-           'endpoint': 'https://opencode.ai/inference/go/openai/v1',
-           'id': 'opencode-go',
-           'kind': 'api-key',
-           'model_cooldowns': {},
-           'models': {'allow': ['beam-free', 'big-pickle'], 'default': 'beam-free'},
-           'priority': 15,
-           'provider': 'opencode-go',
-           'schema': 1},
-          {'agents': ['opencode'],
-           'available': True,
-           'available_again_at': None,
-           'cooldown': None,
-           'endpoint': 'https://openrouter.ai/api',
-           'id': 'openrouter',
-           'kind': 'api-key',
-           'model_cooldowns': {},
-           'models': {'allow': ['*:free', 'openrouter/free'], 'default': 'openrouter/free'},
-           'priority': 20,
-           'provider': 'openrouter',
            'schema': 1},
           {'agents': ['claude-code', 'opencode'],
            'available': True,
@@ -3233,24 +3048,6 @@ _PRE_PR1_SNAPSHOT = {'list': [{'agents': ['opencode'],
                                  'provider': 'ollama-cloud',
                                  'subscription': 'ollama-cloud'},
                         'schema': 1},
-             'openrouter': {'env': {'OPENCODE_API_KEY': 'canary-registry-openrouter-0003',
-                                    'OPENCODE_MODEL': 'openrouter/free',
-                                    'OPENCODE_PROVIDER_ID': 'openrouter',
-                                    'OPENCODE_SMALL_MODEL': 'openrouter/free'},
-                            'env_schema': 1,
-                            'meta': {'agent': 'opencode',
-                                     'cooldown': None,
-                                     'data': None,
-                                     'endpoint': 'https://openrouter.ai/api',
-                                     'kind': 'api-key',
-                                     'model': 'openrouter/free',
-                                     'model_cooldowns': {},
-                                     'models': {'allow': ['*:free', 'openrouter/free'],
-                                                'default': 'openrouter/free'},
-                                     'priority': 20,
-                                     'provider': 'openrouter',
-                                     'subscription': 'openrouter'},
-                            'schema': 1},
              'zen': {'env': {'OPENCODE_API_KEY': 'canary-registry-zen-0004',
                              'OPENCODE_MODEL': 'mimo-v2.6-flash-free',
                              'OPENCODE_PROVIDER_ID': 'opencode',
@@ -3288,9 +3085,9 @@ class NoteListResolveContractTest(UsageRegistryCase):
         self.assertEqual(meta["usage"]["note"], lgwd_usage.NOT_APPLICABLE_TABLE["chatgpt-personal"][1])
 
     def _fetch_then_settle(self, outcome=None):
-        """先把 ollama／openrouter 的取用量結果設成 outcome（None＝維持現況），過期後 list 觸發一次，並等它寫入快取。"""
+        """先把 ollama 的取用量結果設成 outcome（None＝維持現況），過期後 list 觸發一次，並等它寫入快取。"""
         if outcome is not None:
-            self.ollama.outcome = self.openrouter.outcome = outcome
+            self.ollama.outcome = outcome
             self.clock.advance(hours=1)
         self.list_items()
         self.settle()
@@ -3312,7 +3109,6 @@ class NoteListResolveContractTest(UsageRegistryCase):
             self._fetch_then_settle(outcome)
             for agent, provider, sub in (("opencode", "opencode-zen", "opencode-zen"),
                                          ("opencode", "ollama-cloud", "ollama-cloud"),
-                                         ("opencode", "openrouter", "openrouter"),
                                          ("claude-code", "anthropic", "claude-personal"),
                                          ("codex", "openai", "chatgpt-personal")):
                 with self.subTest(sub, outcome=outcome):
@@ -3321,24 +3117,21 @@ class NoteListResolveContractTest(UsageRegistryCase):
                     self.assertEqual(set(meta_usage), SHAPE)
             if outcome is not None:
                 self.assertEqual(self.item("ollama-cloud")["usage"]["reason"], "upstream_error")
-                self.assertEqual(self.item("openrouter")["usage"]["reason"], "upstream_error")
 
     def test_canary不進note與其他欄位_上游失敗不回顯(self):
         self.ollama.outcome = RuntimeError("canary-secret upstream body")
-        self.openrouter.outcome = failure(lgwd_usage.UPSTREAM_ERROR)
         self._fetch_then_settle()   # 先觸發、等失敗結果寫入快取；之後的 payload 與 resolve 才是失敗態
         payload = self.service.list_subscriptions()
-        resolved = self.resolve("opencode", "openrouter")
+        resolved = self.resolve("opencode", "ollama-cloud")
         usage_by_id = {item["id"]: item["usage"] for item in payload["subscriptions"]}
         self.assertEqual(usage_by_id["ollama-cloud"]["reason"], "internal")
-        self.assertEqual(usage_by_id["openrouter"]["reason"], "upstream_error")
-        self.assertEqual(resolved["meta"]["usage"]["reason"], "upstream_error")
+        self.assertEqual(resolved["meta"]["usage"]["reason"], "internal")
         # resolve 的 env 本來就帶 key（給 agent 用），不在掃描範圍；掃的是 list 與 resolve 的 usage
         dump = json.dumps([payload, resolved["meta"]["usage"]], ensure_ascii=False)
         self.assertNotIn("canary-secret", dump)
         for value in CANARY.values():
             self.assertNotIn(value, dump)
-        self.assertIsNone(usage_by_id["openrouter"]["note"])
+        self.assertIsNone(usage_by_id["ollama-cloud"]["note"])
         self.assertIsNone(resolved["meta"]["usage"]["note"])
 
 
@@ -3354,7 +3147,6 @@ class SnapshotC4cTest(RegistryCase):
         resolved = {}
         for label, (agent, provider) in {"zen": ("opencode", "opencode-zen"),
                                          "ollama": ("opencode", "ollama-cloud"),
-                                         "openrouter": ("opencode", "openrouter"),
                                          "claude": ("claude-code", "anthropic")}.items():
             payload = self.resolve(agent, provider)
             meta = {k: v for k, v in payload["meta"].items() if k != "usage"}

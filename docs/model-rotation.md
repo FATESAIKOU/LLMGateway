@@ -7,11 +7,11 @@
 - 兩者互不覆蓋：輪換表不列角色，分配表不列模型；改一張不等於改另一張。
 - 挑模型時先由 `roles` 取候選訂閱（依 `rank`，資料等級不夠的已被 Gateway 篩掉、不會降級），再在這張表裡挑該把訂閱可用的模型。
 - 分配表的規則與設計見 `openspec/changes/role-subscription-allocation/`，不在此重抄。
-- privacy 現況（2026-11-28，本人核准）：agy 兩管（`antigravity-gemini`、`antigravity-claude-oss`）與 `chatgpt-personal` 為 `real`（原為 `public`／`general`）；免費的 `opencode-zen`、`openrouter` 仍為 `public`，不碰真資料；`opencode-go`、`ollama-cloud`、`claude-personal` 不變。
+- privacy 現況（2026-11-28，本人核准；2026-12-07 #443 移除 `openrouter`、`opencode-go`）：agy 兩管（`antigravity-gemini`、`antigravity-claude-oss`）與 `chatgpt-personal` 為 `real`；免費的 `opencode-zen` 仍為 `public`，不碰真資料；`ollama-cloud`、`claude-personal` 不變。
 
 這張表是 PMO／PM 挑模型的參考，**不自動改** `policy/default.json`；政策變更仍走獨立 PR。
 
-由 `/model-rotation-survey` 每週手動更新（PMO 週例執行，有變化才開 PR，本人 comment 後再套用）。涵蓋五家：OpenRouter／Zen 免費、Ollama Cloud（付費）、Claude（訂閱，只能用在原版 Claude Code）、ChatGPT／codex（訂閱，provider=openai，只用原版 Codex CLI）。
+由 `/model-rotation-survey` 每週手動更新（PMO 週例執行，有變化才開 PR，本人 comment 後再套用）。涵蓋四家：Zen 免費、Ollama Cloud（付費）、Claude（訂閱，只能用在原版 Claude Code）、ChatGPT／codex（訂閱，provider=openai，只用原版 Codex CLI）。
 
 ## 依角色選格
 
@@ -30,7 +30,7 @@
   - `共用`：額度是整個帳號共用，無法分到單一模型。
   - `查不到`：沒有公開資料；不填猜測值。
   - `主觀`：AI 判斷，不是實測。
-- 另有兩個固定值：`待確認`（OpenRouter 的 `:free` 與 pricing 兩者不一致，無法判斷是否免費）、`依訂閱`（Ollama Cloud、Claude、ChatGPT／codex 的額度隨訂閱方案而變，不寫額度）。
+- 另有兩個固定值：`待確認`（Zen 的 `:free` 與 pricing 兩者不一致，無法判斷是否免費）、`依訂閱`（Ollama Cloud、Claude、ChatGPT／codex 的額度隨訂閱方案而變，不寫額度）。
 - Ollama Cloud 的「計入週用量節流」現行方案一律 `否（每月用量額度，官方數字）`：現行方案以每月用量額度計（Pro／Max／Team 每月含固定美元額度，Pay as you go 按用量付費），另有並行請求上限（Pay as you go／Pro 3、Max／Team 10），官方說切換到新方案後「the session and weekly limits of the old plans no longer apply」（https://ollama.com/pricing，2026-11-07）；官方未逐字寫「新方案無週上限」，「否」是由上述原文推得。帳號若仍是舊方案（以 `/api/balance` 實際回應為準），`GET /api/balance` 的 `included` 仍會回 `session`／`weekly`（https://docs.ollama.com/api/balance，2026-11-07）。
 - 能力欄尺度 0–100：terminal＝AA Terminal-Bench、coding＝AA Coding Index、抽象架構設計＝AA Intelligence Index（榜上沒有才標「主觀」）。
 - 比例欄不設基準，只標來源。
@@ -38,7 +38,7 @@
 
 ## 表
 
-標「主觀」的是 AI 判斷，非實測。terminal、coding 兩欄：AA 的 Terminal-Bench／Coding Index 公開頁面本輪抓不到（對應 evaluations 頁 404 或只列 3 筆），一律「查不到」。「官方數字」的 Intelligence Index 取自 AA 榜單（頁面被截斷，榜上未見的標「主觀」）。排除：OpenRouter 的 `google/lyria-*`（音訊；pricing 皆 0 但無 `:free`，不一致）、`openrouter/free`（路由，非單一模型）、`~recursive/flint-latest:free`（`recursive/flint-v1.1:free` 的別名）。Zen 的 `jev-1.13`、`jev-1.14`（輸入收費）不列；Zen 價格表列 Free 但 id 未出現在 `/inference/v1/models` 的 `tidepool-alpha-free` 不列。ChatGPT／codex 的 `gpt-6.1-sol`、`gpt-6-astra` 本輪 AA 榜單未見，分數沿用上輪 AA 模型頁並標「主觀」，待 PMO 確認；`gpt-6-sol`、`gpt-5.5`（已退役）不列。
+標「主觀」的是 AI 判斷，非實測。terminal、coding 兩欄：AA 的 Terminal-Bench／Coding Index 公開頁面本輪抓不到（對應 evaluations 頁 404 或只列 3 筆），一律「查不到」。「官方數字」的 Intelligence Index 取自 AA 榜單（頁面被截斷，榜上未見的標「主觀」）。排除：Zen 的 `jev-1.13`、`jev-1.14`（輸入收費）不列；Zen 價格表列 Free 但 id 未出現在 `/inference/v1/models` 的 `tidepool-alpha-free` 不列。ChatGPT／codex 的 `gpt-6.1-sol`、`gpt-6-astra` 本輪 AA 榜單未見，分數沿用上輪 AA 模型頁並標「主觀」，待 PMO 確認；`gpt-6-sol`、`gpt-5.5`（已退役）不列。
 
 | 模型名 | 比例 | terminal | coding | 抽象架構設計 | 綜合 | 提供商 | 可用的 agent | 計入週用量節流 | 來源與讀取日期 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -62,7 +62,6 @@
 | `glm-5.3` | 依訂閱 | 查不到 | 查不到 | 32（官方數字） | 32（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-04 |
 | `deepseek-v4.1-flash-free` | 查不到 | 查不到 | 查不到 | 32（官方數字） | 32（官方數字） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-04 |
 | `inkling-2-small` | 依訂閱 | 查不到 | 查不到 | 31（官方數字） | 31（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-04 |
-| `baidu/ernie-5.5-flash-preview:free` | 共用 | 查不到 | 查不到 | 31（官方數字） | 31（官方數字） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-04 |
 | `kimi-k2.6` | 依訂閱 | 查不到 | 查不到 | 30（主觀） | 30（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 榜單前段未見，AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-04 |
 | `mimo-v2.6-pro` | 依訂閱 | 查不到 | 查不到 | 30（官方數字） | 30（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-04 |
 | `minimax-m3.1-flash` | 依訂閱 | 查不到 | 查不到 | 29（官方數字） | 29（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-04 |
@@ -84,24 +83,14 @@
 | `gpt-oss:20b` | 依訂閱 | 查不到 | 查不到 | 15（主觀） | 15（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 榜單前段未見，AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-04 |
 | `nemotron-3-super` | 依訂閱 | 查不到 | 查不到 | 14（主觀） | 14（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 榜單前段未見，AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-04 |
 | `nemotron-3.5-super-vl-free` | 查不到 | 查不到 | 查不到 | 14（官方數字） | 14（官方數字） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-04 |
-| `nvidia/nemotron-3.5-super-vl:free` | 共用 | 查不到 | 查不到 | 14（官方數字） | 14（官方數字） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-04 |
 | `nemotron-3-ultra` | 依訂閱 | 查不到 | 查不到 | 12（官方數字） | 12（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-04 |
 | `flint-40b-free` | 查不到 | 查不到 | 查不到 | 12（主觀） | 12（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 榜單前段未見，AI 判斷；2026-12-04 |
-| `nvidia/nemotron-3-ultra-550b-a55b:free` | 共用 | 查不到 | 查不到 | 12（官方數字） | 12（官方數字） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-04 |
-| `recursive/flint-v1.1:free` | 共用 | 查不到 | 查不到 | 12（主觀） | 12（主觀） | OpenRouter | opencode | 否 | AA 榜單無此模型（2026-12-05 查：leaderboard 無條目、models/flint-v1-1 與 recursive-flint-v1-1 皆 404）；沿用 v1.0 的主觀值 12；OpenRouter 清單 https://openrouter.ai/api/v1/models（含別名 `~recursive/flint-latest:free`） |
 | `seaglass-alpha-free` | 查不到 | 查不到 | 查不到 | 10（主觀） | 10（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 榜單前段未見，AI 判斷；2026-12-04 |
 | `iceman-free` | 查不到 | 查不到 | 查不到 | 10（主觀） | 10（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 榜單前段未見，AI 判斷；2026-12-04 |
 | `jev-1.13-free` | 查不到 | 查不到 | 查不到 | 10（主觀） | 10（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 榜單前段未見，AI 判斷；2026-12-04 |
-| `particle-ai/particle-1:free` | 共用 | 查不到 | 查不到 | 10（主觀） | 10（主觀） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 榜單前段未見，AI 判斷；2026-12-04 |
-| `nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free` | 共用 | 查不到 | 查不到 | 8（主觀） | 8（主觀） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 榜單前段未見，AI 判斷；2026-12-04 |
 | `nemotron-3.5-lightning-free` | 查不到 | 查不到 | 查不到 | 6（官方數字） | 6（官方數字） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-04 |
-| `liquid/lfm-3-1.7b:free` | 共用 | 查不到 | 查不到 | 6（官方數字） | 6（官方數字） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-04 |
-| `nvidia/nemotron-3.5-lightning:free` | 共用 | 查不到 | 查不到 | 6（官方數字） | 6（官方數字） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-04 |
-| `scaledown/toolcall:free` | 共用 | 查不到 | 查不到 | 5（主觀） | 5（主觀） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 榜單前段未見，AI 判斷；2026-12-04 |
 | `gpt-oss:120b` | 依訂閱 | 查不到 | 查不到 | 4（官方數字） | 4（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-04 |
 | `gemma4:31b` | 依訂閱 | 查不到 | 查不到 | 4（官方數字） | 4（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-04 |
-| `google/gemma-4-26b-a4b-it:free` | 共用 | 查不到 | 查不到 | 4（官方數字） | 4（官方數字） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-04 |
-| `google/gemma-4-31b-it:free` | 共用 | 查不到 | 查不到 | 4（官方數字） | 4（官方數字） | OpenRouter | opencode | 否 | 清單 https://openrouter.ai/api/v1/models；比例 https://openrouter.ai/docs/api-reference/limits；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-04 |
 
 ## AA Intelligence Index 分數對照（v5.0.1，讀取日期 2026-11-14；§② 的 gemini-4-neon 四列為 2026-11-20，另於 2026-12-04 以 v5.0.2 重讀）
 

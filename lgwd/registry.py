@@ -2,7 +2,7 @@
 
 - list_subscriptions()：所有 subscription 的共通 JSON，依 priority，不含 key；另帶 usage／available_again_at（#60）；
 - list_usage_summary()：GET /v1/usage 的精簡一覽（usage-overview；id、kind 與 usage 的八個鍵，不含 pipes；
-  另加 OpenRouter 的 weekly_used_usd 兩鍵，design D1）；
+  另加 weekly_used_usd／weekly_used_usd_fetched_at 兩鍵，恆為 null（#443 移除金額來源後對外介面不變））；
 - kind 為 local-login 的訂閱（#107）沒有憑證：部署由 kind 判定（恆已部署，不讀 key 檔）；
   list／resolve／roles 都不碰它的 key（key 檔不認得它）。
 - 單筆取回（get，含 key）已於 #48 移除（不再有 get_subscription）。
@@ -58,7 +58,7 @@ from .keys import KeyStore
 from .policy import AGENTS, PRIVACY_LEVELS, ROLES, SELECTABLE_ROLES, Policy, SubscriptionPolicy
 from .providers import CredentialProvider, provider_for
 from .store import Store
-from .usage import INTERNAL, UsageService, available_again_at, internal_usage, exhausted_until
+from .usage import UsageService, available_again_at, internal_usage, exhausted_until
 
 _LOG = logging.getLogger("lgwd.registry")
 
@@ -168,7 +168,7 @@ class RegistryService:
         """唯讀的二元可用性投影（#419 批 1；spec usage-query；#441 加 usage 耗盡）。
 
         只讀快照、冷卻與既有 usage 快取，不觸發上游；`availability_enabled` 為 false
-        的管不輸出（出廠政策是 openrouter、opencode-go）。有效快照（C-1）優先，
+        的管不輸出。有效快照（C-1）優先，
         其次過期真實失敗 false（C-2b），其餘依未到期的整管／模型／snapshot 冷卻
         推算（C-2c）。任何列若有 usage 耗盡窗口（C-9：remaining_percent ≤ 0 且
         resets_at 在未來）→ `available=false`；無有效快照時該列 `source="usage"`，
@@ -333,10 +333,9 @@ class RegistryService:
     def list_usage_summary(self) -> dict:
         """GET /v1/usage：用量一覽（spec usage-reporting「用量一覽（GET /v1/usage）」；C-5、C-6、C-9）。
 
-        每筆取 id、kind、usage 的八個欄位（不含 pipes），再加 OpenRouter 金額兩鍵（共十二鍵）。
-        usage 經 _usage_fields 組裝，與 list 同一條路徑，所以同一快取狀態下逐值相等；窗口與金額
-        共用同一個 now（design D2）。順序依 priority；冷卻只為了 _usage_fields 算 available_again_at，
-        那個值在這裡丟掉。
+        每筆取 id、kind、usage 的八個欄位（不含 pipes），再加 weekly_used_usd 兩鍵（恆 null；共十二鍵）。
+        usage 經 _usage_fields 組裝，與 list 同一條路徑，所以同一快取狀態下逐值相等；
+        順序依 priority；冷卻只為了 _usage_fields 算 available_again_at，那個值在這裡丟掉。
         """
         now = self._clock.now()
         with self._store.txn() as cur:
@@ -347,10 +346,7 @@ class RegistryService:
         subs = []
         for name, cooldown in rows:
             usage, _ = self._usage_fields({"id": name, "cooldown": cooldown}, now)
-            # 組裝為 internal（例外保底）時，金額也不投影：單筆失敗只影響該筆（delta）。
             usd = {"weekly_used_usd": None, "weekly_used_usd_fetched_at": None}
-            if usage["reason"] != INTERNAL:
-                usd = self._usd_fields(name, now)
             subs.append({
                 "id": name,
                 "kind": provider_for(name).kind,
@@ -745,14 +741,6 @@ class RegistryService:
             return self._usage.source_of(subscription)
         except Exception:
             return None
-
-    def _usd_fields(self, subscription: str, now: _dt.datetime) -> dict:
-        """一覽專用的 weekly_used_usd／weekly_used_usd_fetched_at（design D2）：組裝失敗只讓該筆兩鍵為 null。"""
-        try:
-            return self._usage.usd_fields(subscription, now)
-        except Exception as exc:
-            _LOG.warning("usd unavailable for %s: %s", subscription, type(exc).__name__)
-            return {"weekly_used_usd": None, "weekly_used_usd_fetched_at": None}
 
     def _usage_fields(self, item: dict, now: _dt.datetime) -> tuple[dict, str | None]:
         """list 用：回 (usage, available_again_at)。usage 經 _safe_usage：usage_for 拋例外時回 internal_usage，之後仍依冷卻時間算 available_again_at；其餘步驟拋例外時整筆回 internal＋null。"""
