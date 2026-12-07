@@ -540,7 +540,6 @@ class RealServiceHttpTest(ServerCase):
             "# 測試用假 key\n"
             "CLAUDE_PERSONAL_OAUTH_TOKEN=fake-personal\n"
             "CLAUDE_COMPANY_OAUTH_TOKEN=fake-company\n"
-            "OPENROUTER_API_KEY=fake-openrouter\n"
             "OPENCODE_ZEN_API_KEY=fake-zen\n"
             "OLLAMA_API_KEY=fake-ollama\n"
         )
@@ -662,8 +661,7 @@ class ResolveHttpTest(ServerCase):
 
     REPO_ROOT = Path(__file__).resolve().parent.parent
     FAKE_KEYS = {"claude-personal": "fake-personal", "claude-company": "fake-company",
-                 "openrouter": "fake-openrouter", "opencode-zen": "fake-zen",
-                 "opencode-go": "fake-zen", "groq": "fake-groq",
+                 "opencode-zen": "fake-zen", "groq": "fake-groq",
                  "ollama-cloud": "fake-ollama"}
 
     def setUp(self):
@@ -674,7 +672,6 @@ class ResolveHttpTest(ServerCase):
             "# 測試用假 key\n"
             "CLAUDE_PERSONAL_OAUTH_TOKEN=fake-personal\n"
             "CLAUDE_COMPANY_OAUTH_TOKEN=fake-company\n"
-            "OPENROUTER_API_KEY=fake-openrouter\n"
             "OPENCODE_ZEN_API_KEY=fake-zen\n"
             "GROQ_API_KEY=fake-groq\n"
             "OLLAMA_API_KEY=fake-ollama\n"
@@ -717,17 +714,6 @@ class ResolveHttpTest(ServerCase):
             "GET", "/v1/resolve?agent=opencode&provider=opencode-zen")
         self.assertEqual(status, 200)
         self.assertEqual(self.json_of(payload)["meta"]["model"], "mimo-v2.6-flash-free")
-        # #77：opencode-go 走自己的 endpoint 與 provider id，key 與 zen 共用
-        status, payload = self.call(
-            "GET", "/v1/resolve?agent=opencode&provider=opencode-go")
-        self.assertEqual(status, 200)
-        data = self.json_of(payload)
-        self.assertEqual(data["meta"]["subscription"], "opencode-go")
-        self.assertEqual(data["meta"]["endpoint"],
-                         "https://opencode.ai/inference/go/openai/v1")
-        self.assertEqual(data["meta"]["model"], "beam-free")
-        self.assertEqual(data["env"]["OPENCODE_PROVIDER_ID"], "opencode-go")
-        self.assertEqual(data["env"]["OPENCODE_API_KEY"], "fake-zen")
         # #88：groq 走自己的 endpoint 與 provider id，key 是自己的 GROQ_API_KEY
         status, payload = self.call(
             "GET", "/v1/resolve?agent=opencode&provider=groq")
@@ -978,7 +964,6 @@ class UsageHttpTest(ServerCase):
         keys_path = root / "keys.env"
         keys_path.write_text(
             "CLAUDE_PERSONAL_OAUTH_TOKEN=canary-http-claude\n"
-            "OPENROUTER_API_KEY=canary-http-or\n"
             "OPENCODE_ZEN_API_KEY=canary-http-zen\n"
             f"OLLAMA_API_KEY={self.KEY}\n", encoding="utf-8")
         policy_path = str(Path(__file__).resolve().parent.parent / "policy" / "default.json")

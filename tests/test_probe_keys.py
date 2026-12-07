@@ -15,7 +15,7 @@ def setup(tmp_path, monkeypatch):
     etc.mkdir(parents=True)
     state.mkdir(parents=True)
     source = state / 'keys.env'
-    source.write_text('OLLAMA_API_KEY=VALUE_CANARY\nOPENCODE_ZEN_API_KEY=zen-value\nCLAUDE_PERSONAL_OAUTH_TOKEN=cli-value\nOPENROUTER_API_KEY=OTHER_CANARY\n')
+    source.write_text('OLLAMA_API_KEY=VALUE_CANARY\nOPENCODE_ZEN_API_KEY=zen-value\nCLAUDE_PERSONAL_OAUTH_TOKEN=cli-value\nGROQ_API_KEY=OTHER_CANARY\n')
     monkeypatch.setattr(probe_keys.os, 'geteuid', lambda: 0)
     monkeypatch.setattr(probe_keys.grp, 'getgrnam', lambda name: SimpleNamespace(gr_gid=os.getgid()))
     monkeypatch.setattr(probe_keys, '_owner_ok', lambda info: info.st_uid == os.getuid())

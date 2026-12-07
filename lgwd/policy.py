@@ -15,12 +15,19 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import logging
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
-SUBSCRIPTIONS = ("claude-personal", "claude-company", "opencode-zen", "opencode-go",
-                 "groq", "openrouter", "ollama-cloud", "antigravity-gemini",
+_LOG = logging.getLogger("lgwd.policy")
+
+SUBSCRIPTIONS = ("claude-personal", "claude-company", "opencode-zen",
+                 "groq", "ollama-cloud", "antigravity-gemini",
                  "antigravity-claude-oss", "chatgpt-personal")
+
+# #443：已移除的訂閱。舊的線上 policy 檔仍可能含這兩管；載入時整段忽略並記一行
+# 啟動 log，不讓一行升級卡在舊檔（本人 12-07 裁定）。
+LEGACY_SUBSCRIPTIONS = ("opencode-go", "openrouter")
 AGENTS = ("claude-code", "opencode", "agy", "codex")
 
 # 隱私等級（public < general < real）；缺省 public（fail-closed）。
@@ -33,7 +40,7 @@ SELECTABLE_ROLES = ("impl", "rev", "qa", "arch")
 
 # 條款與設計的否定約束（固定字串的錯誤訊息）
 _CLAUDE_ONLY = ("claude-personal", "claude-company")
-_OPENCODE_ONLY = ("opencode-zen", "opencode-go", "groq")
+_OPENCODE_ONLY = ("opencode-zen", "groq")
 # 沒有憑證的訂閱（kind local-login，#107／#187）：「訂閱 → 唯一 agent」對照表。
 # 每筆訂閱的 agents 只能剛好是 (該 agent,)，其他訂閱的 agents 也 MUST NOT 含該
 # agent（否則 api-key 的 row 會用空 env 被選中）。providers.build_env 的防線集合
@@ -47,7 +54,6 @@ LOCAL_LOGIN_AGENT = MappingProxyType({
 })
 
 
-_OPENROUTER_ALLOW = ("*:free", "openrouter/free")
 
 # groq（#88）：只有**免費層**可用的模型寫進政策檔的 models.allow，不放 "*" 也不放
 # 寬樣式。出廠清單（policy/default.json）取自官方 Free Plan 的 rate limits 表
@@ -253,14 +259,48 @@ def _local_login_allowed() -> dict[str, tuple[str, ...]]:
     return {agent: tuple(names) for agent, names in out.items()}
 
 
+def _drop_legacy(data: dict) -> None:
+    """舊政策檔容忍（#443）：移除已刪除的兩管並記一行 log。
+
+    只動 subscriptions／roles.order／usage 三個可能提到訂閱 id 的地方；
+    被清空的 roles.order 整個角色一併忽略（沒有可選的管）。
+    """
+    dropped = set()
+    subs = data.get("subscriptions")
+    if isinstance(subs, dict):
+        for name in LEGACY_SUBSCRIPTIONS:
+            if name in subs:
+                subs.pop(name)
+                dropped.add(name)
+    roles = data.get("roles")
+    if isinstance(roles, dict):
+        for role in list(roles):
+            spec = roles[role]
+            if not isinstance(spec, dict) or not isinstance(spec.get("order"), list):
+                continue
+            order = [rid for rid in spec["order"] if rid not in LEGACY_SUBSCRIPTIONS]
+            if len(order) != len(spec["order"]):
+                dropped.update(rid for rid in spec["order"] if rid in LEGACY_SUBSCRIPTIONS)
+                spec["order"] = order
+                if not order:
+                    del roles[role]
+    usage = data.get("usage")
+    if isinstance(usage, dict):
+        for name in LEGACY_SUBSCRIPTIONS:
+            if name in usage:
+                usage.pop(name)
+                dropped.add(name)
+    if dropped:
+        _LOG.info("policy contains removed subscriptions %s; ignored",
+                  ", ".join(sorted(dropped)))
+
+
 def load_policy(path: str) -> Policy:
     """驗證規則（不合法丟 PolicyError，訊息說明哪裡錯、不含檔案字串）：
     - subscriptions 的鍵只能是 SUBSCRIPTIONS；
     - claude-personal／claude-company 的 agents 只能剛好是 ["claude-code"]（條款）；
-    - opencode-zen／opencode-go／groq 的 agents 只能剛好是 ["opencode"]（沒有官方的
+    - opencode-zen／groq 的 agents 只能剛好是 ["opencode"]（沒有官方的
       Claude Code 接法；groq 的端點是 OpenAI 相容，見 providers.py）；
-    - openrouter 的 agents 只能剛好是 ["opencode"]（免費模型只經過 opencode；design 決定 3）；
-    - openrouter 的 models.allow 只能是 ["*:free", "openrouter/free"]（只允許免費模型）；
     - antigravity-gemini／antigravity-claude-oss（沒有憑證的訂閱）的 agents 只能剛好是
       ["agy"]（條款）；其他訂閱的 agents 不能含 agy（#347 H1：兩管並存，反檢以「允許的
       本地訂閱集合」判斷，不是逐一拿單一 id 比對）；
@@ -280,6 +320,9 @@ def load_policy(path: str) -> Policy:
     subs = data.get("subscriptions")
     if not isinstance(subs, dict):
         raise PolicyError("policy.subscriptions must be an object")
+    # #443：舊檔含已移除的兩管時先剔除（容忍並忽略，一行 log）。
+    _drop_legacy(data)
+    subs = data["subscriptions"]
     # 驗證順序第 1 步：privacy（先於訂閱 id；值永不進例外）
     for name, spec in subs.items():
         if isinstance(spec, dict):
@@ -308,11 +351,6 @@ def load_policy(path: str) -> Policy:
                 if len(ll_names) == 1:
                     raise PolicyError(f"{agent} is only allowed for {ll_names[0]}")
                 raise PolicyError(f"{agent} is only allowed for local-login subscriptions")
-    if "openrouter" in parsed_subs and parsed_subs["openrouter"].agents != ("opencode",):
-        # 免費模型只經過 opencode（v5 既有 MUST，本 change 補上檢查；design 決定 3）。
-        raise PolicyError("openrouter must only allow opencode")
-    if "openrouter" in parsed_subs and parsed_subs["openrouter"].models_allow != _OPENROUTER_ALLOW:
-        raise PolicyError("openrouter must only allow *:free models")
     max_ahead = data.get("until_max_ahead_seconds")
     if not _positive_int(max_ahead):
         raise PolicyError("policy.until_max_ahead_seconds must be a positive integer")

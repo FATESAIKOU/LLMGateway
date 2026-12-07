@@ -22,24 +22,24 @@ class KeyStoreBasicTests(unittest.TestCase):
         self.path = str(Path(self.tmpdir.name) / "keys.env")
 
     def test_get_and_deployed(self):
-        _write(self.path, f"OPENROUTER_API_KEY={CANARY}\n# 註解\n\nOLLAMA_API_KEY={OTHER}\n")
+        _write(self.path, f"OLLAMA_API_KEY={CANARY}\n# 註解\n\nOPENCODE_ZEN_API_KEY={OTHER}\n")
         store = KeyStore(self.path)
-        self.assertEqual(store.get("openrouter"), CANARY)
-        self.assertTrue(store.deployed("openrouter"))
+        self.assertEqual(store.get("ollama-cloud"), CANARY)
         self.assertTrue(store.deployed("ollama-cloud"))
+        self.assertTrue(store.deployed("opencode-zen"))
         self.assertIsNone(store.last_reload_error)
 
     def test_empty_string_counts_as_not_deployed(self):
-        _write(self.path, "OPENROUTER_API_KEY=\n")
+        _write(self.path, "OLLAMA_API_KEY=\n")
         store = KeyStore(self.path)
-        self.assertIsNone(store.get("openrouter"))
-        self.assertFalse(store.deployed("openrouter"))
+        self.assertIsNone(store.get("ollama-cloud"))
+        self.assertFalse(store.deployed("ollama-cloud"))
 
     def test_missing_key_counts_as_not_deployed(self):
         _write(self.path, "# 空檔，只剩註解\n")
         store = KeyStore(self.path)
-        self.assertIsNone(store.get("openrouter"))
-        self.assertFalse(store.deployed("openrouter"))
+        self.assertIsNone(store.get("ollama-cloud"))
+        self.assertFalse(store.deployed("ollama-cloud"))
 
     def test_unknown_subscription_raises(self):
         _write(self.path, "")
@@ -56,21 +56,19 @@ class KeyStoreBasicTests(unittest.TestCase):
     def test_key_names_cover_all_subscriptions_with_keys(self):
         # 集合斷言不變（只改名字）：有憑證的訂閱都在 KEY_NAMES。antigravity 是沒有
         # 憑證的訂閱（kind local-login），不在這裡、也沒有新增任何鍵名。
+        # #443 移除 openrouter、opencode-go；zen 仍用 OPENCODE_ZEN_API_KEY。
         self.assertEqual(
             set(KEY_NAMES),
-            {"claude-personal", "claude-company", "openrouter", "opencode-zen",
-             "opencode-go", "groq", "ollama-cloud"},
+            {"claude-personal", "claude-company", "opencode-zen",
+             "groq", "ollama-cloud"},
         )
 
-    def test_opencode_go_共用zen的鍵名(self):
-        # #77：Go 與 Zen 共用 OPENCODE_ZEN_API_KEY；key 檔只寫一行，兩個訂閱都讀到
-        self.assertEqual(KEY_NAMES["opencode-go"], "OPENCODE_ZEN_API_KEY")
+    def test_zen用自己的鍵名(self):
+        self.assertEqual(KEY_NAMES["opencode-zen"], "OPENCODE_ZEN_API_KEY")
         _write(self.path, f"OPENCODE_ZEN_API_KEY={CANARY}\n")
         store = KeyStore(self.path)
         self.assertEqual(store.get("opencode-zen"), CANARY)
-        self.assertEqual(store.get("opencode-go"), CANARY)
         self.assertTrue(store.deployed("opencode-zen"))
-        self.assertTrue(store.deployed("opencode-go"))
 
 
 class GroqKeyTests(unittest.TestCase):
@@ -88,7 +86,7 @@ class GroqKeyTests(unittest.TestCase):
         self.assertEqual(store.get("groq"), CANARY)
         self.assertTrue(store.deployed("groq"))
         # 沒有共用的鍵名：只寫 GROQ 不會讓其他把變成已部署
-        self.assertIsNone(store.get("openrouter"))
+        self.assertIsNone(store.get("opencode-zen"))
         self.assertFalse(store.deployed("opencode-zen"))
 
     def test_值不進repr與錯誤訊息(self):
@@ -114,21 +112,21 @@ class KeyStoreReloadTests(unittest.TestCase):
         self.tmpdir = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmpdir.cleanup)
         self.path = str(Path(self.tmpdir.name) / "keys.env")
-        _write(self.path, f"OPENROUTER_API_KEY={CANARY}\n")
+        _write(self.path, f"OLLAMA_API_KEY={CANARY}\n")
         self.store = KeyStore(self.path)
 
     def test_reload_replaces_values(self):
-        _write(self.path, f"OPENROUTER_API_KEY={OTHER}\nOLLAMA_API_KEY={CANARY}\n")
+        _write(self.path, f"OLLAMA_API_KEY={OTHER}\nOPENCODE_ZEN_API_KEY={CANARY}\n")
         self.store.reload()
-        self.assertEqual(self.store.get("openrouter"), OTHER)
-        self.assertEqual(self.store.get("ollama-cloud"), CANARY)
+        self.assertEqual(self.store.get("ollama-cloud"), OTHER)
+        self.assertEqual(self.store.get("opencode-zen"), CANARY)
         self.assertIsNone(self.store.last_reload_error)
 
     def test_bad_format_keeps_old_values(self):
         _write(self.path, "這行沒有等號\n")
         with self.assertRaises(KeyFileError):
             self.store.reload()
-        self.assertEqual(self.store.get("openrouter"), CANARY)
+        self.assertEqual(self.store.get("ollama-cloud"), CANARY)
         self.assertIsNotNone(self.store.last_reload_error)
         self.assertNotIn(CANARY, self.store.last_reload_error)
 
@@ -136,25 +134,25 @@ class KeyStoreReloadTests(unittest.TestCase):
         _write(self.path, f"NOPE_NOT_A_KEY={CANARY}\n")
         with self.assertRaises(KeyFileError) as ctx:
             self.store.reload()
-        self.assertEqual(self.store.get("openrouter"), CANARY)
+        self.assertEqual(self.store.get("ollama-cloud"), CANARY)
         self.assertNotIn(CANARY, str(ctx.exception))
 
     def test_duplicate_key_rejected(self):
-        _write(self.path, f"OPENROUTER_API_KEY={CANARY}\nOPENROUTER_API_KEY={OTHER}\n")
+        _write(self.path, f"OLLAMA_API_KEY={CANARY}\nOLLAMA_API_KEY={OTHER}\n")
         with self.assertRaises(KeyFileError):
             self.store.reload()
-        self.assertEqual(self.store.get("openrouter"), CANARY)
+        self.assertEqual(self.store.get("ollama-cloud"), CANARY)
 
     def test_unreadable_file_keeps_old_values(self):
         Path(self.path).unlink()  # 檔被拿掉，模擬部署中斷
         with self.assertRaises(KeyFileError):
             self.store.reload()
-        self.assertEqual(self.store.get("openrouter"), CANARY)
+        self.assertEqual(self.store.get("ollama-cloud"), CANARY)
 
     def test_whitespace_and_comments_ignored(self):
-        _write(self.path, f"  OPENROUTER_API_KEY  =  {CANARY}  \n# c\n\n")
+        _write(self.path, f"  OLLAMA_API_KEY  =  {CANARY}  \n# c\n\n")
         self.store.reload()
-        self.assertEqual(self.store.get("openrouter"), CANARY)
+        self.assertEqual(self.store.get("ollama-cloud"), CANARY)
 
     def test_no_values_in_repr_or_errors(self):
         self.assertEqual(repr(self.store), "<KeyStore>")

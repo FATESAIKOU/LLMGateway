@@ -32,9 +32,7 @@ PASSWORD_ENV = "LLMGW_KEYS_PASSWORD"
 KEY_NAMES = {
     "claude-personal": "CLAUDE_PERSONAL_OAUTH_TOKEN",
     "claude-company": "CLAUDE_COMPANY_OAUTH_TOKEN",
-    "openrouter": "OPENROUTER_API_KEY",
     "opencode-zen": "OPENCODE_ZEN_API_KEY",
-    "opencode-go": "OPENCODE_ZEN_API_KEY",
     "groq": "GROQ_API_KEY",
     "ollama-cloud": "OLLAMA_API_KEY",
 }

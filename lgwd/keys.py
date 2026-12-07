@@ -1,27 +1,32 @@
 """key 檔（design 決定 5b；spec key-vault）。由 review 實作。
 
 key 檔是 `KEY=VALUE` 一行一把：空行略過，# 開頭為註解，鍵名固定見 KEY_NAMES，
-重複鍵亦視為格式錯誤。值為空字串視同沒部署。
-KEY_NAMES 允許多個訂閱對到同一個鍵名（例 opencode-zen／opencode-go 共用
-OPENCODE_ZEN_API_KEY）；key 檔裡仍只寫一行，不是重複鍵。
+重複鍵亦視為格式錯誤。值為空字串視同沒部署。已移除訂閱留下的舊鍵名
+（LEGACY_KEY_NAMES）整行忽略，不讀值、不記值；其他未知鍵仍拒收。
 鍵名與值兩側空白忽略，值內部空白保留；行內註解不處理，一律視為值的一部分。
 任何 repr、錯誤訊息、log 都 MUST NOT 含值：錯誤訊息只寫行號與種類，不回顯該行內容。
 """
 
 from __future__ import annotations
 
+import logging
 import threading
+
+_LOG = logging.getLogger("lgwd.keys")
 
 # 訂閱 → key 檔裡的鍵名
 KEY_NAMES = {
     "claude-personal": "CLAUDE_PERSONAL_OAUTH_TOKEN",
     "claude-company": "CLAUDE_COMPANY_OAUTH_TOKEN",
-    "openrouter": "OPENROUTER_API_KEY",
     "opencode-zen": "OPENCODE_ZEN_API_KEY",
-    "opencode-go": "OPENCODE_ZEN_API_KEY",
     "groq": "GROQ_API_KEY",
     "ollama-cloud": "OLLAMA_API_KEY",
 }
+
+# 已移除的訂閱留下的舊鍵名（#443）。舊 key 檔仍可能含這些行；載入時整行忽略，
+# 不讀值、不寫值到 log／例外，只記一行不含值的 INFO。與 policy.LEGACY_SUBSCRIPTIONS
+# 對稱。其他未知鍵仍照舊拒收。
+LEGACY_KEY_NAMES = ("OPENROUTER_API_KEY",)
 
 
 class KeyFileError(ValueError):
@@ -30,6 +35,7 @@ class KeyFileError(ValueError):
 
 def _parse(text: str) -> dict[str, str]:
     values: dict[str, str] = {}
+    ignored_legacy = False
     for lineno, raw in enumerate(text.splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
@@ -38,11 +44,16 @@ def _parse(text: str) -> dict[str, str]:
         name = name.strip()
         if not sep or not name:
             raise KeyFileError(f"line {lineno}: not KEY=VALUE")
+        if name in LEGACY_KEY_NAMES:
+            ignored_legacy = True
+            continue  # 已移除的舊鍵：忽略整行（不讀值）
         if name not in KEY_NAMES.values():
             raise KeyFileError(f"line {lineno}: unknown key")
         if name in values:
             raise KeyFileError(f"line {lineno}: duplicate key")
         values[name] = value.strip()
+    if ignored_legacy:
+        _LOG.info("key file contains removed key(s); ignored")
     return values
 
 

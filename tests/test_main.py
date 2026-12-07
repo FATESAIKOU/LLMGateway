@@ -31,10 +31,8 @@ from tests.subprocess_policy import usage_all_disabled
 from tests.proc_util import alive   # 殭屍算死（#136）
 REPO = Path(__file__).resolve().parent.parent
 FAKE_KEYS = {sub: f"test-main-{sub}-000" for sub in
-             ("claude-personal", "claude-company", "openrouter",
-              "opencode-zen", "opencode-go", "groq", "ollama-cloud")}
-# #77：opencode-go 與 zen 共用同一個鍵名（key 檔只有一行）
-FAKE_KEYS["opencode-go"] = FAKE_KEYS["opencode-zen"]
+             ("claude-personal", "claude-company",
+              "opencode-zen", "groq", "ollama-cloud")}
 
 
 def write_policy(root):
@@ -159,8 +157,8 @@ class ApiTest(MainCase):
         status, raw = http_get(self.base + "/v1/subscriptions")
         self.assertEqual(status, 200)  # 不做應用層認證
         data = json.loads(raw)
-        # #187 P4：出廠政策多了 chatgpt-personal（原本六筆）；#347 PR1：antigravity 拆兩管（七筆→八筆）
-        self.assertEqual(len(data["subscriptions"]), 8)
+        # #443：移除 opencode-go、openrouter 後為六筆
+        self.assertEqual(len(data["subscriptions"]), 6)
         blob = raw.decode()
         for value in FAKE_KEYS.values():
             self.assertNotIn(value, blob)
@@ -450,10 +448,6 @@ class UsageGatewayTest(unittest.TestCase):
     BALANCE = json.dumps({"included": {
         "session": {"remaining_percent": 75, "resets_at": "2026-10-12T07:00:00Z"},
         "weekly": {"remaining_percent": 40, "resets_at": "2026-10-14T00:00:00Z"}}}).encode()
-    OPENROUTER_BALANCE = json.dumps({"data": {
-        "free_model_daily_requests": {"used": 10, "limit": 50, "remaining": 40},
-        "limit": 100.0, "limit_remaining": 45.0}}).encode()
-
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -467,8 +461,7 @@ class UsageGatewayTest(unittest.TestCase):
         if usage is None:
             # 出廠政策已開啟 Claude（#60 階段 C）；不談 Claude 的測試一律明確關閉，
             # 免得 list 一列就 spawn 真的 `claude`（測試要自足）。
-            usage = {"claude-personal": {"enabled": False},
-                     "openrouter": {"enabled": False}}
+            usage = {"claude-personal": {"enabled": False}}
         obj["usage"] = usage
         path = self.root / "policy.json"
         path.write_text(json.dumps(obj), encoding="utf-8")
@@ -476,8 +469,6 @@ class UsageGatewayTest(unittest.TestCase):
 
     def http(self, url, headers, timeout):
         self.requests.append(headers["Authorization"])
-        if "openrouter.ai" in url:
-            return 200, {}, self.OPENROUTER_BALANCE
         return 200, {}, self.BALANCE
 
     def claude_command(self, mode):
@@ -527,34 +518,6 @@ class UsageGatewayTest(unittest.TestCase):
         gw.service._clock.advance(seconds=121)       # 過 TTL
         self.items(base); gw._usage.wait_idle()
         self.assertEqual(self.requests[-1], "Bearer test-main-rotated-222")
-
-    def test_換key後取用量用新key_openrouter(self):
-        gw, base = self.gateway(usage={"ollama-cloud": {"enabled": False},
-                                      "openrouter": {"enabled": True}})
-        rotate(str(self.root / "keys.env"),
-               key_text({**FAKE_KEYS, "openrouter": "canary-or-old"}))
-        self.items(base); gw._usage.wait_idle()
-        self.assertEqual(self.requests[-1], "Bearer canary-or-old")
-        rotate(str(self.root / "keys.env"),
-               key_text({**FAKE_KEYS, "openrouter": "canary-or-new"}))
-        gw.service._clock.advance(seconds=121)       # 過 TTL
-        self.items(base); gw._usage.wait_idle()
-        self.assertEqual(self.requests[-1], "Bearer canary-or-new")
-
-    def test_換key後取用量用新key_openrouter_直接走usage(self):
-        gw, _ = self.gateway(usage={"ollama-cloud": {"enabled": False},
-                                    "openrouter": {"enabled": True}})
-        rotate(str(self.root / "keys.env"),
-               key_text({**FAKE_KEYS, "openrouter": "canary-or-old"}))
-        gw._usage.usage_for("openrouter")
-        gw._usage.wait_idle()
-        self.assertEqual(self.requests[-1], "Bearer canary-or-old")
-        rotate(str(self.root / "keys.env"),
-               key_text({**FAKE_KEYS, "openrouter": "canary-or-new"}))
-        gw.service._clock.advance(seconds=121)       # 過 TTL
-        gw._usage.usage_for("openrouter")
-        gw._usage.wait_idle()
-        self.assertEqual(self.requests[-1], "Bearer canary-or-new")
 
     def test_Claude預設關閉_不起子行程(self):
         # 預設關閉測試：用明確 disabled（出廠已開，不能再假設預設關閉）

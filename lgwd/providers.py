@@ -2,7 +2,7 @@
 與 provider 有關的欄位（provider、kind、endpoint）。政策檔只管 priority、agents、models。
 
 - anthropic：Claude 訂閱（claude-subscription），endpoint 為 null（由 agent 直連）；
-- openrouter、ollama-cloud、opencode-zen、opencode-go、groq：api-key，各帶自己的 endpoint。
+- ollama-cloud、opencode-zen、groq：api-key，各帶自己的 endpoint。
 - google：Antigravity（agy）的訂閱（local-login，#107）；沒有憑證、endpoint 為
   null，resolve 的 env 恆為 {}，也不提供 usage fetcher。
 - 把（provider、kind、agent）＋key＋model 組成 resolve 的 env 由 build_env（design 決定 2）；
@@ -108,17 +108,6 @@ class AnthropicProvider(CredentialProvider):
                                   work_dir=deps.claude_work_dir)
 
 
-class OpenRouterProvider(CredentialProvider):
-    provider = "openrouter"
-    kind = "api-key"
-    endpoint = "https://openrouter.ai/api"
-    opencode_provider_id = "openrouter"
-
-    def make_usage_fetcher(self, deps: "UsageDeps"):
-        from .usage_openrouter import OpenRouterUsageFetcher
-        return OpenRouterUsageFetcher(http_get=deps.http_get, clock=deps.clock)
-
-
 class OllamaCloudProvider(CredentialProvider):
     provider = "ollama-cloud"
     kind = "api-key"
@@ -135,13 +124,6 @@ class OpenCodeZenProvider(CredentialProvider):
     kind = "api-key"
     endpoint = "https://opencode.ai/zen/v1"
     opencode_provider_id = "opencode"
-
-
-class OpenCodeGoProvider(CredentialProvider):
-    provider = "opencode-go"
-    kind = "api-key"
-    endpoint = "https://opencode.ai/inference/go/openai/v1"
-    opencode_provider_id = "opencode-go"
 
 
 class GroqProvider(CredentialProvider):
@@ -191,9 +173,7 @@ class OpenAIProvider(CredentialProvider):
 PROVIDERS: dict[str, CredentialProvider] = {
     "claude-personal": AnthropicProvider(),
     "claude-company": AnthropicProvider(),
-    "openrouter": OpenRouterProvider(),
     "opencode-zen": OpenCodeZenProvider(),
-    "opencode-go": OpenCodeGoProvider(),
     "groq": GroqProvider(),
     "ollama-cloud": OllamaCloudProvider(),
     "antigravity-gemini": GoogleProvider(),

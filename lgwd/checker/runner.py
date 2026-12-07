@@ -7,7 +7,7 @@ import logging
 import os
 from typing import Mapping
 
-from .adapters import check_go, check_ollama
+from .adapters import check_ollama
 from .client import SocketClient
 from .probe import probe
 from .handoff import read_handoff
@@ -23,15 +23,12 @@ _LOG = logging.getLogger(__name__)
 
 _ADAPTERS = {
     "ollama-cloud": check_ollama,
-    "opencode-go": check_go,
 }
 
 
 def _env_key_for(subscription: str, env: Mapping[str, str]) -> str | None:
     if subscription == "ollama-cloud":
         return env.get("OLLAMA_API_KEY")
-    if subscription == "opencode-go":
-        return env.get("OPENCODE_ZEN_API_KEY") or env.get("OPENCODE_GO_API_KEY")
     return None
 
 
@@ -160,7 +157,7 @@ def _submit(result, client, source, start=None):
 def _check_one(sub, entry, client, env, http_get):
     if not isinstance(entry, dict) or entry.get("probe_enabled") is not True:
         return
-    if sub in ("ollama-cloud", "opencode-go"):
+    if sub == "ollama-cloud":
         _check_legacy_go(sub, entry, client, env, http_get)
         return
     if sub != "opencode-zen":

@@ -1,4 +1,4 @@
-"""First-batch HTTP availability adapters (Ollama and Go).
+"""HTTP availability adapters (Ollama).
 
 Standalone implementation: does not import ``lgwd`` runtime internals.
 """
@@ -18,23 +18,15 @@ OLLAMA_HOST = "ollama.com"
 OLLAMA_PATH = "/api/balance"
 OLLAMA_URL = f"https://{OLLAMA_HOST}{OLLAMA_PATH}"
 
-GO_HOST = "opencode.ai"
-GO_PATH = "/inference/go/v1/usage"
-GO_URL = f"https://{GO_HOST}{GO_PATH}"
-
-ALLOWED_HOSTS = frozenset({OLLAMA_HOST, GO_HOST})
+ALLOWED_HOSTS = frozenset({OLLAMA_HOST})
 ALLOWED_ENDPOINTS = frozenset({
     (OLLAMA_HOST, OLLAMA_PATH),
-    (GO_HOST, GO_PATH),
 })
 
 TIMEOUT_SECONDS = 10.0
 MAX_BODY = 65536
 _READ_CHUNK_SIZE = 4096
 
-_GO_METERS = ("rolling", "weekly", "monthly")
-_GO_OK_STATUSES = frozenset({"ok", "available", "active", "normal"})
-_GO_RATE_LIMIT_STATUSES = frozenset({"rate-limited", "rate_limited", "exhausted", "limited"})
 # 403 body 的 error.type 白名單；不在內的一律記 "other"，不印原文。
 _AUTH_ERROR_TYPES = frozenset({"EntitlementError", "PermissionError", "AuthenticationError"})
 
@@ -229,61 +221,6 @@ def _parse_ollama_balance(body: bytes) -> AdapterResult:
     return AdapterResult(False, "rate_limit", cooldown)
 
 
-def _parse_go_usage(body: bytes) -> AdapterResult:
-    try:
-        data = json.loads(body.decode("utf-8"))
-    except (ValueError, UnicodeError):
-        return AdapterResult(False, "parse")
-    if not isinstance(data, dict):
-        return AdapterResult(False, "parse")
-    usage = data.get("usage")
-    if not isinstance(usage, dict):
-        return AdapterResult(False, "parse")
-
-    observed = 0
-    rate_limited = False
-    unhealthy_status = False
-    reset_dts: list[_dt.datetime] = []
-
-    for name in _GO_METERS:
-        if name not in usage or usage[name] is None:
-            continue
-        meter = usage[name]
-        if not isinstance(meter, dict):
-            return AdapterResult(False, "parse")
-        percent = meter.get("percent")
-        status = meter.get("status")
-        if not _is_finite_number(percent) or not 0 <= percent <= 100:
-            return AdapterResult(False, "parse")
-        if not isinstance(status, str) or not status.strip():
-            return AdapterResult(False, "parse")
-
-        reset_dt: _dt.datetime | None = None
-        if "resetsAt" in meter and meter["resetsAt"] is not None:
-            try:
-                reset_dt = _parse_rfc3339_utc(meter["resetsAt"])
-            except ValueError:
-                return AdapterResult(False, "parse")
-
-        observed += 1
-        norm_status = status.strip().lower()
-        if percent >= 100 or norm_status in _GO_RATE_LIMIT_STATUSES:
-            rate_limited = True
-            if reset_dt is not None:
-                reset_dts.append(reset_dt)
-        elif norm_status not in _GO_OK_STATUSES:
-            unhealthy_status = True
-
-    if observed == 0:
-        return AdapterResult(False, "parse")
-    if rate_limited:
-        cooldown = _format_rfc3339_utc(max(reset_dts)) if reset_dts else None
-        return AdapterResult(False, "rate_limit", cooldown)
-    if unhealthy_status:
-        return AdapterResult(False, "upstream_error", None)
-    return AdapterResult(True, None, None)
-
-
 def _auth_error_type(body: bytes) -> str:
     """Classify a 403 body into a fixed token; never returns the raw body or message."""
     try:
@@ -331,8 +268,3 @@ def _fetch_and_parse(url: str, key: str | None, parser, http_get=None) -> Adapte
 def check_ollama(key: str | None, http_get=None) -> AdapterResult:
     """Check ``ollama-cloud`` availability via ``/api/balance``."""
     return _fetch_and_parse(OLLAMA_URL, key, _parse_ollama_balance, http_get=http_get)
-
-
-def check_go(key: str | None, http_get=None) -> AdapterResult:
-    """Check ``opencode-go`` availability via ``/inference/go/v1/usage``."""
-    return _fetch_and_parse(GO_URL, key, _parse_go_usage, http_get=http_get)

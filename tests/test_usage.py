@@ -148,9 +148,9 @@ class AvailableAgainAtTest(unittest.TestCase):
 
 class TriggerTest(unittest.TestCase):
     def test_沒有fetcher是not_applicable(self):
-        # C-2a：空的 UsageService 下，表外 id（openrouter 在此沒有 fetcher）得通用 note、reason unavailable
+        # C-2a：空的 UsageService 下，表外 id（groq 在此沒有 fetcher）得通用 note、reason unavailable
         service = UsageService(FakeClock(BASE))
-        self.assertEqual(service.usage_for("openrouter"),
+        self.assertEqual(service.usage_for("groq"),
                          {"status": "not_applicable", "source": None, "fetched_at": None,
                           "stale": None, "reason": "unavailable", "note": usage_mod.GENERIC_NOTE,
                           "session": None, "weekly": None, "pipes": []})
@@ -467,63 +467,6 @@ class PipesContractTest(unittest.TestCase):
         self.assertEqual(u_empty["reason"], "no_windows")
         self.assertEqual(u_empty["pipes"], [])
 
-    def test_C4_OpenRouter_free_daily與session逐值相等(self):
-        # OpenRouter free_model_daily_requests 讀到 -> pipes 有 free_daily (models ["*:free","openrouter/free"])，session 與其逐值相等
-        midnight = at(hours=5)
-        e = self.entry(wins={"session": (80.0, midnight), "weekly": None})
-        u = build_usage("openrouter-api-key", e, at(seconds=10), 120)
-        self.assertEqual(u["status"], "ok")
-        self.assertEqual(len(u["pipes"]), 1)
-        p = u["pipes"][0]
-        self.assertEqual(p, {
-            "id": "free_daily",
-            "models": ["*:free", "openrouter/free"],
-            "models_except": [],
-            "remaining_percent": 80.0,
-            "resets_at": to_rfc3339(midnight),
-        })
-        self.assertEqual(u["session"]["remaining_percent"], p["remaining_percent"])
-        self.assertEqual(u["session"]["resets_at"], p["resets_at"])
-        self.assertIsNone(u["weekly"])
-
-    def test_C5_OpenRouter_credits導出(self):
-        # OpenRouter 有 credits -> 多一根 credits（percent, resets_at null, models_except free 樣式），session 仍只由 free_daily 導出
-        midnight = at(hours=5)
-        e = self.entry(wins={
-            "session": (80.0, midnight),
-            "weekly": None,
-            "credits": (40.0, None),
-        })
-        u = build_usage("openrouter-api-key", e, at(seconds=10), 120)
-        self.assertEqual(u["status"], "ok")
-        self.assertEqual(u["session"]["remaining_percent"], 80.0)
-        self.assertEqual(len(u["pipes"]), 2)
-        p_free, p_cred = u["pipes"]
-        self.assertEqual(p_free["id"], "free_daily")
-        self.assertEqual(p_cred, {
-            "id": "credits",
-            "models": ["*"],
-            "models_except": ["*:free", "openrouter/free"],
-            "remaining_percent": 40.0,
-            "resets_at": None,
-        })
-
-    def test_C6_只有credits讀到時status為ok且session為null(self):
-        # 只有 credits 讀到、free_model_daily_requests 缺 -> status: ok，session 為 null，pipes 只有 credits
-        e = self.entry(wins={
-            "session": None,
-            "weekly": None,
-            "credits": (45.0, None),
-        })
-        u = build_usage("openrouter-api-key", e, at(seconds=10), 120)
-        self.assertEqual(u["status"], "ok")
-        self.assertIsNone(u["session"])
-        self.assertIsNone(u["weekly"])
-        self.assertEqual(len(u["pipes"]), 1)
-        self.assertEqual(u["pipes"][0]["id"], "credits")
-        self.assertEqual(u["pipes"][0]["remaining_percent"], 45.0)
-        self.assertIsNone(u["pipes"][0]["resets_at"])
-
     def test_C7_管子resets_at過期與null過期處理(self):
         # 管子 resets_at 已過 -> 不在 pipes；全部都沒有 -> unknown/stale_expired。resets_at 為 null 超過 6 小時一併消失
         # 1. 兩根管子，其中一根已過
@@ -550,39 +493,14 @@ class PipesContractTest(unittest.TestCase):
         self.assertEqual(u_exp["reason"], "stale_expired")
         self.assertEqual(u_exp["pipes"], [])
 
-        # 3. resets_at 為 null 的 credits 在 6 小時內仍在，超過 6 小時消失
-        wins_cred = {
-            "session": None,
-            "weekly": None,
-            "credits": (50.0, None),
-        }
-        e_cred = self.entry(fetched=BASE, wins=wins_cred)
-        u_within = build_usage("openrouter-api-key", e_cred, at(hours=5, minutes=59), 120)
-        self.assertEqual(u_within["status"], "ok")
-        self.assertEqual(len(u_within["pipes"]), 1)
-
-        u_after = build_usage("openrouter-api-key", e_cred, at(hours=6, seconds=1), 120)
-        self.assertEqual(u_after["status"], "unknown")
-        self.assertEqual(u_after["reason"], "stale_expired")
-        self.assertEqual(u_after["pipes"], [])
+        # 3. 刪除（#443）：原 OpenRouter credits 的 resets_at null 測試已隨該管移除。
 
     def test_C8_available_again_at算法不變_只由session_weekly計算(self):
-        # available_again_at 算法不變：只有 credits 為 0 時仍為 null；session/weekly 為 0 時與現行相同
-        # 只有 credits 為 0（由 build_usage 產生，驗證 credits 不在 WINDOWS 裡、不影響 session/weekly 與 available_again_at）
-        e_cred_zero = self.entry(wins={
-            "session": None,
-            "weekly": None,
-            "credits": (0.0, None),
-        })
-        u_cred_zero = build_usage("openrouter-api-key", e_cred_zero, BASE, 120)
-        self.assertEqual(set(u_cred_zero), SHAPE)
-        self.assertNotIn("credits", u_cred_zero)  # credits 絕不作為 usage 的一級鍵
-        self.assertIsNone(available_again_at(u_cred_zero, None, BASE, True))
-
+        # available_again_at 算法不變：只看 session／weekly，pipes 不影響
         # session 為 0
         u_sess_zero = {
             "status": "ok",
-            "source": "openrouter-api-key",
+            "source": "ollama-api-balance",
             "session": {"remaining_percent": 0.0, "resets_at": to_rfc3339(at(hours=2))},
             "weekly": None,
             "pipes": [{
@@ -620,33 +538,15 @@ class PipesContractTest(unittest.TestCase):
 
     def test_C9_not_applicable的pipes是空陣列且不觸發取用量(self):
         service = UsageService(FakeClock(BASE))
-        for p in ("opencode-zen", "opencode-go", "antigravity-gemini"):
+        for p in ("opencode-zen", "antigravity-gemini"):
             with self.subTest(provider=p):
                 u = service.usage_for(p)
                 self.assertEqual(u["status"], "not_applicable")
                 self.assertIsNone(u["source"])
                 self.assertEqual(u["pipes"], [])
 
-    def test_C10_canary不出現在usage與pipes中(self):
-        # 回應（含 pipes）找不到 key/token、絕對值 canary (limit 12345.678, limit_remaining 4938.2712)、上游原文標籤
-        canary_limit = 12345.678
-        canary_rem = 4938.2712
-        pct = canary_rem / canary_limit * 100
-        e = self.entry(wins={
-            "session": (80.0, at(hours=3)),
-            "weekly": None,
-            "credits": (pct, None),
-        })
-        u = build_usage("openrouter-api-key", e, BASE, 120)
-        dump = json.dumps(u)
-        self.assertNotIn("12345.678", dump)
-        self.assertNotIn("4938.2712", dump)
-        self.assertNotIn("free_model_daily_requests", dump)
-        self.assertNotIn("limit_remaining", dump)
-
-
-# 出廠五個 not_applicable 訂閱（design D5；antigravity 拆兩管：gemini 與 claude-oss）
-FACTORY_NOT_APPLICABLE = ("opencode-zen", "opencode-go", "antigravity-gemini",
+# 出廠四個 not_applicable 訂閱（design D5；antigravity 拆兩管：gemini 與 claude-oss）
+FACTORY_NOT_APPLICABLE = ("opencode-zen", "antigravity-gemini",
                           "antigravity-claude-oss", "chatgpt-personal")
 FORBIDDEN_FOR_OK_UNKNOWN = {"no_quota_api", "unavailable"}
 

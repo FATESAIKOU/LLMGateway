@@ -1,6 +1,6 @@
 ---
 name: model-rotation-survey
-description: 調查 OpenRouter／Zen 免費、Ollama Cloud、Claude、ChatGPT／codex 的可用模型，更新 docs/model-rotation.md 並開 PR；`apply` 模式依 PR 上本人的 comment 修改。只准手動觸發。
+description: 調查 Zen 免費、Ollama Cloud、Claude、ChatGPT／codex 的可用模型，更新 docs/model-rotation.md 並開 PR；`apply` 模式依 PR 上本人的 comment 修改。只准手動觸發。
 disable-model-invocation: true
 ---
 
@@ -54,7 +54,7 @@ disable-model-invocation: true
 
 > 查一下 openrouter 跟 opencode 目前的免費模型表，欄位是：模型名、推估每天可用免費 token 量（以某一個模型的免費 token 量為 1，給出其他模型可用量的比例）、terminal 能力、coding 能力、抽象架構設計能力、綜合能力（按照這個由高到低排序）、提供商
 
-範圍於 2026-10-25 擴大，#196 再納入 ChatGPT／codex：除 OpenRouter／Zen（opencode）免費模型外，還含 Ollama Cloud（付費）、Claude（訂閱）與 ChatGPT／codex（訂閱；provider=openai、agent=codex）。欄位在原文之外另加兩欄：
+範圍於 2026-10-25 擴大，#196 再納入 ChatGPT／codex：除 Zen（opencode）免費模型外，還含 Ollama Cloud（付費）、Claude（訂閱）與 ChatGPT／codex（訂閱；provider=openai、agent=codex）。2026-12-07 #443 起不再調查 OpenRouter。欄位在原文之外另加兩欄：
 
 - **可用的 agent**：該模型能用哪個 coding agent 呼叫。
 - **計入週用量節流**：這個模型的用量是否計入週用量規則（週用量 70% 放慢、90% 停）的節流。
@@ -65,7 +65,6 @@ disable-model-invocation: true
 
 | 提供商 | 取清單的方式 | key | 抓不到時 |
 |---|---|---|---|
-| OpenRouter | `GET https://openrouter.ai/api/v1/models`；id 結尾 `:free` 或 pricing 皆 `"0"` 為免費，兩者不一致標「待確認」，排除非聊天模型 | 免 key | 不列 |
 | Zen | 價格表 `https://opencode.ai/docs/zen/`，Input／Output 皆 `Free` 為準；`https://opencode.ai/inference/v1/models`（只有 id）用來核對 id | 免 key | 不列 |
 | Ollama Cloud | `GET https://ollama.com/api/tags`，模型名以回傳為準（app／CLI 用 `<名>:cloud`） | 免 key | 回非 2xx 則整家標「查不到」 |
 | ChatGPT／codex | 官方訂閱登入模型說明 `https://learn.chatgpt.com/docs/models`；額度／冷卻說明 `https://learn.chatgpt.com/docs/pricing`；AA 分數來源同下列能力欄 | 免 key；不讀登入檔、不呼叫訂閱 API | 可用 id 查不到即標「查不到」；退役者不列為可用 |
@@ -89,19 +88,19 @@ disable-model-invocation: true
 
 `官方數字`（附 URL＋讀取日期）／`推估`／`共用`／`查不到`／`主觀`。查不到不填猜測值。
 
-另有兩個固定值會出現在格子裡：`待確認`（OpenRouter 的 `:free` 與 pricing 兩者不一致，無法判斷是否免費）、`依訂閱`（Ollama Cloud、Claude、ChatGPT／codex 的額度隨訂閱方案而變，不寫額度）。
+另有兩個固定值會出現在格子裡：`待確認`（Zen 的 `:free` 與 pricing 兩者不一致，無法判斷是否免費）、`依訂閱`（Ollama Cloud、Claude、ChatGPT／codex 的額度隨訂閱方案而變，不寫額度）。
 
 ### 各欄填法
 
-- **比例**：不設基準，只標來源。OpenRouter 免費額度是整個帳號共用的請求數上限（`https://openrouter.ai/docs/api-reference/limits`），標「共用」；Zen 官方未公布數字，標「查不到」；Ollama Cloud、Claude、ChatGPT／codex 列標「依訂閱」。
+- **比例**：不設基準，只標來源。Zen 官方未公布數字，標「查不到」；Ollama Cloud、Claude、ChatGPT／codex 列標「依訂閱」。
 - **terminal**：AA（Artificial Analysis）Terminal-Bench，尺度 0–100，附 URL＋日期。
 - **coding**：AA Coding Index，尺度 0–100，附 URL＋日期。
 - **抽象架構設計**：AA Intelligence Index；榜上沒有才標「主觀」，尺度 0–100。表頭註明「標『主觀』的是 AI 判斷，非實測」。
 - **綜合**：只看 Intelligence Index（避免三欄重疊重複計分）。榜上沒有的模型，綜合欄標「主觀」並給 0–100，排序時照該值。
 - **AA 多檔位**：同一模型在 AA 榜單有多個 effort 檔位時，各 AA 指標欄（含綜合）取最高檔分數。
 - **排序**：主排序鍵為綜合，由高到低。
-- **可用的 agent**：依 `policy/default.json` 各訂閱的 `agents` 欄位填（執行時重讀，以檔案為準）。目前：Claude 列只寫 `claude-code`（原版 Claude Code）；Ollama Cloud 列 `claude-code`、`opencode`；OpenRouter、Zen 列 `opencode`；ChatGPT／codex 依 `chatgpt-personal.agents`（目前只有 `codex`），不由模型 allow 清單推定實測可用性。
-- **計入週用量節流**：依提供商填。Claude 訂閱「是（週）」；ChatGPT／codex「是（週，推估）」：這是週用量節流的保守政策分類，不代表 Gateway 已能讀取週用量；目前 U0 為 `not_applicable`。公開 pricing 說明有 5 小時窗口（部分方案例外）及可能適用的週上限，本機／雲端共用；不可推論各模型共用單一桶，不寫帳號額度，冷卻不猜恢復時間；Ollama Cloud「否（每月用量額度，官方數字）」，來源寫成官方公開文件 URL（`https://ollama.com/pricing`、`https://docs.ollama.com/api/balance`）與該列讀取日期（格內只放值與來源；舊方案帳號的說明留在 docs/model-rotation.md，本 skill 不帶 key、不查 `/api/balance`）（只寫這句；帳號、方案細節、餘額不寫入本 repo）；免費（OpenRouter、Zen）「否」。
+- **可用的 agent**：依 `policy/default.json` 各訂閱的 `agents` 欄位填（執行時重讀，以檔案為準）。目前：Claude 列只寫 `claude-code`（原版 Claude Code）；Ollama Cloud 列 `claude-code`、`opencode`；Zen 列 `opencode`；ChatGPT／codex 依 `chatgpt-personal.agents`（目前只有 `codex`），不由模型 allow 清單推定實測可用性。
+- **計入週用量節流**：依提供商填。Claude 訂閱「是（週）」；ChatGPT／codex「是（週，推估）」：這是週用量節流的保守政策分類，不代表 Gateway 已能讀取週用量；目前 U0 為 `not_applicable`。公開 pricing 說明有 5 小時窗口（部分方案例外）及可能適用的週上限，本機／雲端共用；不可推論各模型共用單一桶，不寫帳號額度，冷卻不猜恢復時間；Ollama Cloud「否（每月用量額度，官方數字）」，來源寫成官方公開文件 URL（`https://ollama.com/pricing`、`https://docs.ollama.com/api/balance`）與該列讀取日期（格內只放值與來源；舊方案帳號的說明留在 docs/model-rotation.md，本 skill 不帶 key、不查 `/api/balance`）（只寫這句；帳號、方案細節、餘額不寫入本 repo）；免費（Zen）「否」。
 - **來源與讀取日期**：每列註明各格的來源 URL 與讀取日期（YYYY-MM-DD）。
 
 ### ChatGPT／codex 公開來源判讀

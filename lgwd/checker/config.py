@@ -15,9 +15,7 @@ MAX_CONFIG_BYTES = 65536
 KNOWN_NON_ZEN_SUBSCRIPTIONS = (
     "claude-personal",
     "claude-company",
-    "opencode-go",
     "groq",
-    "openrouter",
     "ollama-cloud",
     "antigravity-gemini",
     "antigravity-claude-oss",
@@ -26,8 +24,6 @@ KNOWN_NON_ZEN_SUBSCRIPTIONS = (
 
 SUBSCRIPTION_SOURCES = {
     "ollama-cloud": "api",
-    "opencode-go": "api",
-    "openrouter": "api",
     "groq": "api",
     "claude-personal": "probe",
     "claude-company": "probe",

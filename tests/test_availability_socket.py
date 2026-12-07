@@ -4,7 +4,6 @@ import json
 import os
 import socket
 import threading
-from dataclasses import replace
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -18,10 +17,7 @@ class TestWriter(RegistryCase):
     def setUp(self):
         super().setUp()
         self.writer = Writer(self.service, 12345)
-        self.sub = 'opencode-go'
-        # 出廠政策隱藏 opencode-go（C-4）；這裡驗證讀取語意，先把它打開。
-        self.policy.subscriptions[self.sub] = replace(
-            self.policy.subscriptions[self.sub], availability_enabled=True)
+        self.sub = 'opencode-zen'
 
     def start_seq(self):
         return self.writer.handle({'op':'start','subscription':self.sub}, 12345)['start_seq']
@@ -350,13 +346,11 @@ def test_socket_start_failure_keeps_gateway_running():
 def test_socket_start_failure_projection_reads_cooldown():
     # C-8：socket 建立失敗不拖垮 lgwd；無有效快照時依整管冷卻推算，未冷卻的管仍可讀。
     from lgwd.main import Gateway
-    from tests.test_availability import enable
     case = RegistryCase(methodName='runTest')
     case.setUp()
     try:
-        enable(case, 'opencode-go')
         case.service.register_cooldown(
-            'opencode-go',
+            'opencode-zen',
             {'until': to_rfc3339(case.clock.now() + dt.timedelta(seconds=300))})
         gateway = object.__new__(Gateway)
         gateway._service = case.service
@@ -369,8 +363,8 @@ def test_socket_start_failure_projection_reads_cooldown():
         gateway._thread.join(2)
         assert gateway._availability_server is None
         items = {x['id']: x for x in case.service.availability()['items']}
-        assert items['opencode-go']['available'] is False
-        assert items['opencode-go']['source'] == 'cooldown'
+        assert items['opencode-zen']['available'] is False
+        assert items['opencode-zen']['source'] == 'cooldown'
         assert items['ollama-cloud']['available'] is True
         assert items['ollama-cloud']['source'] == 'cooldown'
     finally:
@@ -412,7 +406,7 @@ def test_manual_rejects_non_zen():
     case = TestWriter(methodName='test_access_and_validation')
     case.setUp()
     try:
-        result = case.writer.handle({'op': 'commit', 'subscription': case.sub,
+        result = case.writer.handle({'op': 'commit', 'subscription': 'ollama-cloud',
                                      'source': 'manual', 'available': True}, 0)
         assert result == {'ok': False, 'error': 'invalid_request'}
     finally:
