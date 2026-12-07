@@ -455,6 +455,9 @@ class C7ShapeTests(AvailabilityCase):
         # #441：只讀快取（cached_usage）；不得走會觸發背景取用量的 usage_for。
         self.service._usage.cached_usage.assert_called()
         self.service._usage.usage_for.assert_not_called()
+        # 除了 cached_usage，其他 usage 方法一律不准碰（保留原斷言的強度）。
+        self.assertEqual(
+            [c for c in self.service._usage.method_calls if c[0] != "cached_usage"], [])
 
     def test_cli_and_client_pass_through_projection(self):
         from lgw.client import Client, Result
