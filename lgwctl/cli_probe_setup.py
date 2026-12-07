@@ -113,6 +113,8 @@ class Deps:
     home_root: str = "/home"
     which: Callable = shutil.which
     stat: Callable = os.stat
+    lstat: Callable = os.lstat
+    realpath: Callable = os.path.realpath
     listdir: Callable = os.listdir
     getpwuid: Callable = pwd.getpwuid
     getgrgid: Callable = grp.getgrgid
@@ -178,6 +180,17 @@ def _stat(deps: Deps, path: str):
         return None
 
 
+def _lstat(deps: Deps, path: str):
+    """``lstat`` 且拒絕 symlink（視為不存在）：候選 home 與登入路徑不跟隨連結。"""
+    try:
+        info = deps.lstat(path)
+    except OSError:
+        return None
+    if stat.S_ISLNK(info.st_mode):
+        return None
+    return info
+
+
 def _candidate_homes(deps: Deps) -> list:
     try:
         names = deps.listdir(deps.home_root)
@@ -186,7 +199,7 @@ def _candidate_homes(deps: Deps) -> list:
     homes = []
     for name in sorted(names):
         home = os.path.join(deps.home_root, name)
-        info = _stat(deps, home)
+        info = _lstat(deps, home)
         if info is not None and stat.S_ISDIR(info.st_mode):
             homes.append(home)
     return homes
@@ -199,8 +212,8 @@ def detect_provider(deps: Deps) -> Detection:
         codex = os.path.join(home, ".local", "state", "mlp", "codex")
         token = os.path.join(home, ".local", "state", "mlp", "agy",
                              "antigravity-oauth-token")
-        codex_info = _stat(deps, codex)
-        token_info = _stat(deps, token)
+        codex_info = _lstat(deps, codex)
+        token_info = _lstat(deps, token)
         if codex_info is None or token_info is None:
             continue
         if not stat.S_ISDIR(codex_info.st_mode) or not stat.S_ISREG(token_info.st_mode):
@@ -213,6 +226,9 @@ def detect_provider(deps: Deps) -> Detection:
     if len(found) != 1:
         raise Skip("候選使用者不唯一")
     uid, entries = next(iter(found.items()))
+    # R2-5：同一 uid 有多個候選 home（例如兩筆目錄／綁定）也不算唯一。
+    if len(entries) != 1:
+        raise Skip("候選使用者不唯一")
     home, codex, token = entries[0]
     try:
         account = deps.getpwuid(uid)
@@ -220,11 +236,18 @@ def detect_provider(deps: Deps) -> Detection:
     except KeyError:
         raise Skip("使用者或群組查不到") from None
 
+    # R2-6：which 的結果解析 symlink 後，必須是 root 擁有、非 group／other 可寫。
     docker = deps.which("docker") or "/usr/bin/docker"
-    docker_info = _stat(deps, docker)
+    try:
+        docker_real = deps.realpath(docker)
+    except OSError:
+        docker_real = docker
+    docker_info = _stat(deps, docker_real)
     if docker_info is None or not stat.S_ISREG(docker_info.st_mode) \
             or not (docker_info.st_mode & 0o111):
         raise Skip("找不到 docker")
+    if docker_info.st_uid != 0 or docker_info.st_mode & 0o022:
+        raise Skip("docker 路徑不是 root 擁有或可被改寫")
     try:
         inspect = deps.run([docker, "image", "inspect", IMAGE_NAME],
                            env=None, timeout=30)
@@ -271,15 +294,19 @@ def dropin_text(det: Detection) -> str:
     )
 
 
-def write_dropin(layout, det: Detection) -> None:
-    """原子寫 drop-in（root:root 0644）；呼叫方負責「已存在不動」。"""
+def write_dropin(layout, det: Detection, *, created_dir: bool = False) -> None:
+    """原子寫 drop-in（root:root 0644）；呼叫方負責「已存在不動」。
+
+    R2-7：只有本次新建的 ``.d`` 目錄才 chmod；先前就存在的目錄不改變權限。
+    """
     path = dropin_path(layout)
     directory = os.path.dirname(path)
     os.makedirs(directory, exist_ok=True)
-    try:
-        os.chmod(directory, 0o755)
-    except OSError:
-        pass
+    if created_dir:
+        try:
+            os.chmod(directory, 0o755)
+        except OSError:
+            pass
     owner = (0, 0) if (layout.euid == 0 and not layout.prefix) else None
     atomic.write_text(path, dropin_text(det), 0o644, owner=owner)
 
@@ -383,7 +410,12 @@ def _start_and_wait(layout, unit: str, seconds: float, deps: Deps) -> str:
     try:
         proc = deps.run([layout.systemctl, "start", unit],
                         env=layout.child_env(), timeout=timeout)
-    except (RunError, OSError):
+    except RunError as exc:
+        # R2-2：run 自己的逾時才是 timeout；其他跑不起來仍算 failed。
+        if exc.kind == "timeout":
+            return START_TIMEOUT
+        return START_FAILED
+    except OSError:
         return START_FAILED
     if proc.returncode != 0:
         return START_FAILED
@@ -447,7 +479,7 @@ def run(layout, tag_dir: str, report, *, deps: Deps | None = None) -> Outcome:
     if not dropin_exists:
         created_dir = not os.path.isdir(os.path.dirname(path))
         try:
-            write_dropin(layout, det)
+            write_dropin(layout, det, created_dir=created_dir)
         except OSError as exc:
             report.fail("cli-probe",
                         f"{SUMMARY_PREFIX}寫 drop-in 失敗（{type(exc).__name__}）")

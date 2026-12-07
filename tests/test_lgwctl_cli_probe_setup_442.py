@@ -36,15 +36,32 @@ def completed(argv, returncode=0):
 
 
 class FakeClock:
-    """注入的假時鐘：``sleep`` 只推進時間，測試不靠牆鐘（低-3）。"""
+    """注入的假時鐘：``sleep`` 只推進時間，測試不靠牆鐘（低-3）。
+
+    R2-3：加上限，等待迴圈若沒走注入的時鐘（例如被改回真的 ``time.sleep``）
+    會轉紅而不是永遠卡住。``monotonic`` 的呼叫次數上限特別重要：真的
+    ``time.sleep`` 只會讓牆鐘前進，假時鐘不前進，迴圈就會一直問時間。
+    """
+
+    MAX_MONOTONIC_CALLS = 20
+    MAX_SLEEP_SECONDS = 600.0
 
     def __init__(self):
         self.now = 0.0
+        self.monotonic_calls = 0
+        self.slept = 0.0
 
     def monotonic(self) -> float:
+        self.monotonic_calls += 1
+        if self.monotonic_calls > self.MAX_MONOTONIC_CALLS:
+            raise AssertionError(
+                "時鐘沒有前進：等待迴圈疑似沒走注入的 sleep／monotonic")
         return self.now
 
     def sleep(self, seconds: float) -> None:
+        self.slept += max(float(seconds), 0.0)
+        if self.slept > self.MAX_SLEEP_SECONDS:
+            raise AssertionError("假時鐘推進超過測試上限：等待迴圈失控")
         self.now += max(float(seconds), 0.0)
 
 
@@ -82,6 +99,11 @@ class DepsFactory:
     def stat(self, path):
         if self.stat_override is not None:
             return self.stat_override(path)
+        # R2-6：正式路徑要求 docker 的 realpath 是 root 擁有且非 group／other
+        # 可寫；沙箱裡的假 docker 在暫存目錄，這裡只換掉它的 stat 結果。
+        if str(path) == os.path.realpath(str(self.docker)):
+            info = os.stat(path)
+            return SimpleNamespace(st_mode=info.st_mode, st_uid=0, st_gid=0)
         return os.stat(path)
 
     def deps(self, **extra):
@@ -89,6 +111,8 @@ class DepsFactory:
             home_root=str(self.home_root),
             which=(lambda name: str(self.docker) if self.docker_present else None),
             stat=self.stat,
+            lstat=os.lstat,
+            realpath=os.path.realpath,
             listdir=os.listdir,
             getpwuid=__import__("pwd").getpwuid,
             getgrgid=__import__("grp").getgrgid,
@@ -165,10 +189,92 @@ class DetectTests(unittest.TestCase):
                 return __import__("grp").getgrgid(gid)
 
             with self.assertRaises(cps.Skip) as caught:
-                cps.detect_provider(factory.deps(stat=fake_stat,
+                cps.detect_provider(factory.deps(lstat=fake_stat,
                                                  getpwuid=fake_getpwuid,
                                                  getgrgid=fake_getgrgid))
         self.assertIn("不唯一", str(caught.exception))
+
+    def test_same_uid_two_homes_is_not_unique(self):
+        """R2-5：同一 uid 的多個候選 home（例如兩筆目錄）也要跳過。"""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            factory = DepsFactory(tmp)
+            second = factory.home_root / "alias"
+            (second / ".local/state/mlp/codex").mkdir(parents=True)
+            (second / ".local/state/mlp/agy").mkdir(parents=True)
+            (second / ".local/state/mlp/agy/antigravity-oauth-token").write_text("x")
+            with self.assertRaises(cps.Skip) as caught:
+                cps.detect_provider(factory.deps())
+        self.assertIn("不唯一", str(caught.exception))
+
+    def test_symlinked_home_is_ignored(self):
+        """R2-6：home 是 symlink 時視為不存在，不跟隨。"""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            factory = DepsFactory(tmp)
+            link = factory.home_root / "alias"
+            link.symlink_to(factory.home)
+            det = cps.detect_provider(factory.deps())
+        self.assertEqual(det.codex_dir, str(factory.codex))
+
+    def test_symlinked_codex_dir_is_skipped(self):
+        """R2-6：codex 目錄是 symlink 時視為不存在。"""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            factory = DepsFactory(tmp)
+            target = factory.home / "real-codex"
+            target.mkdir()
+            factory.codex.rmdir()
+            factory.codex.symlink_to(target, target_is_directory=True)
+            with self.assertRaises(cps.Skip) as caught:
+                cps.detect_provider(factory.deps())
+        self.assertIn("找不到", str(caught.exception))
+
+    def test_symlinked_token_file_is_skipped(self):
+        """R2-6：token 檔是 symlink 時視為不存在。"""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            factory = DepsFactory(tmp)
+            real = factory.home / "real-token"
+            real.write_text(CANARY, encoding="utf-8")
+            factory.token.unlink()
+            factory.token.symlink_to(real)
+            with self.assertRaises(cps.Skip) as caught:
+                cps.detect_provider(factory.deps())
+        self.assertIn("找不到", str(caught.exception))
+
+    def test_docker_not_owned_by_root_is_skipped(self):
+        """R2-6：docker realpath 不是 root 擁有就跳過（固定原因，不含路徑）。"""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            factory = DepsFactory(tmp)
+            docker_real = os.path.realpath(str(factory.docker))
+
+            def fake_stat(path):
+                if str(path) == docker_real:
+                    return SimpleNamespace(st_mode=0o100755, st_uid=1234, st_gid=1234)
+                return os.stat(path)
+
+            with self.assertRaises(cps.Skip) as caught:
+                cps.detect_provider(factory.deps(stat=fake_stat))
+        self.assertIn("docker", str(caught.exception))
+        self.assertNotIn(str(factory.docker), str(caught.exception))
+
+    def test_writable_docker_is_skipped(self):
+        """R2-6：docker realpath 可被 group／other 改寫就跳過。"""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            factory = DepsFactory(tmp)
+            docker_real = os.path.realpath(str(factory.docker))
+
+            def fake_stat(path):
+                if str(path) == docker_real:
+                    return SimpleNamespace(st_mode=0o100777, st_uid=0, st_gid=0)
+                return os.stat(path)
+
+            with self.assertRaises(cps.Skip) as caught:
+                cps.detect_provider(factory.deps(stat=fake_stat))
+        self.assertIn("docker", str(caught.exception))
 
     def test_missing_docker_is_skipped(self):
         import tempfile
@@ -303,9 +409,38 @@ class StageTests(unittest.TestCase):
                 deps.run = lambda argv, **kwargs: (
                     runmod.run(argv, **kwargs) if argv[0] == layout.systemctl
                     else completed(argv, 0))
-                state = cps._start_and_wait(layout, PROBE_SERVICE, 2.0, deps)
+                # R2-3：真的 time.sleep 一被呼叫就轉紅，不要讓測試卡住。
+                with mock.patch.object(cps.time, "sleep",
+                                       side_effect=AssertionError("用了真的 time.sleep")):
+                    state = cps._start_and_wait(layout, PROBE_SERVICE, 2.0, deps)
             self.assertEqual(state, cps.START_TIMEOUT)
             self.assertTrue(calls)
+
+    def test_start_run_timeout_is_marked_timeout(self):
+        """R2-2：deps.run 逾時（RunError('timeout')）是 timeout，不是 failed。"""
+        with Sandbox() as box:
+            layout = Layout.from_env(box.env)
+            install_probe_units(box)
+
+            def timeout_run(argv, **kwargs):
+                raise runmod.RunError("timeout", argv)
+
+            with tempfile_deps(run=timeout_run) as deps:
+                state = cps._start_and_wait(layout, PROBE_SERVICE, 2.0, deps)
+        self.assertEqual(state, cps.START_TIMEOUT)
+
+    def test_start_run_other_error_is_marked_failed(self):
+        """R2-2：run 的其他 RunError（非逾時）仍是 failed。"""
+        with Sandbox() as box:
+            layout = Layout.from_env(box.env)
+            install_probe_units(box)
+
+            def oserror_run(argv, **kwargs):
+                raise runmod.RunError("oserror", argv)
+
+            with tempfile_deps(run=oserror_run) as deps:
+                state = cps._start_and_wait(layout, PROBE_SERVICE, 2.0, deps)
+        self.assertEqual(state, cps.START_FAILED)
 
     def test_start_failure_is_marked_failed_not_timeout(self):
         """低-1：`systemctl start` 非零是 failed，不是 timeout，也不回滾。"""
@@ -359,6 +494,24 @@ class StageTests(unittest.TestCase):
             self.assertIn("系統單位驗證失敗", "\n".join(report.lines))
             self.assertIn(f"disable --now {PROBE_TIMER}", box.actions())
 
+    def test_verify_timeout_is_hard_failure_and_rolls_back(self):
+        """R2-4（PM 裁定）：verify 逾時無法保證 drop-in 有效，維持硬失敗並回滾。"""
+        with Sandbox() as box:
+            layout = Layout.from_env(box.env)
+            install_probe_units(box)
+
+            def analyze_timeout(argv, **kwargs):
+                if argv[0] == "fake-systemd-analyze":
+                    raise runmod.RunError("timeout", argv)
+                return completed(argv, 0)
+
+            report = Report()
+            with tempfile_deps(run=analyze_timeout) as deps:
+                outcome = self.run_stage(box, deps, report=report)
+            self.assertTrue(outcome.hard_failure)
+            self.assertFalse(os.path.lexists(cps.dropin_path(layout)))
+            self.assertIn(f"disable --now {PROBE_TIMER}", box.actions())
+
     def test_enable_failure_restores_dropin_and_reports_fail(self):
         with Sandbox() as box:
             layout = Layout.from_env(box.env)
@@ -382,6 +535,20 @@ class StageTests(unittest.TestCase):
             path = cps.dropin_path(layout)
             self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o644)
             self.assertTrue(box.read(path).startswith("[Service]\nUser="))
+
+    def test_pre_existing_dropin_dir_mode_is_not_changed(self):
+        """R2-7：只 chmod 本次新建的 .d；先前就存在的目錄權限不動。"""
+        with Sandbox() as box:
+            layout = Layout.from_env(box.env)
+            install_probe_units(box)
+            box.set_finish(PROBE_SERVICE)
+            box.set_finish(AVAILABILITY_SERVICE)
+            directory = os.path.dirname(cps.dropin_path(layout))
+            os.makedirs(directory, exist_ok=True)
+            os.chmod(directory, 0o700)
+            with tempfile_deps() as deps:
+                cps.run(layout, layout.tag_dir(FAKE_TAG), Report(), deps=deps)
+            self.assertEqual(stat.S_IMODE(os.stat(directory).st_mode), 0o700)
 
     def test_probe_keys_runs_with_provider_group(self):
         with Sandbox() as box:
@@ -422,15 +589,18 @@ class DefaultDepsTests(unittest.TestCase):
     """中-1：正式路徑的 deps 是固定值，不讀測試用環境變數。"""
 
     def test_default_deps_ignore_environment(self):
+        # R2-1：不只要擋 layout.env，也要擋直接讀 os.environ 的回歸。
+        values = {
+            "LLMGW_PROBE_HOME_ROOT": "/tmp/not-home",
+            "LLMGW_SYSTEMD_ANALYZE": "/tmp/not-analyze",
+            "LLMGW_PROBE_CLI_WAIT": "1",
+            "LLMGW_PROBE_AVAILABILITY_WAIT": "1",
+        }
         with Sandbox() as box:
             layout = Layout.from_env(box.env)
-            layout.env.update({
-                "LLMGW_PROBE_HOME_ROOT": "/tmp/not-home",
-                "LLMGW_SYSTEMD_ANALYZE": "/tmp/not-analyze",
-                "LLMGW_PROBE_CLI_WAIT": "1",
-                "LLMGW_PROBE_AVAILABILITY_WAIT": "1",
-            })
-            deps = cps.default_deps(layout)
+            with mock.patch.dict(os.environ, values):
+                layout.env.update(values)
+                deps = cps.default_deps(layout)
         self.assertEqual(deps.home_root, "/home")
         self.assertEqual(deps.analyze, "systemd-analyze")
         self.assertEqual(deps.probe_wait, cps.PROBE_WAIT_SECONDS)

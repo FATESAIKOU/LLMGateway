@@ -366,6 +366,7 @@ llmgwctl upgrade --tag lgw-vX.Y.Z [--repo <repo>]
    - 偵測不到、不只一位候選使用者、缺 docker 或映像、或要寫進 drop-in 的值（使用者、群組、映像名、各路徑）含空白／`%`／引號／反斜線／控制字元 → **整段跳過、不回滾**，只印一行 `CLI 探測：未自動設定（…）`（原因固定、不含值）。
    - drop-in 已存在、timer 已 enabled → 冪等跳過（不重寫、不重複觸發）。
    - 只有 drop-in 寫入、verify、`daemon-reload`、timer enable 失敗才回滾整個 upgrade（新建的 drop-in 與 `.d` 空目錄會移除、timer 會停用，含先前已 enabled 的 timer）。
+   - `systemd-analyze verify` 或 `daemon-reload` **逾時**也視同失敗並回滾：無法保證 drop-in 生效時，回滾比留著不確定的設定安全。
    - `systemctl start` 非零、逾時、`probe-keys sync` 失敗**都不算失敗、不回滾**：摘要行尾依序標 `probe-keys-failed`、`failed`、`timeout` 這幾個固定字。
    - 手動貼 drop-in 與 enable 仍是 fallback，見「CLI 探測」章。
 
@@ -1910,7 +1911,7 @@ CLI 管的額度狀態不由 checker 直接探測，而是由 provider 使用者
 - **判定**：exit 0 且 stdout 含 `OK` → `yes ok`；非 0 且 stderr 經 `lgw.signals.classify` 判為額度用盡 → `no rate_limit`，判為認證失敗 → `no auth`；其餘（含逾時、docker 不存在、容器起不來）**不寫該列**，checker 視為探測本身失敗、不提交，既有快照由冷卻推算接手。
 - **交接檔**：全部跑完後，有有效列才以同目錄暫存檔 → fsync → `chown` 群組 `llmgw-checker` → `chmod 0640` → rename 原子發布；無有效列不寫檔。log 只印固定碼，不含容器輸出。
 - **自動設定（#442；一行升級，建議方式）**：`sudo llmgwctl upgrade --tag <版本>` 在既有升級流程成功之後，若該版本內有 `llmgateway-probe-cli.{service,timer}`，會自己完成下面整段：
-  1. 只以 `listdir`／`stat` 掃 `/home/*`，找同時擁有 `.local/state/mlp/codex`（目錄）與 `.local/state/mlp/agy/antigravity-oauth-token`（檔案）的**唯一**使用者（owner uid）；不讀任何登入檔內容。docker 用 `shutil.which('docker')`（否則 `/usr/bin/docker`），並以 `docker image inspect` 確認映像存在。
+  1. 只以 `listdir`／`lstat` 掃 `/home/*`，找同時擁有 `.local/state/mlp/codex`（目錄）與 `.local/state/mlp/agy/antigravity-oauth-token`（檔案）的**唯一**使用者（owner uid）；不讀任何登入檔內容，home／codex 目錄／token 檔是 symlink 時視為不存在，同一 uid 有多個候選 home 也視為不唯一而跳過。docker 用 `shutil.which('docker')`（否則 `/usr/bin/docker`），解析後的 realpath 必須是 root 擁有且非 group／other 可寫，並以 `docker image inspect` 確認映像存在。
   2. 產生並原子寫入 `/etc/systemd/system/llmgateway-probe-cli.service.d/host.conf`（`root:root 0644`；**已存在就不動**），內容就是下一段的範例。
   3. `systemctl daemon-reload` ＋ `systemd-analyze verify llmgateway-probe-cli.service`。
   4. 以 `LLMGW_PROBE_CLI_GROUP=<provider 主群組>` 跑 `llmgwctl probe-keys sync`。
