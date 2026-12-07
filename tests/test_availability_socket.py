@@ -212,6 +212,47 @@ class TestWriter(RegistryCase):
             assert tuple(row) == (0, 'rate_limit')
             assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 1
 
+    def test_out_of_range_calendar_cooldown_ts_still_blocks(self):
+        """#431：SQLite 的 strftime 規範化為 NULL 的日期（13 月 45 日）仍要保守擋下。
+
+        舊程式用 from_rfc3339 解析失敗 → 視為「有無法解析的事件」；SQL 條件若對
+        NULL 不安全，這列會兩條查詢都撈不到而被靜默丟掉。
+        """
+        self.cooldown()
+        with self.service._store.txn() as cur:
+            cur.execute("UPDATE audit SET ts='2026-13-45T00:00:00Z' WHERE subscription=? AND action='cooldown'", (self.sub,))
+        result = self.commit(self.start_seq(), probed_at=to_rfc3339(self.clock.now()))
+        assert result['ok'] and not result['cooldown_cleared']
+        with self.service._store.txn() as cur:
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (0, 'rate_limit')
+            assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 1
+
+    def test_leap_second_cooldown_ts_still_blocks(self):
+        """#431：秒數 60（閏秒寫法）在 SQLite 是 NULL、Python 解析失敗，照舊保守擋下。"""
+        self.cooldown()
+        with self.service._store.txn() as cur:
+            cur.execute("UPDATE audit SET ts='2026-06-01T23:59:60Z' WHERE subscription=? AND action='cooldown'", (self.sub,))
+        result = self.commit(self.start_seq(), probed_at=to_rfc3339(self.clock.now()))
+        assert result['ok'] and not result['cooldown_cleared']
+        with self.service._store.txn() as cur:
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (0, 'rate_limit')
+            assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 1
+
+    def test_year_zero_cooldown_ts_still_blocks(self):
+        """#431：year 0000 的列 SQLite 解析得出來（字串排在最前），但 Python 拒絕 year 0；
+        要和舊行為一樣視為無法解析，不能在 SQL 端當成「可解析且較舊」而丟掉。"""
+        self.cooldown()
+        with self.service._store.txn() as cur:
+            cur.execute("UPDATE audit SET ts='0000-01-01T00:00:00Z' WHERE subscription=? AND action='cooldown'", (self.sub,))
+        result = self.commit(self.start_seq(), probed_at=to_rfc3339(self.clock.now()))
+        assert result['ok'] and not result['cooldown_cleared']
+        with self.service._store.txn() as cur:
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (0, 'rate_limit')
+            assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 1
+
     def test_probed_at_inclusive_time_bounds(self):
         seq = self.start_seq()
         for seconds in (-3600, 60):

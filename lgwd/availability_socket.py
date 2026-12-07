@@ -22,12 +22,20 @@ REASONS = {'auth', 'network', 'timeout', 'parse', 'rate_limit', 'upstream_error'
 # 只有可解析的定長字串列才交給 SQL 的 `ts >= ?`（吃 (subscription, action, ts) 索引）；
 # 其餘列（形狀不符或日期不合法）另外撈出來照舊用 from_rfc3339 解析（交易內那段迴圈），
 # 解析不了的仍保守視為「有無法解析的事件」，行為與加索引前相同。
+# 這個條件在「另撈」查詢裡是以 `NOT (...)` 使用的，所以不能吃到 NULL：
+# SQLite 對 2026-13-45、23:59:60 這類日期讓 strftime 回 NULL，`strftime(...) = ts`
+# 就是 NULL、`NOT NULL` 還是 NULL，那些列會兩邊都撈不到；COALESCE(..., 0) 讓它們
+# 落到另撈分支。另外兩類「SQLite 說可以、Python 的 fromisoformat 拒絕」的列也要
+# 推進另撈：year 0000（用下界 0001-01-01 排除）、以及時數 24（SQLite 接受 24:00:00
+# 並原樣回傳，Python 只收 0..23；用 substr 排除）。條件只要比 Python 寬鬆，壞列就
+# 會在索引路徑被當成「可解析且較舊」而丟掉，行為就與加索引前不同。
 _AUDIT_TS_SHAPE = (
     "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
     "T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z"
 )
 _AUDIT_TS_CANONICAL = (
-    "ts GLOB ? AND strftime('%Y-%m-%dT%H:%M:%SZ', ts) = ts"
+    "ts GLOB ? AND COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', ts) = ts, 0)"
+    " AND ts >= '0001-01-01T00:00:00Z' AND substr(ts, 12, 2) <> '24'"
 )
 _AUDIT_EVENT_SQL = (
     "SELECT ts FROM audit WHERE subscription=?"
