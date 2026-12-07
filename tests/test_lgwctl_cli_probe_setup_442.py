@@ -409,10 +409,9 @@ class StageTests(unittest.TestCase):
                 deps.run = lambda argv, **kwargs: (
                     runmod.run(argv, **kwargs) if argv[0] == layout.systemctl
                     else completed(argv, 0))
-                # R2-3：真的 time.sleep 一被呼叫就轉紅，不要讓測試卡住。
-                with mock.patch.object(cps.time, "sleep",
-                                       side_effect=AssertionError("用了真的 time.sleep")):
-                    state = cps._start_and_wait(layout, PROBE_SERVICE, 2.0, deps)
+                # R2-3：FakeClock 的 monotonic 上限會讓誤用真 sleep 的實作轉紅而不是卡住；
+                # 不 patch 全域 time.sleep（subprocess 等待自己會用，R3-1）。
+                state = cps._start_and_wait(layout, PROBE_SERVICE, 2.0, deps)
             self.assertEqual(state, cps.START_TIMEOUT)
             self.assertTrue(calls)
 
