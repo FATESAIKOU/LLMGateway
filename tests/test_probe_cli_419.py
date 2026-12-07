@@ -405,3 +405,50 @@ def test_write_handoff_chowns_to_handoff_group(tmp_path, monkeypatch):
     path, uid, gid = calls[0]
     assert os.path.dirname(path) == str(env.run_dir)
     assert uid == -1 and gid == expected_gid
+
+
+def _handoff_run(tmp_path, monkeypatch, subscriptions):
+    """跑一輪 checker：交接檔四管各一列（codex 額度、其餘 ok），回傳被提交的訂閱集合。"""
+    env = Env(tmp_path, monkeypatch, _plan(codex={'rc': 1, 'stderr': 'usage limit reached'}, agy=OK, claude=OK))
+    cli.write_handoff(env.cfg, env.rows())
+    path = str(env.run_dir / 'cli.tsv')
+    now = dt.datetime.now(dt.timezone.utc)
+    monkeypatch.setattr(runner, 'read_handoff', lambda: read_handoff(path, now=now, uid=os.getuid(), gid=os.getgid()))
+
+    class Client:
+        def __init__(self):
+            self.committed = []
+
+        def start(self, sub):
+            return {'ok': True, 'start_seq': 1}
+
+        def commit_result(self, sub, *args, **kwargs):
+            self.committed.append(sub)
+            return {'ok': True}
+
+    config = tmp_path / 'checker.json'
+    config.write_text(json.dumps({'subscriptions': subscriptions}))
+    client = Client()
+    assert runner.run_once(config_path=str(config), lock_path=str(tmp_path / 'lock'), client=client, env={}) == 0
+    return set(client.committed)
+
+
+CLI_SUBS = {'chatgpt-personal', 'antigravity-gemini', 'antigravity-claude-oss', 'claude-personal'}
+
+
+def test_handoff_rows_are_submitted_without_checker_json_entries(tmp_path, monkeypatch):
+    # v0.11.7 上線踩到：checker.json 沒有 CLI 管項目時交接檔被安靜丟掉。交接檔本身就是啟用，沒項目＝提交。
+    assert _handoff_run(tmp_path, monkeypatch, {'opencode-go': {'probe_enabled': False}}) >= CLI_SUBS & {
+        'chatgpt-personal', 'antigravity-gemini', 'claude-personal'}
+
+
+def test_explicit_probe_enabled_false_is_a_per_subscription_off_switch(tmp_path, monkeypatch):
+    committed = _handoff_run(tmp_path, monkeypatch, {'antigravity-gemini': {'probe_enabled': False}})
+    assert 'antigravity-gemini' not in committed
+    assert {'chatgpt-personal', 'claude-personal'} <= committed
+
+
+def test_malformed_checker_json_entry_does_not_submit_that_subscription(tmp_path, monkeypatch):
+    committed = _handoff_run(tmp_path, monkeypatch, {'claude-personal': 'on', 'chatgpt-personal': {'model': 'x'}})
+    assert 'claude-personal' not in committed and 'chatgpt-personal' not in committed
+    assert 'antigravity-gemini' in committed

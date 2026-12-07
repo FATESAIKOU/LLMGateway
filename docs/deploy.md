@@ -1923,24 +1923,7 @@ CLI 管的額度狀態不由 checker 直接探測，而是由 provider 使用者
 
   `ExecStartPre` 的 `llmgwctl probe-keys sync` 也需要 `LLMGW_PROBE_CLI_GROUP`，因此上面的 `Environment=` 同時作用於它。未設定 `LGW_PROBE_AGY_TOKEN_FILE` 時 agy 兩管不跑（不寫列），其餘照跑。
 
-- **checker.json 的每管開關（必做）**：checker 只提交 `checker.json` 裡有 `"probe_enabled": true` 項目的 CLI 管；交接檔裡沒有對應項目的管會被安靜略過。啟用前先把四個管加進去（鍵名不變，只是新增項目）：
-
-  ```bash
-  sudo python3 - <<'PY'
-  import json, os, tempfile
-  p = '/etc/llmgateway/checker.json'
-  st = os.stat(p)
-  d = json.load(open(p))
-  subs = d.setdefault('subscriptions', {})
-  for name in ('chatgpt-personal', 'antigravity-gemini', 'antigravity-claude-oss', 'claude-personal'):
-      subs[name] = {'probe_enabled': True}
-  fd, tmp = tempfile.mkstemp(dir=os.path.dirname(p), prefix='.checker-')
-  with os.fdopen(fd, 'w') as f:
-      json.dump(d, f, indent=2); f.write('\n'); f.flush(); os.fsync(f.fileno())
-  os.chown(tmp, st.st_uid, st.st_gid); os.chmod(tmp, st.st_mode & 0o7777)
-  os.replace(tmp, p)
-  PY
-  ```
+- **checker.json 的每管開關（選用）**：CLI 管的交接檔本身就是啟用（要先 enable probe-cli timer），checker 對交接檔裡的每一列：`checker.json` **沒有該管項目 → 提交**；有項目時只有 `"probe_enabled": true` 才提交，`false`、缺鍵或格式錯誤都不提交（當作該管的關閉開關）。不需要為了啟用 CLI 探測而改 checker.json；要單獨關掉某一管才加 `{"probe_enabled": false}`。
 
 - **啟用（本人執行，安裝與升級只放檔、不啟用）**：
 

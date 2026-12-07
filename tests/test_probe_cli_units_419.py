@@ -63,7 +63,6 @@ class ProbeCliTimerUnitTests(unittest.TestCase):
 
     def test_timer_keys(self):
         self.assertEqual(self.unit.values("Timer", "Unit"), [SERVICE])
-        self.assertEqual(self.unit.values("Timer", "OnActiveSec"), ["2min"])  # 啟用後一定排程（NEXT 不會是 -）
         self.assertEqual(self.unit.values("Timer", "OnUnitActiveSec"), ["30min"])
         self.assertEqual(self.unit.values("Timer", "Persistent"), ["false"])
         self.assertEqual(self.unit.values("Install", "WantedBy"), ["timers.target"])

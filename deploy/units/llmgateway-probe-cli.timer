@@ -1,5 +1,4 @@
-# LLMGateway CLI 探測 timer（#419 PR-B）：開機 3 分鐘後第一次、timer 啟用後 2 分鐘第一次，之後每 30 分鐘一次。
-# OnActiveSec 讓「開機很久之後才 enable」也一定排程（只靠 OnBootSec／OnUnitActiveSec 時 NEXT 會是 -）。
+# LLMGateway CLI 探測 timer（#419 PR-B）：開機 3 分鐘後第一次，之後每 30 分鐘一次。
 # 不 enable（安裝與升級只放檔）；Persistent=false 明寫，不補跑錯過的時段。
 [Unit]
 Description=Run LLMGateway CLI availability probe every 30 minutes
@@ -7,7 +6,6 @@ Description=Run LLMGateway CLI availability probe every 30 minutes
 [Timer]
 Unit=llmgateway-probe-cli.service
 OnBootSec=3min
-OnActiveSec=2min
 OnUnitActiveSec=30min
 AccuracySec=1min
 Persistent=false
