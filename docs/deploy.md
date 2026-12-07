@@ -1923,6 +1923,8 @@ CLI 管的額度狀態不由 checker 直接探測，而是由 provider 使用者
 
   `ExecStartPre` 的 `llmgwctl probe-keys sync` 也需要 `LLMGW_PROBE_CLI_GROUP`，因此上面的 `Environment=` 同時作用於它。未設定 `LGW_PROBE_AGY_TOKEN_FILE` 時 agy 兩管不跑（不寫列），其餘照跑。
 
+- **checker.json 的每管開關（選用）**：CLI 管的交接檔本身就是啟用（要先 enable probe-cli timer），checker 對交接檔裡的每一列：`checker.json` **沒有該管項目 → 提交**；有項目時只有 `"probe_enabled": true` 才提交，`false`、缺鍵或格式錯誤都不提交（當作該管的關閉開關）。不需要為了啟用 CLI 探測而改 checker.json；要單獨關掉某一管才加 `{"probe_enabled": false}`。
+
 - **啟用（本人執行，安裝與升級只放檔、不啟用）**：
 
   ```bash
