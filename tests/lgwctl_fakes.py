@@ -70,6 +70,9 @@ case "$1" in
     enable)
         # #289：enable --now 會同時把 unit 標成 enabled 與 active（timer 用）。
         printf '%s\\n' "$*" >> "${fake}/actions.log"
+        if [[ -f "${fake}/enable_fail/${unit}" ]]; then
+            exit 1
+        fi
         mkdir -p "${fake}/enabled"
         : > "${fake}/enabled/${unit}"
         [[ "${2:-}" == "--now" ]] && : > "${fake}/active/${unit}"
@@ -84,7 +87,10 @@ case "$1" in
             exit 1
         fi
         # stop 清除 active；start_noop 模擬啟動回 0 但尚未 active。
+        # finish 模擬 oneshot 在 start 返回前就跑完（不留在 active）。
         if [[ "$1" == "stop" ]]; then
+            rm -f "${fake}/active/${unit}"
+        elif [[ -f "${fake}/finish/${unit}" ]]; then
             rm -f "${fake}/active/${unit}"
         elif [[ ! -f "${fake}/start_noop/${unit}" ]]; then
             : > "${fake}/active/${unit}"
@@ -484,6 +490,14 @@ class Sandbox:
     def set_start_noop(self, unit: str) -> None:
         """start 回 0 但不把 unit 標成 active（systemd 的 simple：fork 完就回 0）。"""
         self.write(os.path.join(self.fake, "start_noop", unit), "1\n")
+
+    def set_enable_fail(self, unit: str) -> None:
+        """enable／enable --now 回 1（#442 的 timer 啟用失敗）。"""
+        self.write(os.path.join(self.fake, "enable_fail", unit), "1\n")
+
+    def set_finish(self, unit: str) -> None:
+        """start 之後 unit 立刻結束（oneshot；不留在 active）。"""
+        self.write(os.path.join(self.fake, "finish", unit), "1\n")
 
     def set_daemon_reload_fail(self) -> None:
         self.write(os.path.join(self.fake, "reload_fail"), "1\n")
