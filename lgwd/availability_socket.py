@@ -18,6 +18,52 @@ from .clock import from_rfc3339, to_rfc3339
 PATH = '/run/llmgateway/availability.sock'
 REASONS = {'auth', 'network', 'timeout', 'parse', 'rate_limit', 'upstream_error', 'unknown', 'disabled', 'not_checked'}
 
+# #431：audit.ts 由 to_rfc3339 寫入，是定長 UTC 秒字串（20 字），字串比較與時間比較等價。
+# 只有可解析的定長字串列才交給 SQL 的 `ts >= ?`（吃 (subscription, action, ts) 索引）；
+# 其餘列（形狀不符或日期不合法）另外撈出來照舊用 from_rfc3339 解析（交易內那段迴圈），
+# 解析不了的仍保守視為「有無法解析的事件」，行為與加索引前相同。
+# 這個條件在「另撈」查詢裡是以 `NOT (...)` 使用的，所以不能吃到 NULL：
+# SQLite 對 2026-13-45、23:59:60 這類日期讓 strftime 回 NULL，`strftime(...) = ts`
+# 就是 NULL、`NOT NULL` 還是 NULL，那些列會兩邊都撈不到；COALESCE(..., 0) 讓它們
+# 落到另撈分支。另外兩類「SQLite 說可以、Python 的 fromisoformat 拒絕」的列也要
+# 推進另撈：year 0000（用下界 0001-01-01 排除）、以及時數 24（SQLite 接受 24:00:00
+# 並原樣回傳，Python 只收 0..23；用 substr 排除）。條件只要比 Python 寬鬆，壞列就
+# 會在索引路徑被當成「可解析且較舊」而丟掉，行為就與加索引前不同。
+_AUDIT_TS_SHAPE = (
+    "[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]"
+    "T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z"
+)
+_AUDIT_TS_CANONICAL = (
+    "ts GLOB ? AND COALESCE(strftime('%Y-%m-%dT%H:%M:%SZ', ts) = ts, 0)"
+    " AND ts >= '0001-01-01T00:00:00Z' AND substr(ts, 12, 2) <> '24'"
+)
+_AUDIT_EVENT_SQL = (
+    "SELECT ts FROM audit WHERE subscription=?"
+    " AND action IN ('cooldown','cooldown_replace') AND model IS NULL AND "
+)
+
+def fetch_whole_sub_cooldown_events(cur, sub, probe_time):
+    """取這個訂閱在 probe_time 之後的整管層冷卻事件列（#431）。
+
+    可安全比較的定長 UTC 秒字串列用 `ts >= ?` 交給 (subscription, action, ts)
+    索引；其餘列（形狀不符、日期不合法、year 0000、時數 24 等）另外撈出來，
+    兩邊相加的集合與加索引前「全部撈出」完全相同。呼叫端照舊用 from_rfc3339
+    逐列解析（解析失敗＝保守視為有無法解析的事件）。
+
+    Writer 與等價測試共用這個函式，查詢組裝（門檻運算子、另撈條件）改壞時
+    等價測試才會跟著轉紅。
+    """
+    threshold = to_rfc3339(probe_time)
+    events = cur.execute(
+        _AUDIT_EVENT_SQL + _AUDIT_TS_CANONICAL + " AND ts >= ?",
+        (sub, _AUDIT_TS_SHAPE, threshold),
+    ).fetchall()
+    events += cur.execute(
+        _AUDIT_EVENT_SQL + "NOT (" + _AUDIT_TS_CANONICAL + ")",
+        (sub, _AUDIT_TS_SHAPE),
+    ).fetchall()
+    return events
+
 class RequestError(Exception):
     pass
 
@@ -113,9 +159,11 @@ class Writer:
                         if checked <= now + dt.timedelta(seconds=60) and probe_time <= checked:
                             raise RequestError('stale_seq')
                     # #436：只看整管層（model 為 NULL）的冷卻事件；model 層事件不降級整管的成功探測。
-                    events = cur.execute("SELECT ts FROM audit WHERE subscription=? AND action IN ('cooldown','cooldown_replace') AND model IS NULL", (sub,)).fetchall()
+                    # #431：可解析的定長 UTC 秒字串列用 `ts >= ?` 交給索引；其餘列另外撈，
+                    # 照舊解析比對（解析失敗＝保守視為有無法解析的事件）。
                     unparseable = False
                     newer = False
+                    events = fetch_whole_sub_cooldown_events(cur, sub, probe_time)
                     for event in events:
                         try:
                             if from_rfc3339(event['ts']) >= probe_time:

@@ -174,6 +174,98 @@ class TestWriter(RegistryCase):
             row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
             assert tuple(row) == (1, None)
 
+    def test_invalid_cooldown_audit_time_before_probe_time_still_blocks(self):
+        """#431：非定長 ts 的列字串比較會排在門檻前，行為仍要保守擋下（SQL 外另撈）。"""
+        self.cooldown()
+        with self.service._store.txn() as cur:
+            cur.execute("UPDATE audit SET ts='0000-bad-time' WHERE subscription=? AND action='cooldown'", (self.sub,))
+            before = [tuple(r) for r in cur.execute('SELECT * FROM cooldowns')]
+        result = self.commit(self.start_seq(), probed_at=to_rfc3339(self.clock.now()))
+        assert result['ok'] and not result['cooldown_cleared']
+        with self.service._store.txn() as cur:
+            assert [tuple(r) for r in cur.execute('SELECT * FROM cooldowns')] == before
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (0, 'rate_limit')
+
+    def test_fractional_cooldown_audit_ts_before_probe_time_compares_as_time(self):
+        """#431：帶小數秒的 ts 字串排序在整秒門檻前，仍要照時間解析出「較新」。"""
+        self.cooldown()
+        stamp = to_rfc3339(self.clock.now())
+        with self.service._store.txn() as cur:
+            cur.execute("UPDATE audit SET ts=? WHERE subscription=? AND action='cooldown'", (stamp[:-1] + '.500Z', self.sub))
+        result = self.commit(self.start_seq(), probed_at=stamp)
+        assert result['ok'] and not result['cooldown_cleared']
+        with self.service._store.txn() as cur:
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (0, 'rate_limit')
+            assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 1
+
+    def test_invalid_calendar_cooldown_ts_before_probe_time_still_blocks(self):
+        """#431：形狀像定長字串但日期不合法（2/30）的列也要保守擋下。"""
+        self.cooldown()
+        with self.service._store.txn() as cur:
+            cur.execute("UPDATE audit SET ts='2026-02-30T00:00:00Z' WHERE subscription=? AND action='cooldown'", (self.sub,))
+        result = self.commit(self.start_seq(), probed_at=to_rfc3339(self.clock.now()))
+        assert result['ok'] and not result['cooldown_cleared']
+        with self.service._store.txn() as cur:
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (0, 'rate_limit')
+            assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 1
+
+    def test_out_of_range_calendar_cooldown_ts_still_blocks(self):
+        """#431：SQLite 的 strftime 規範化為 NULL 的日期（13 月 45 日）仍要保守擋下。
+
+        舊程式用 from_rfc3339 解析失敗 → 視為「有無法解析的事件」；SQL 條件若對
+        NULL 不安全，這列會兩條查詢都撈不到而被靜默丟掉。
+        """
+        self.cooldown()
+        with self.service._store.txn() as cur:
+            cur.execute("UPDATE audit SET ts='2026-13-45T00:00:00Z' WHERE subscription=? AND action='cooldown'", (self.sub,))
+        result = self.commit(self.start_seq(), probed_at=to_rfc3339(self.clock.now()))
+        assert result['ok'] and not result['cooldown_cleared']
+        with self.service._store.txn() as cur:
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (0, 'rate_limit')
+            assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 1
+
+    def test_leap_second_cooldown_ts_still_blocks(self):
+        """#431：秒數 60（閏秒寫法）在 SQLite 是 NULL、Python 解析失敗，照舊保守擋下。"""
+        self.cooldown()
+        with self.service._store.txn() as cur:
+            cur.execute("UPDATE audit SET ts='2026-06-01T23:59:60Z' WHERE subscription=? AND action='cooldown'", (self.sub,))
+        result = self.commit(self.start_seq(), probed_at=to_rfc3339(self.clock.now()))
+        assert result['ok'] and not result['cooldown_cleared']
+        with self.service._store.txn() as cur:
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (0, 'rate_limit')
+            assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 1
+
+    def test_year_zero_cooldown_ts_still_blocks(self):
+        """#431：year 0000 的列 SQLite 解析得出來（字串排在最前），但 Python 拒絕 year 0；
+        要和舊行為一樣視為無法解析，不能在 SQL 端當成「可解析且較舊」而丟掉。"""
+        self.cooldown()
+        with self.service._store.txn() as cur:
+            cur.execute("UPDATE audit SET ts='0000-01-01T00:00:00Z' WHERE subscription=? AND action='cooldown'", (self.sub,))
+        result = self.commit(self.start_seq(), probed_at=to_rfc3339(self.clock.now()))
+        assert result['ok'] and not result['cooldown_cleared']
+        with self.service._store.txn() as cur:
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (0, 'rate_limit')
+            assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 1
+
+    def test_hour_24_cooldown_ts_still_blocks(self):
+        """#431：時數 24 的列 SQLite 接受並原樣回傳，但 Python 只收 0..23；
+        要和舊行為一樣視為無法解析（保守擋下），不能在 SQL 端當成「可解析且較舊」而丟掉。"""
+        self.cooldown()
+        with self.service._store.txn() as cur:
+            cur.execute("UPDATE audit SET ts='2026-01-01T24:00:00Z' WHERE subscription=? AND action='cooldown'", (self.sub,))
+        result = self.commit(self.start_seq(), probed_at=to_rfc3339(self.clock.now()))
+        assert result['ok'] and not result['cooldown_cleared']
+        with self.service._store.txn() as cur:
+            row = cur.execute('SELECT available, reason FROM availability_snapshots WHERE subscription=?', (self.sub,)).fetchone()
+            assert tuple(row) == (0, 'rate_limit')
+            assert cur.execute('SELECT count(*) FROM cooldowns').fetchone()[0] == 1
+
     def test_probed_at_inclusive_time_bounds(self):
         seq = self.start_seq()
         for seconds in (-3600, 60):
