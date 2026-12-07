@@ -9,13 +9,17 @@ drop-in → ``daemon-reload`` ＋ ``systemd-analyze verify`` → 抽 key → 啟
 
 - **只 stat／listdir 偵測，不讀任何登入檔內容**（codex 目錄與 agy token 只看
   擁有者）。摘要只有固定標籤與 ``source``／``available``，不含路徑、uid、token。
-- 偵測不到、不唯一、缺 docker 或映像 → **整段跳過**（不回滾），印一行原因。
+- 偵測不到、不唯一、缺 docker 或映像、或要寫進 drop-in 的值含空白／``%``／
+  引號／反斜線／控制字元 → **整段跳過**（不回滾），印一行固定原因（不含值）。
 - drop-in 已存在、timer 已 enabled → 冪等跳過（不重寫、不重複觸發）。
 - 只有 drop-in 寫入、``daemon-reload``、``systemd-analyze verify``、timer
-  enable 失敗才回滾整個 upgrade；逾時與探測結果不明確不算失敗（摘要標
-  ``timeout``）。
+  enable 失敗才回滾整個 upgrade；``systemctl start`` 非零、逾時、
+  ``probe-keys sync`` 失敗都不算失敗（摘要行尾標 ``failed``／``timeout``／
+  ``probe-keys-failed``，不回滾）。
 
 偵測、檔案操作、子行程與等待都走 :class:`Deps`，測試可整組換掉，不碰真機。
+:func:`default_deps` 在正式路徑只用固定值，**不從環境變數讀**測試接縫
+（#442 審查中-1）。
 """
 
 from __future__ import annotations
@@ -45,12 +49,6 @@ PROBE_WAIT_SECONDS = 300.0
 #: availability 一輪只讀快照，3 分鐘足夠。
 AVAILABILITY_WAIT_SECONDS = 180.0
 
-#: 測試／沙箱用的環境變數（正式機器不需要設）。
-ENV_HOME_ROOT = "LLMGW_PROBE_HOME_ROOT"
-ENV_ANALYZE = "LLMGW_SYSTEMD_ANALYZE"
-ENV_PROBE_WAIT = "LLMGW_PROBE_CLI_WAIT"
-ENV_AVAILABILITY_WAIT = "LLMGW_PROBE_AVAILABILITY_WAIT"
-
 #: 摘要的固定順序與標籤（來源：/v1/availability 的 id）。
 SUMMARY_CHANNELS = (
     ("chatgpt-personal", "codex"),
@@ -59,6 +57,12 @@ SUMMARY_CHANNELS = (
     ("claude-personal", "claude"),
 )
 SUMMARY_PREFIX = "CLI 探測："
+#: ``_start_and_wait`` 的結果；非 ok 的固定標示加在摘要行尾（不回滾）。
+START_OK = "ok"
+START_FAILED = "failed"
+START_TIMEOUT = "timeout"
+#: ``probe-keys sync`` 失敗的固定標示（claude 管沒有結果）。
+PROBE_KEYS_FAILED_MARKER = "probe-keys-failed"
 #: 固定的 drop-in 行（不含主機相依的值）；docs/deploy.md 的範例逐行相同。
 DROPIN_KEYS = (
     "[Service]",
@@ -124,23 +128,44 @@ class Deps:
     probe_keys: Callable | None = None
 
 
-def _float_env(env: dict, name: str, default: float) -> float:
-    try:
-        value = float(env.get(name))
-    except (TypeError, ValueError):
-        return default
-    return value if value >= 0 else default
-
-
 def default_deps(layout) -> Deps:
+    """正式路徑的 deps：**固定值**（不從環境變數讀，測試只注入 :class:`Deps`）。"""
     return Deps(
-        home_root=layout.env.get(ENV_HOME_ROOT) or "/home",
-        analyze=layout.env.get(ENV_ANALYZE) or "systemd-analyze",
-        probe_wait=_float_env(layout.env, ENV_PROBE_WAIT, PROBE_WAIT_SECONDS),
-        availability_wait=_float_env(layout.env, ENV_AVAILABILITY_WAIT,
-                                     AVAILABILITY_WAIT_SECONDS),
+        home_root="/home",
+        analyze="systemd-analyze",
+        probe_wait=PROBE_WAIT_SECONDS,
+        availability_wait=AVAILABILITY_WAIT_SECONDS,
         availability=lambda: _read_availability(layout),
     )
+
+
+#: drop-in 的值含這些字元就不寫：systemd 的 ``Environment=`` 以空白切分、
+#: ``%`` 會被當成 specifier 展開、引號與反斜線會改變解析、換行與其他控制字元
+#: 會注入額外的設定。
+UNSAFE_VALUE_CHARS = frozenset("'\"\\%")
+
+
+def unsafe_value(value) -> bool:
+    """這個值能不能安全寫進 drop-in（單一、沒有空白／控制字元／引號類字元）。"""
+    if not isinstance(value, str) or not value:
+        return True
+    for char in value:
+        if char in UNSAFE_VALUE_CHARS or char.isspace():
+            return True
+        if ord(char) < 0x20 or ord(char) == 0x7F:
+            return True
+    return False
+
+
+def check_detection(det: Detection) -> None:
+    """要寫進 drop-in 的值（使用者、群組、映像名、各路徑）都要安全；不行就跳過。
+
+    固定原因字串**不含那個值**（摘要與 log 都不留值）。
+    """
+    for value in (det.user, det.group, det.image, det.docker,
+                  det.codex_dir, det.agy_token_file, det.agy_onboard_dir):
+        if unsafe_value(value):
+            raise Skip("偵測到的使用者、群組、映像名或路徑含不允許的字元")
 
 
 # -- 偵測 -----------------------------------------------------------------
@@ -346,11 +371,12 @@ def _run_probe_keys(layout, group: str, deps: Deps) -> bool:
     return proc.returncode == 0
 
 
-def _start_and_wait(layout, unit: str, seconds: float, deps: Deps) -> bool:
-    """``systemctl start`` 再等 unit 結束；回 False 代表逾時或起不來。
+def _start_and_wait(layout, unit: str, seconds: float, deps: Deps) -> str:
+    """``systemctl start`` 再等 unit 結束；回 :data:`START_OK`／``START_FAILED``／``START_TIMEOUT``。
 
     oneshot 的 ``systemctl start`` 本身會等到結束；這裡仍自己計時，並在
     ``start`` 回 0 之後輪詢 ``is-active``，避免測試的假 systemctl 立刻返回。
+    ``start`` 非零（unit 起不來、ExecStart 失敗）是 ``failed``，不是逾時。
     """
     timeout = max(float(seconds), 0.001)
     deadline = deps.monotonic() + timeout
@@ -358,28 +384,33 @@ def _start_and_wait(layout, unit: str, seconds: float, deps: Deps) -> bool:
         proc = deps.run([layout.systemctl, "start", unit],
                         env=layout.child_env(), timeout=timeout)
     except (RunError, OSError):
-        return False
+        return START_FAILED
     if proc.returncode != 0:
-        return False
+        return START_FAILED
     while units.is_active(layout, unit):
         remaining = deadline - deps.monotonic()
         if remaining <= 0:
-            return False
+            return START_TIMEOUT
         deps.sleep(min(1.0, remaining))
-    return True
+    return START_OK
 
 
-def _cleanup(layout, created_dropin: bool) -> None:
-    """硬失敗時還原：先停 timer，再移除本次新建的 drop-in，最後 reload。"""
+def _cleanup(layout, created_dropin: bool, created_dir: bool = False) -> None:
+    """硬失敗時還原：先停 timer，再移除本次新建的 drop-in／空目錄，最後 reload。
+
+    寫 drop-in 之前就失敗時 ``created_dropin=False``，但本次新建的 ``.d``
+    目錄仍要清掉（``created_dir=True``）；先前就存在的目錄不動。
+    """
     units.disable_now(layout, TIMER_NAME)
+    path = dropin_path(layout)
     if created_dropin:
-        path = dropin_path(layout)
         try:
             os.unlink(path)
         except FileNotFoundError:
             pass
         except OSError:
             pass
+    if created_dropin or created_dir:
         try:
             os.rmdir(os.path.dirname(path))
         except OSError:
@@ -398,6 +429,7 @@ def run(layout, tag_dir: str, report, *, deps: Deps | None = None) -> Outcome:
 
     try:
         det = detect_provider(deps)
+        check_detection(det)
     except Skip as exc:
         report.todo("cli-probe", f"{SUMMARY_PREFIX}未自動設定（{exc}）")
         return Outcome(applicable=True, hard_failure=False)
@@ -411,42 +443,51 @@ def run(layout, tag_dir: str, report, *, deps: Deps | None = None) -> Outcome:
         return Outcome(applicable=True, hard_failure=False)
 
     created_dropin = False
+    created_dir = False
     if not dropin_exists:
+        created_dir = not os.path.isdir(os.path.dirname(path))
         try:
             write_dropin(layout, det)
         except OSError as exc:
             report.fail("cli-probe",
                         f"{SUMMARY_PREFIX}寫 drop-in 失敗（{type(exc).__name__}）")
+            # 中-3：檔案可能沒建成，但本次新建的 .d 空目錄要清掉；timer 若先前
+            # 已 enabled 也要停（規格第 5 點），再走既有整段回滾。
+            _cleanup(layout, False, created_dir)
             return Outcome(applicable=True, hard_failure=True)
         created_dropin = True
 
     if not units.daemon_reload(layout):
         report.fail("cli-probe", f"{SUMMARY_PREFIX}daemon-reload 失敗")
-        _cleanup(layout, created_dropin)
+        _cleanup(layout, created_dropin, created_dir)
         return Outcome(applicable=True, hard_failure=True)
     if not _verify(layout, deps):
         report.fail("cli-probe", f"{SUMMARY_PREFIX}系統單位驗證失敗")
-        _cleanup(layout, created_dropin)
+        _cleanup(layout, created_dropin, created_dir)
         return Outcome(applicable=True, hard_failure=True)
 
-    # 抽 key 只影響 probe-cli 的 claude 管；失敗不算硬失敗（摘要會是 -）。
-    _run_probe_keys(layout, det.group, deps)
+    # 抽 key 只影響 probe-cli 的 claude 管；失敗不算硬失敗，摘要行尾留固定標示。
+    probe_keys_ok = _run_probe_keys(layout, det.group, deps)
 
     if not timer_running:
         if not units.enable_now(layout, TIMER_NAME):
             report.fail("cli-probe", f"{SUMMARY_PREFIX}啟用 timer 失敗")
-            _cleanup(layout, created_dropin)
+            _cleanup(layout, created_dropin, created_dir)
             return Outcome(applicable=True, hard_failure=True)
 
-    timed_out = False
-    if not _start_and_wait(layout, SERVICE_NAME, deps.probe_wait, deps):
-        timed_out = True
-    if not _start_and_wait(layout, "llmgateway-availability.service",
-                           deps.availability_wait, deps):
-        timed_out = True
+    probe_state = _start_and_wait(layout, SERVICE_NAME, deps.probe_wait, deps)
+    availability_state = _start_and_wait(layout, "llmgateway-availability.service",
+                                         deps.availability_wait, deps)
 
+    markers = []
+    if not probe_keys_ok:
+        markers.append(PROBE_KEYS_FAILED_MARKER)
+    if START_FAILED in (probe_state, availability_state):
+        markers.append(START_FAILED)
+    if START_TIMEOUT in (probe_state, availability_state):
+        markers.append(START_TIMEOUT)
     line = summary_line(_availability_items(deps))
-    if timed_out:
-        line += " timeout"
+    if markers:
+        line += " " + " ".join(markers)
     report.ok("cli-probe", line)
     return Outcome(applicable=True, hard_failure=False)

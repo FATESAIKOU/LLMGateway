@@ -363,10 +363,10 @@ llmgwctl upgrade --tag lgw-vX.Y.Z [--repo <repo>]
 5. 重啟 `llmgateway.service`。
 6. **失敗自動回滾**：升級過程中任何步驟失敗，立即自動回復至上一版本（`previous`）。
 7. **CLI 探測自動設定（#442；一行升級）**：既有流程成功之後，只有新版本內有 `llmgateway-probe-cli.{service,timer}` 時才做。依固定順序：偵測 provider（只 stat／listdir，不讀登入檔內容）→ 寫 drop-in → `daemon-reload` ＋ `systemd-analyze verify` → `llmgwctl probe-keys sync` → `enable --now llmgateway-probe-cli.timer`、跑一輪 probe-cli（上限 5 分鐘）與 `llmgateway-availability.service`（上限 3 分鐘）→ 讀 `/v1/availability`，多印**一行** `CLI 探測：codex=<source>/<available> agy-gemini=… agy-claude-oss=… claude=…`（沒有結果的管是 `-`）。
-   - 偵測不到、不只一位候選使用者、缺 docker 或映像 → **整段跳過、不回滾**，只印一行 `CLI 探測：未自動設定（…）`。
+   - 偵測不到、不只一位候選使用者、缺 docker 或映像、或要寫進 drop-in 的值（使用者、群組、映像名、各路徑）含空白／`%`／引號／反斜線／控制字元 → **整段跳過、不回滾**，只印一行 `CLI 探測：未自動設定（…）`（原因固定、不含值）。
    - drop-in 已存在、timer 已 enabled → 冪等跳過（不重寫、不重複觸發）。
-   - 只有 drop-in 寫入、verify、`daemon-reload`、timer enable 失敗才回滾整個 upgrade（新建的 drop-in 會移除、timer 會停用）。
-   - 逾時或探測結果不明確（含額度用盡）**不算失敗、不回滾**，摘要行尾標 `timeout`。
+   - 只有 drop-in 寫入、verify、`daemon-reload`、timer enable 失敗才回滾整個 upgrade（新建的 drop-in 與 `.d` 空目錄會移除、timer 會停用，含先前已 enabled 的 timer）。
+   - `systemctl start` 非零、逾時、`probe-keys sync` 失敗**都不算失敗、不回滾**：摘要行尾依序標 `probe-keys-failed`、`failed`、`timeout` 這幾個固定字。
    - 手動貼 drop-in 與 enable 仍是 fallback，見「CLI 探測」章。
 
 **升級前檢查**
@@ -1915,9 +1915,9 @@ CLI 管的額度狀態不由 checker 直接探測，而是由 provider 使用者
   3. `systemctl daemon-reload` ＋ `systemd-analyze verify llmgateway-probe-cli.service`。
   4. 以 `LLMGW_PROBE_CLI_GROUP=<provider 主群組>` 跑 `llmgwctl probe-keys sync`。
   5. `systemctl enable --now llmgateway-probe-cli.timer`，跑一輪 probe-cli（上限 5 分鐘）與 `llmgateway-availability.service`（上限 3 分鐘），再讀 `GET /v1/availability`。
-  6. 印一行摘要 `CLI 探測：codex=<source>/<available> agy-gemini=… agy-claude-oss=… claude=…`（沒結果的管是 `-`）。逾時或探測結果不明確只在這行尾標 `timeout`，不算失敗。
+  6. 印一行摘要 `CLI 探測：codex=<source>/<available> agy-gemini=… agy-claude-oss=… claude=…`（沒結果的管是 `-`）。`systemctl start` 非零、逾時、`probe-keys sync` 失敗都不算失敗；摘要行尾依序加固定標示 `probe-keys-failed`、`failed`（start 非零）、`timeout`（unit 一直 active 到上限），不回滾。
 
-  偵測不到、不只一位候選使用者、缺 docker／映像 → 整段跳過（`upgrade` 仍成功，只印一行 `CLI 探測：未自動設定（…）`）。drop-in 已存在且 timer 已 enabled → 冪等跳過。只有 drop-in 寫入、`daemon-reload`、`verify`、timer enable 失敗才回滾整個 upgrade（本次新建的 drop-in 會移除、timer 會停用）。`checker.json` 不需要改。
+  偵測不到、不只一位候選使用者、缺 docker／映像、或要寫進 drop-in 的值（使用者、群組、映像名、各路徑）含空白、`%`、引號、反斜線、換行或其他控制字元 → 整段跳過（`upgrade` 仍成功，只印一行 `CLI 探測：未自動設定（…）`；原因是固定字串，不含該值）。drop-in 已存在且 timer 已 enabled → 冪等跳過。只有 drop-in 寫入、`daemon-reload`、`verify`、timer enable 失敗才回滾整個 upgrade（本次新建的 drop-in 與 `.d` 空目錄會移除、timer 會停用，先前已 enabled 的 timer 也一樣）。`checker.json` 不需要改。
 
 - **provider 端需要的 drop-in**（不寫死在 unit 裡；正常由上面的 upgrade 自動產生，以下是產物內容與手動 fallback 的占位）：
 

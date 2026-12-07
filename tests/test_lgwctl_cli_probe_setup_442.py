@@ -35,13 +35,28 @@ def completed(argv, returncode=0):
     return subprocess.CompletedProcess(argv, returncode, "", "")
 
 
+class FakeClock:
+    """注入的假時鐘：``sleep`` 只推進時間，測試不靠牆鐘（低-3）。"""
+
+    def __init__(self):
+        self.now = 0.0
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.now += max(float(seconds), 0.0)
+
+
 class DepsFactory:
     """假的 home 樹與假外部指令；檔案只 stat／listdir，不讀內容。"""
 
-    def __init__(self, tmp_path, *, image_ok=True, docker_present=True):
+    def __init__(self, tmp_path, *, image_ok=True, docker_present=True,
+                 user_dir="prov"):
         self.root = Path(tmp_path)
         self.home_root = self.root / "homes"
-        self.home = self.home_root / "prov"
+        self.user_dir = user_dir
+        self.home = self.home_root / user_dir
         self.codex = self.home / ".local/state/mlp/codex"
         self.token = self.home / ".local/state/mlp/agy/antigravity-oauth-token"
         self.onboard = self.home / ".local/state/mlp/agy-onboard"
@@ -56,6 +71,7 @@ class DepsFactory:
         self.image_ok = image_ok
         self.docker_present = docker_present
         self.stat_override = None
+        self.clock = FakeClock()
 
     def fake_run(self, argv, **kwargs):
         self.calls.append((list(argv), kwargs))
@@ -77,8 +93,8 @@ class DepsFactory:
             getpwuid=__import__("pwd").getpwuid,
             getgrgid=__import__("grp").getgrgid,
             run=self.fake_run,
-            sleep=lambda seconds: None,
-            monotonic=__import__("time").monotonic,
+            sleep=self.clock.sleep,
+            monotonic=self.clock.monotonic,
             analyze="fake-systemd-analyze",
             probe_wait=5.0,
             availability_wait=5.0,
@@ -206,7 +222,7 @@ class DropinTests(unittest.TestCase):
             path = cps.dropin_path(layout)
             box.write(path, "custom\n")
             report = Report()
-            with tempfile_deps(probe_wait=0.2, availability_wait=0.2) as deps:
+            with tempfile_deps() as deps:
                 outcome = cps.run(layout, layout.tag_dir(FAKE_TAG), report, deps=deps)
             self.assertFalse(outcome.hard_failure)
             self.assertEqual(box.read(path), "custom\n")
@@ -259,14 +275,71 @@ class StageTests(unittest.TestCase):
             layout = Layout.from_env(box.env)
             install_probe_units(box)
             report = Report()
-            with tempfile_deps(probe_wait=0.2, availability_wait=0.2,
-                               sleep=lambda seconds: None) as deps:
+            # 假時鐘：start 回 0 但 unit 一直是 active，時鐘推進到上限即逾時。
+            with tempfile_deps() as deps:
                 deps.run = lambda argv, **kwargs: (
                     runmod.run(argv, **kwargs) if argv[0] == layout.systemctl
                     else completed(argv, 0))
                 outcome = self.run_stage(box, deps, report=report)
             self.assertFalse(outcome.hard_failure)
             self.assertIn(" timeout", report.lines[-1])
+            self.assertNotIn(" failed", report.lines[-1])
+            self.assertNotIn(f"disable --now {PROBE_TIMER}", box.actions())
+
+    def test_start_and_wait_uses_injected_clock(self):
+        """低-3：等待與計時都走注入的 deps（不靠牆鐘）。"""
+        with Sandbox() as box:
+            layout = Layout.from_env(box.env)
+            install_probe_units(box)
+            with tempfile_deps() as deps:
+                calls = []
+                advance = deps.sleep
+
+                def sleep(seconds):
+                    calls.append(seconds)
+                    advance(seconds)
+
+                deps.sleep = sleep
+                deps.run = lambda argv, **kwargs: (
+                    runmod.run(argv, **kwargs) if argv[0] == layout.systemctl
+                    else completed(argv, 0))
+                state = cps._start_and_wait(layout, PROBE_SERVICE, 2.0, deps)
+            self.assertEqual(state, cps.START_TIMEOUT)
+            self.assertTrue(calls)
+
+    def test_start_failure_is_marked_failed_not_timeout(self):
+        """低-1：`systemctl start` 非零是 failed，不是 timeout，也不回滾。"""
+        with Sandbox() as box:
+            layout = Layout.from_env(box.env)
+            install_probe_units(box)
+            box.set_start_fail(PROBE_SERVICE)
+            box.set_finish(AVAILABILITY_SERVICE)
+            report = Report()
+            with tempfile_deps() as deps:
+                deps.run = lambda argv, **kwargs: (
+                    runmod.run(argv, **kwargs) if argv[0] == layout.systemctl
+                    else completed(argv, 0))
+                outcome = self.run_stage(box, deps, report=report)
+            self.assertFalse(outcome.hard_failure)
+            self.assertIn(" failed", report.lines[-1])
+            self.assertNotIn(" timeout", report.lines[-1])
+            self.assertNotIn(f"disable --now {PROBE_TIMER}", box.actions())
+
+    def test_probe_keys_failure_is_marked_and_does_not_rollback(self):
+        """低-2：probe-keys sync 失敗只在摘要留固定標示，不算硬失敗。"""
+        with Sandbox() as box:
+            layout = Layout.from_env(box.env)
+            install_probe_units(box)
+            box.set_finish(PROBE_SERVICE)
+            box.set_finish(AVAILABILITY_SERVICE)
+            report = Report()
+            with tempfile_deps(probe_keys=lambda layout, group: False) as deps:
+                outcome = self.run_stage(box, deps, report=report)
+            self.assertFalse(outcome.hard_failure)
+            self.assertTrue(report.lines[-1].startswith("ok cli-probe"))
+            self.assertIn(" probe-keys-failed", report.lines[-1])
+            self.assertNotIn(f"disable --now {PROBE_TIMER}", box.actions())
+            self.assertNotIn(str(box.root), report.lines[-1])
 
     def test_verify_failure_restores_dropin_and_reports_fail(self):
         with Sandbox() as box:
@@ -304,7 +377,7 @@ class StageTests(unittest.TestCase):
             install_probe_units(box)
             box.set_finish(PROBE_SERVICE)
             box.set_finish(AVAILABILITY_SERVICE)
-            with tempfile_deps(probe_wait=0.2, availability_wait=0.2) as deps:
+            with tempfile_deps() as deps:
                 cps.run(layout, layout.tag_dir(FAKE_TAG), Report(), deps=deps)
             path = cps.dropin_path(layout)
             self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o644)
@@ -345,6 +418,126 @@ class StageTests(unittest.TestCase):
             self.assertIn("未自動設定", report.lines[0])
 
 
+class DefaultDepsTests(unittest.TestCase):
+    """中-1：正式路徑的 deps 是固定值，不讀測試用環境變數。"""
+
+    def test_default_deps_ignore_environment(self):
+        with Sandbox() as box:
+            layout = Layout.from_env(box.env)
+            layout.env.update({
+                "LLMGW_PROBE_HOME_ROOT": "/tmp/not-home",
+                "LLMGW_SYSTEMD_ANALYZE": "/tmp/not-analyze",
+                "LLMGW_PROBE_CLI_WAIT": "1",
+                "LLMGW_PROBE_AVAILABILITY_WAIT": "1",
+            })
+            deps = cps.default_deps(layout)
+        self.assertEqual(deps.home_root, "/home")
+        self.assertEqual(deps.analyze, "systemd-analyze")
+        self.assertEqual(deps.probe_wait, cps.PROBE_WAIT_SECONDS)
+        self.assertEqual(deps.availability_wait, cps.AVAILABILITY_WAIT_SECONDS)
+        self.assertTrue(callable(deps.availability))
+
+    def test_no_test_seam_constants_in_module(self):
+        for name in ("ENV_HOME_ROOT", "ENV_ANALYZE", "ENV_PROBE_WAIT",
+                     "ENV_AVAILABILITY_WAIT"):
+            self.assertFalse(hasattr(cps, name), name)
+
+
+class ValueValidationTests(unittest.TestCase):
+    """中-2：要寫進 drop-in 的值含不安全字元就跳過（每種字元一例）。"""
+
+    BAD_CHARS = (" ", "%", '"', "\\", "\n", "\x01")
+
+    def test_path_with_unsafe_char_is_skipped_without_write_or_rollback(self):
+        for char in self.BAD_CHARS:
+            user_dir = "prov" + char
+            with self.subTest(char=repr(char)):
+                with Sandbox() as box:
+                    layout = Layout.from_env(box.env)
+                    install_probe_units(box)
+                    report = Report()
+                    with tempfile_deps(user_dir=user_dir) as deps:
+                        outcome = cps.run(layout, layout.tag_dir(FAKE_TAG),
+                                          report, deps=deps)
+                    self.assertTrue(outcome.applicable)
+                    self.assertFalse(outcome.hard_failure)
+                    self.assertEqual(len(report.lines), 1)
+                    self.assertTrue(report.lines[0].startswith("todo cli-probe"))
+                    self.assertIn("不允許的字元", report.lines[0])
+                    self.assertNotIn("prov", report.lines[0])
+                    self.assertFalse(os.path.lexists(cps.dropin_path(layout)))
+                    self.assertFalse(os.path.isdir(
+                        os.path.dirname(cps.dropin_path(layout))))
+                    self.assertEqual(box.actions(), [])
+
+    def test_unsafe_user_group_or_image_is_rejected(self):
+        base = dict(user="prov", uid=1001, gid=1001, group="prov",
+                    codex_dir="/home/prov/.local/state/mlp/codex",
+                    agy_token_file="/home/prov/.local/state/mlp/agy/token",
+                    agy_onboard_dir="/home/prov/.local/state/mlp/agy-onboard",
+                    docker="/usr/bin/docker", image=cps.IMAGE_NAME)
+        for field, char in (("user", " "), ("group", "%"), ("image", '"')):
+            with self.subTest(field=field, char=repr(char)):
+                values = dict(base)
+                values[field] = values[field] + char
+                with self.assertRaises(cps.Skip) as caught:
+                    cps.check_detection(cps.Detection(**values))
+                self.assertIn("不允許的字元", str(caught.exception))
+                self.assertNotIn(char, str(caught.exception))
+
+
+class WriteFailureTests(unittest.TestCase):
+    """中-3／中-4：寫 drop-in 失敗也要清掉本次新建的目錄、停 timer、硬失敗。"""
+
+    def _run(self, box, *, pre_existing_dir=False):
+        layout = Layout.from_env(box.env)
+        install_probe_units(box)
+        path = cps.dropin_path(layout)
+        directory = os.path.dirname(path)
+        if pre_existing_dir:
+            os.makedirs(directory, exist_ok=True)
+        report = Report()
+        fake_atomic = SimpleNamespace(
+            write_text=mock.Mock(side_effect=OSError("disk full")))
+        with tempfile_deps() as deps:
+            with mock.patch.object(cps, "atomic", fake_atomic):
+                outcome = cps.run(layout, layout.tag_dir(FAKE_TAG), report, deps=deps)
+        return layout, path, directory, report, outcome
+
+    def test_write_failure_removes_new_dir_and_reports_hard_failure(self):
+        with Sandbox() as box:
+            layout, path, directory, report, outcome = self._run(box)
+            self.assertTrue(outcome.hard_failure)
+            self.assertTrue(outcome.applicable)
+            self.assertIn("寫 drop-in 失敗", report.lines[-1])
+            self.assertFalse(os.path.lexists(path))
+            self.assertFalse(os.path.isdir(directory))
+            self.assertIn(f"disable --now {PROBE_TIMER}", box.actions())
+            self.assertIn("daemon-reload daemon-reload", box.actions())
+
+    def test_write_failure_keeps_pre_existing_dir(self):
+        with Sandbox() as box:
+            layout, path, directory, report, outcome = self._run(
+                box, pre_existing_dir=True)
+            self.assertTrue(outcome.hard_failure)
+            self.assertTrue(os.path.isdir(directory))
+            self.assertFalse(os.path.lexists(path))
+
+    def test_write_failure_with_timer_already_enabled_still_disables_it(self):
+        with Sandbox() as box:
+            layout = Layout.from_env(box.env)
+            install_probe_units(box)
+            box.set_unit_enabled(PROBE_TIMER)   # 先前已 enabled（drop-in 被刪掉的情形）
+            report = Report()
+            fake_atomic = SimpleNamespace(
+                write_text=mock.Mock(side_effect=OSError("disk full")))
+            with tempfile_deps() as deps:
+                with mock.patch.object(cps, "atomic", fake_atomic):
+                    outcome = cps.run(layout, layout.tag_dir(FAKE_TAG), report, deps=deps)
+            self.assertTrue(outcome.hard_failure)
+            self.assertIn(f"disable --now {PROBE_TIMER}", box.actions())
+
+
 class tempfile_deps:
     """暫存 home 樹＋Deps；`with` 用完清掉。"""
 
@@ -355,8 +548,10 @@ class tempfile_deps:
     def __enter__(self):
         import tempfile
         self._tmp = tempfile.TemporaryDirectory()
-        self.factory = DepsFactory(self._tmp.name)
-        return self.factory.deps(**self.extra)
+        extra = dict(self.extra)
+        user_dir = extra.pop("user_dir", "prov")
+        self.factory = DepsFactory(self._tmp.name, user_dir=user_dir)
+        return self.factory.deps(**extra)
 
     def __exit__(self, *exc):
         self._tmp.cleanup()
@@ -443,6 +638,20 @@ class UpgradeIntegrationTests(unittest.TestCase):
         self.assertEqual(self.box.read(os.path.join(self.box.current_link, ".lgw-tag")).strip(),
                          FAKE_TAG)
         self.assertFalse(os.path.lexists(cps.dropin_path(self.layout)))
+
+    def test_write_failure_rolls_back_whole_upgrade(self):
+        """中-3／中-4：寫 drop-in 失敗也走既有整段回滾。"""
+        fake_atomic = SimpleNamespace(
+            write_text=mock.Mock(side_effect=OSError("disk full")))
+        with mock.patch.object(cps, "default_deps", return_value=self.deps()):
+            with mock.patch.object(cps, "atomic", fake_atomic):
+                rc, out, err = self.upgrade()
+        self.assertEqual(rc, 1, out + err)
+        self.assertEqual(self.box.read(os.path.join(self.box.current_link, ".lgw-tag")).strip(),
+                         FAKE_TAG)
+        self.assertFalse(os.path.lexists(cps.dropin_path(self.layout)))
+        self.assertIn("fail cli-probe", out)
+        self.assertIn(f"disable --now {PROBE_TIMER}", self.box.actions())
 
 
 if __name__ == "__main__":
