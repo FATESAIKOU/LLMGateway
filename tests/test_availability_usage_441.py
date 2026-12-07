@@ -261,6 +261,47 @@ class UsageAvailabilityCase(RegistryCase):
         assert "reason" not in item
         assert item["cooldown_until"] == self.iso(3600)
 
+    def test_stale_real_failure_keep_with_snapshot_cooldown_and_exhaustion(self):
+        # 中-2（#445）：C-2b keep 的 cooldown 子分支——列上有未到期的 snapshot
+        # cooldown（registry.py:267 前半）時仍 keep，不轉推算；cooldown_until 取
+        # snapshot 與耗盡的最大值。
+        self.snapshot(SUB, -(STALE_FALSE_MAX_AGE - 100), source="api",
+                      available=0, reason="network", cooldown=self.iso(7200))
+        self.install_usage(self.windows(session=(0.0, 3600)))
+        item = self.row()
+        assert item["available"] is False
+        assert item["reason"] == "network"
+        assert item["source"] == "api"
+        assert item["checked_at"] == self.iso(-(STALE_FALSE_MAX_AGE - 100))
+        assert item["cooldown_until"] == self.iso(7200)
+
+    def test_stale_real_failure_keep_with_whole_cooldown_and_exhaustion(self):
+        # 中-2（#445）：列上的 snapshot cooldown 已過期、但整管冷卻未到期（registry.py:267
+        # 後半）→ 仍 keep；cooldown_until 取整管冷卻與耗盡的最大值。
+        self.snapshot(SUB, -(STALE_FALSE_MAX_AGE - 100), source="api",
+                      available=0, reason="timeout", cooldown=self.iso(-50))
+        self.whole_cooldown(offset=7200)
+        self.install_usage(self.windows(session=(0.0, 3600)))
+        item = self.row()
+        assert item["available"] is False
+        assert item["reason"] == "timeout"
+        assert item["source"] == "api"
+        assert item["checked_at"] == self.iso(-(STALE_FALSE_MAX_AGE - 100))
+        assert item["cooldown_until"] == self.iso(7200)
+
+    def test_stale_real_failure_keep_requires_unexpired_cooldown(self):
+        # 中-2（#445）：snapshot cooldown 已過期、也沒有整管冷卻時兩者皆無 → 不 keep，
+        # 轉 C-2c 推算（耗盡使它 false、source=usage）。
+        self.snapshot(SUB, -(STALE_FALSE_MAX_AGE - 100), source="api",
+                      available=0, reason="auth", cooldown=self.iso(-50))
+        self.install_usage(self.windows(session=(0.0, 3600)))
+        item = self.row()
+        assert item["available"] is False
+        assert item["source"] == "usage"
+        assert item["checked_at"] is None
+        assert "reason" not in item
+        assert item["cooldown_until"] == self.iso(3600)
+
     def test_item_shape_is_unchanged_by_usage_projection(self):
         self.install_usage(self.windows(session=(0.0, 3600)))
         item = self.row()

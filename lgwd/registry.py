@@ -173,7 +173,7 @@ class RegistryService:
         推算（C-2c）。任何列若有 usage 耗盡窗口（C-9：remaining_percent ≤ 0 且
         resets_at 在未來）→ `available=false`（有效 manual 列除外，與 C-3 一致）；
         無有效快照時該列 `source="usage"`，否則沿用快照的 source。`cooldown_until`
-        一律輸出未到期的整管／模型／snapshot／耗盡時間的最大值（manual 列除外）。
+        一律輸出未到期的整管／模型／snapshot／耗盡時間的最大值（有效 manual 列除外）。
         usage 讀不到或 status 不是 ok 不降級（fail-open）。
         """
         now = self._clock.now()
