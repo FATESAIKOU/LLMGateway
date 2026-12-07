@@ -1882,7 +1882,7 @@ CLI 管的額度狀態不由 checker 直接探測，而是由 provider 使用者
 - **判定**：exit 0 且 stdout 含 `OK` → `yes ok`；非 0 且 stderr 經 `lgw.signals.classify` 判為額度用盡 → `no rate_limit`，判為認證失敗 → `no auth`；其餘（含逾時、docker 不存在、容器起不來）**不寫該列**，checker 視為探測本身失敗、不提交，既有快照由冷卻推算接手。
 - **交接檔**：全部跑完後，有有效列才以同目錄暫存檔 → fsync → `chown` 群組 `llmgw-checker` → `chmod 0640` → rename 原子發布；無有效列不寫檔。log 只印固定碼，不含容器輸出。
 - **自動設定（#442；一行升級，建議方式）**：`sudo llmgwctl upgrade --tag <版本>` 在既有升級流程成功之後，若該版本內有 `llmgateway-probe-cli.{service,timer}`，會自己完成下面整段：
-  1. 只以 `listdir`／`lstat` 掃 `/home/*`，找同時擁有 `.local/state/mlp/codex`（目錄）與 `.local/state/mlp/agy/antigravity-oauth-token`（檔案）的**唯一**使用者（owner uid）；不讀任何登入檔內容，home／codex 目錄／token 檔是 symlink 時視為不存在，同一 uid 有多個候選 home 也視為不唯一而跳過。docker 用 `shutil.which('docker')`（否則 `/usr/bin/docker`），解析後的 realpath 必須是 root 擁有且非 group／other 可寫，並以 `docker image inspect` 確認映像存在。
+  1. 只以 `listdir`／`lstat` 掃 `/home/*`，找同時擁有 `.local/state/mlp/codex`（目錄）與 `.local/state/mlp/agy/antigravity-oauth-token`（檔案）的**唯一**使用者（owner uid）；不讀任何登入檔內容。home 與其下路徑**逐段 `lstat`**：`.local`／`state`／`mlp` 等中間目錄、codex 目錄、token 檔任一段是 symlink 都視為不存在；同一 uid 有多個候選 home 也視為不唯一而跳過。docker 用 `shutil.which('docker')`（否則 `/usr/bin/docker`），解析 symlink 後的 realpath 必須是 root 擁有、非 group／other 可寫，其父目錄也不可被 group／other 寫入；**執行與寫進 drop-in 都用這個 realpath**，再以 `docker image inspect` 確認映像存在。
   2. 產生並原子寫入 `/etc/systemd/system/llmgateway-probe-cli.service.d/host.conf`（`root:root 0644`；**已存在就不動**），內容就是下一段的範例。
   3. `systemctl daemon-reload` ＋ `systemd-analyze verify llmgateway-probe-cli.service`。
   4. 以 `LLMGW_PROBE_CLI_GROUP=<provider 主群組>` 跑 `llmgwctl probe-keys sync`。
@@ -1907,7 +1907,7 @@ CLI 管的額度狀態不由 checker 直接探測，而是由 provider 使用者
   Environment=LGW_PROBE_CODEX_DIR=<codex 登入目錄的主機路徑>
   Environment=LGW_PROBE_AGY_TOKEN_FILE=<agy token 單檔的主機路徑>
   Environment=LGW_PROBE_AGY_ONBOARD_DIR=<agy onboarding 目錄的主機路徑>
-  Environment=LGW_PROBE_DOCKER=<docker 的絕對路徑>
+  Environment=LGW_PROBE_DOCKER=<docker 的 realpath>
   ```
 
   `ExecStartPre` 的 `llmgwctl probe-keys sync` 也需要 `LLMGW_PROBE_CLI_GROUP`，因此上面的 `Environment=` 同時作用於它。未設定 `LGW_PROBE_AGY_TOKEN_FILE` 時 agy 兩管不跑（不寫列），其餘照跑。

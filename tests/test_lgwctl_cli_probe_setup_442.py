@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 import subprocess
 import unittest
@@ -192,7 +193,7 @@ class DetectTests(unittest.TestCase):
                 cps.detect_provider(factory.deps(lstat=fake_stat,
                                                  getpwuid=fake_getpwuid,
                                                  getgrgid=fake_getgrgid))
-        self.assertIn("不唯一", str(caught.exception))
+        self.assertEqual(str(caught.exception), "候選使用者不唯一")
 
     def test_same_uid_two_homes_is_not_unique(self):
         """R2-5：同一 uid 的多個候選 home（例如兩筆目錄）也要跳過。"""
@@ -205,7 +206,7 @@ class DetectTests(unittest.TestCase):
             (second / ".local/state/mlp/agy/antigravity-oauth-token").write_text("x")
             with self.assertRaises(cps.Skip) as caught:
                 cps.detect_provider(factory.deps())
-        self.assertIn("不唯一", str(caught.exception))
+        self.assertEqual(str(caught.exception), "候選使用者不唯一")
 
     def test_symlinked_home_is_ignored(self):
         """R2-6：home 是 symlink 時視為不存在，不跟隨。"""
@@ -228,7 +229,8 @@ class DetectTests(unittest.TestCase):
             factory.codex.symlink_to(target, target_is_directory=True)
             with self.assertRaises(cps.Skip) as caught:
                 cps.detect_provider(factory.deps())
-        self.assertIn("找不到", str(caught.exception))
+        self.assertEqual(str(caught.exception),
+                         "找不到同時擁有 codex 與 agy token 的使用者")
 
     def test_symlinked_token_file_is_skipped(self):
         """R2-6：token 檔是 symlink 時視為不存在。"""
@@ -241,7 +243,23 @@ class DetectTests(unittest.TestCase):
             factory.token.symlink_to(real)
             with self.assertRaises(cps.Skip) as caught:
                 cps.detect_provider(factory.deps())
-        self.assertIn("找不到", str(caught.exception))
+        self.assertEqual(str(caught.exception),
+                         "找不到同時擁有 codex 與 agy token 的使用者")
+
+    def test_intermediate_symlink_is_ignored(self):
+        """R3-2：home 下的中間目錄（.local／state／mlp）是 symlink 也算不存在。"""
+        import tempfile
+        for rel in (".local", ".local/state", ".local/state/mlp"):
+            with self.subTest(segment=rel):
+                with tempfile.TemporaryDirectory() as tmp:
+                    factory = DepsFactory(tmp)
+                    moved = factory.root / "moved"
+                    shutil.move(str(factory.home / rel), str(moved))
+                    (factory.home / rel).symlink_to(moved, target_is_directory=True)
+                    with self.assertRaises(cps.Skip) as caught:
+                        cps.detect_provider(factory.deps())
+                self.assertEqual(str(caught.exception),
+                                 "找不到同時擁有 codex 與 agy token 的使用者")
 
     def test_docker_not_owned_by_root_is_skipped(self):
         """R2-6：docker realpath 不是 root 擁有就跳過（固定原因，不含路徑）。"""
@@ -257,7 +275,8 @@ class DetectTests(unittest.TestCase):
 
             with self.assertRaises(cps.Skip) as caught:
                 cps.detect_provider(factory.deps(stat=fake_stat))
-        self.assertIn("docker", str(caught.exception))
+        self.assertEqual(str(caught.exception),
+                         "docker 路徑不是 root 擁有或可被改寫")
         self.assertNotIn(str(factory.docker), str(caught.exception))
 
     def test_writable_docker_is_skipped(self):
@@ -274,7 +293,42 @@ class DetectTests(unittest.TestCase):
 
             with self.assertRaises(cps.Skip) as caught:
                 cps.detect_provider(factory.deps(stat=fake_stat))
-        self.assertIn("docker", str(caught.exception))
+        self.assertEqual(str(caught.exception),
+                         "docker 路徑不是 root 擁有或可被改寫")
+
+    def test_docker_symlink_is_executed_and_written_as_realpath(self):
+        """R3-3：假 which 回 symlink 時，執行與寫入 drop-in 的都是 realpath。"""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            factory = DepsFactory(tmp)
+            link = factory.root / "docker-link"
+            link.symlink_to(factory.docker)
+            det = cps.detect_provider(factory.deps(which=lambda name: str(link)))
+        docker_real = os.path.realpath(str(factory.docker))
+        self.assertEqual(det.docker, docker_real)
+        self.assertEqual([call[0] for call in factory.calls],
+                         [[docker_real, "image", "inspect", cps.IMAGE_NAME]])
+        self.assertIn(f"Environment=LGW_PROBE_DOCKER={docker_real}\n",
+                      cps.dropin_text(det))
+        self.assertNotIn(str(link), cps.dropin_text(det))
+
+    def test_writable_docker_parent_dir_is_skipped(self):
+        """R3-3：docker realpath 的父目錄可被 group／other 寫入就跳過。"""
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            factory = DepsFactory(tmp)
+            parent = os.path.dirname(os.path.realpath(str(factory.docker)))
+
+            def fake_stat(path):
+                if str(path) == parent:
+                    return SimpleNamespace(st_mode=0o040777, st_uid=0, st_gid=0)
+                return factory.stat(path)
+
+            with self.assertRaises(cps.Skip) as caught:
+                cps.detect_provider(factory.deps(stat=fake_stat))
+        self.assertEqual(str(caught.exception),
+                         "docker 所在目錄可被 group／other 改寫")
+        self.assertNotIn(parent, str(caught.exception))
 
     def test_missing_docker_is_skipped(self):
         import tempfile
@@ -288,7 +342,7 @@ class DetectTests(unittest.TestCase):
 
             with self.assertRaises(cps.Skip) as caught:
                 cps.detect_provider(factory.deps(stat=fake_stat))
-        self.assertIn("docker", str(caught.exception))
+        self.assertEqual(str(caught.exception), "找不到 docker")
 
     def test_missing_image_is_skipped(self):
         import tempfile
@@ -296,7 +350,7 @@ class DetectTests(unittest.TestCase):
             factory = DepsFactory(tmp, image_ok=False)
             with self.assertRaises(cps.Skip) as caught:
                 cps.detect_provider(factory.deps())
-        self.assertIn(cps.IMAGE_NAME, str(caught.exception))
+        self.assertEqual(str(caught.exception), f"找不到映像 {cps.IMAGE_NAME}")
 
 
 class DropinTests(unittest.TestCase):

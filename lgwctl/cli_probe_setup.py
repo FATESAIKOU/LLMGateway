@@ -191,6 +191,24 @@ def _lstat(deps: Deps, path: str):
     return info
 
 
+def _lstat_below(deps: Deps, base: str, parts):
+    """``base`` 之下的路徑逐段 ``lstat``：任一段（含中間目錄）是 symlink 或不存在
+    都回 ``None``（R3-2）。
+
+    只查最後一段會漏掉 ``.local``／``state``／``mlp`` 等中間目錄被換成 symlink
+    的情形；寫進 drop-in 的是這條路徑，之後 symlink 被換掉，掛進容器的目錄也
+    跟著變。
+    """
+    current = base
+    info = None
+    for part in parts:
+        current = os.path.join(current, part)
+        info = _lstat(deps, current)
+        if info is None:
+            return None
+    return info
+
+
 def _candidate_homes(deps: Deps) -> list:
     try:
         names = deps.listdir(deps.home_root)
@@ -212,8 +230,11 @@ def detect_provider(deps: Deps) -> Detection:
         codex = os.path.join(home, ".local", "state", "mlp", "codex")
         token = os.path.join(home, ".local", "state", "mlp", "agy",
                              "antigravity-oauth-token")
-        codex_info = _lstat(deps, codex)
-        token_info = _lstat(deps, token)
+        # R3-2：逐段 lstat，中間目錄（.local／state／mlp…）是 symlink 也算不存在。
+        codex_info = _lstat_below(deps, home, (".local", "state", "mlp", "codex"))
+        token_info = _lstat_below(
+            deps, home,
+            (".local", "state", "mlp", "agy", "antigravity-oauth-token"))
         if codex_info is None or token_info is None:
             continue
         if not stat.S_ISDIR(codex_info.st_mode) or not stat.S_ISREG(token_info.st_mode):
@@ -236,7 +257,9 @@ def detect_provider(deps: Deps) -> Detection:
     except KeyError:
         raise Skip("使用者或群組查不到") from None
 
-    # R2-6：which 的結果解析 symlink 後，必須是 root 擁有、非 group／other 可寫。
+    # R2-6／R3-3：which 的結果解析 symlink 後，**執行與寫入都用 realpath**；realpath
+    # 必須是 root 擁有、非 group／other 可寫，父目錄也不可被 group／other 寫入
+    # （檢查與執行才指同一個物件）。
     docker = deps.which("docker") or "/usr/bin/docker"
     try:
         docker_real = deps.realpath(docker)
@@ -248,8 +271,13 @@ def detect_provider(deps: Deps) -> Detection:
         raise Skip("找不到 docker")
     if docker_info.st_uid != 0 or docker_info.st_mode & 0o022:
         raise Skip("docker 路徑不是 root 擁有或可被改寫")
+    docker_parent = _stat(deps, os.path.dirname(docker_real))
+    if docker_parent is None or not stat.S_ISDIR(docker_parent.st_mode):
+        raise Skip("找不到 docker")
+    if docker_parent.st_mode & 0o022:
+        raise Skip("docker 所在目錄可被 group／other 改寫")
     try:
-        inspect = deps.run([docker, "image", "inspect", IMAGE_NAME],
+        inspect = deps.run([docker_real, "image", "inspect", IMAGE_NAME],
                            env=None, timeout=30)
     except RunError as exc:
         raise Skip("查不到 docker 映像" if exc.kind != "missing" else "找不到 docker") from None
@@ -266,7 +294,7 @@ def detect_provider(deps: Deps) -> Detection:
         codex_dir=codex,
         agy_token_file=token,
         agy_onboard_dir=os.path.join(home, ".local", "state", "mlp", "agy-onboard"),
-        docker=docker,
+        docker=docker_real,
     )
 
 
