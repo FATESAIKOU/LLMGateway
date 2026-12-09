@@ -13,6 +13,7 @@ import logging
 import threading
 
 _LOG = logging.getLogger("lgwd.keys")
+_legacy_key_logged = False
 
 # 訂閱 → key 檔裡的鍵名
 KEY_NAMES = {
@@ -34,6 +35,7 @@ class KeyFileError(ValueError):
 
 
 def _parse(text: str) -> dict[str, str]:
+    global _legacy_key_logged
     values: dict[str, str] = {}
     ignored_legacy = False
     for lineno, raw in enumerate(text.splitlines(), 1):
@@ -52,7 +54,8 @@ def _parse(text: str) -> dict[str, str]:
         if name in values:
             raise KeyFileError(f"line {lineno}: duplicate key")
         values[name] = value.strip()
-    if ignored_legacy:
+    if ignored_legacy and not _legacy_key_logged:
+        _legacy_key_logged = True
         _LOG.info("key file contains removed key(s); ignored")
     return values
 

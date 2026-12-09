@@ -165,3 +165,18 @@ class KeyStoreReloadTests(unittest.TestCase):
         else:
             self.fail("expected KeyFileError")
         self.assertNotIn(CANARY, self.store.last_reload_error or "")
+
+    def test_legacy_key_logged_once_per_process(self):
+        import lgwd.keys as keys_mod
+
+        keys_mod._legacy_key_logged = False
+        try:
+            _write(self.path, f"OPENROUTER_API_KEY={CANARY}\nOLLAMA_API_KEY={OTHER}\n")
+            with self.assertLogs("lgwd.keys", level="INFO") as cm:
+                self.store.reload()
+                self.store.reload()
+            self.assertEqual(len(cm.output), 1)
+            self.assertIn("removed key(s)", cm.output[0])
+            self.assertNotIn(CANARY, cm.output[0])
+        finally:
+            keys_mod._legacy_key_logged = False
