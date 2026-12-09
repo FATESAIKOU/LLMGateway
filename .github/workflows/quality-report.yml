@@ -25,9 +25,9 @@ jobs:
       fail-fast: false
       matrix:
         target: [lgwd, lgwctl, lgw]
-    uses: FATESAIKOU/MyCodeQuality/.github/workflows/code-quality-report.yml@f2a40dced2146bdd8d722a072d0b93c75250b87c
+    uses: FATESAIKOU/MyCodeQuality/.github/workflows/code-quality-report.yml@a0b4762e05110fb5a0f5fc915b63fffc5c7f0b44
     with:
-      qmetrics-ref: f2a40dced2146bdd8d722a072d0b93c75250b87c
+      qmetrics-ref: a0b4762e05110fb5a0f5fc915b63fffc5c7f0b44
       rev: ${{ inputs.rev }}
       src: ${{ matrix.target }}
       tests: tests
