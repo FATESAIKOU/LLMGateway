@@ -61,6 +61,9 @@ class Harness(unittest.TestCase):
             lines.append(f"OLLAMA_API_KEY={CANARY}\n")
         keys_path.write_text("".join(lines), encoding="utf-8")
         self.clock = FakeClock(start)
+        from lgwd.keys import _reset_legacy_log_for_tests
+        _reset_legacy_log_for_tests()
+        self.addCleanup(_reset_legacy_log_for_tests)
         self.keys = KeyStore(str(keys_path))
         self.fetcher = FakeFetcher(base=BASE, enabled=enabled)
         fetchers = {"ollama-cloud": self.fetcher}
@@ -210,6 +213,24 @@ class CanaryTest(Harness):
                 self.assertNotIn("credits", body)
                 self.assertNotIn("Bearer", body)
 
+    def test_list與resolve的pipes逐欄鍵集合(self):
+        service = self.build()
+        self.fetcher.source = "ollama-api-balance"
+        service.list_subscriptions()
+        self.assertTrue(self.usage.wait_idle())
+        listed = {item["id"]: item for item in service.list_subscriptions()["subscriptions"]}
+        pipe_keys = {"id", "models", "models_except", "remaining_percent", "resets_at"}
+        list_pipes = listed["ollama-cloud"]["usage"]["pipes"]
+        self.assertTrue(list_pipes)
+        for pipe in list_pipes:
+            self.assertEqual(set(pipe), pipe_keys)
+        resolved = service.resolve("opencode", "ollama-cloud", subscription="ollama-cloud")
+        resolve_pipes = resolved["meta"]["usage"]["pipes"]
+        self.assertTrue(resolve_pipes)
+        self.assertEqual(list_pipes, resolve_pipes)
+        for pipe in resolve_pipes:
+            self.assertEqual(set(pipe), pipe_keys)
+
 
 class FailureIsolationTest(Harness):
     def test_C9_卡住的取用量不拖慢一覽(self):
@@ -321,12 +342,43 @@ class HttpRouteTest(HttpHarness):
         self.serve()
         status, body = self.get("/v1/usage")
         self.assertEqual(status, 200)
+        self.assertTrue(self.usage.wait_idle())
+        status, body = self.get("/v1/usage")
+        self.assertEqual(status, 200)
         data = json.loads(body)
         self.assertEqual(data["schema"], 1)
-        self.assertEqual([item["id"] for item in data["subscriptions"]],
-                         [item["id"] for item in service.list_usage_summary()["subscriptions"]])
+        self.assertEqual(data, service.list_usage_summary())
         for item in data["subscriptions"]:
             self.assertEqual(set(item), ROW_KEYS)
+
+    def test_C7_HTTP_canary掃描無命中(self):
+        self.build()
+        self.serve()
+        outcomes = [
+            None,
+            failure("upstream_error"),
+            failure("timeout"),
+            failure("rate_limited", retry_after=60),
+            RuntimeError(f"leak {CANARY}"),
+        ]
+        for outcome in outcomes:
+            with self.subTest(outcome=type(outcome).__name__ if outcome else "ok"):
+                self.clock.advance(hours=7)
+                self.fetcher.outcome = outcome
+                status, _ = self.get("/v1/usage")
+                self.assertEqual(status, 200)
+                self.assertTrue(self.usage.wait_idle())
+                status, raw = self.get("/v1/usage")
+                self.assertEqual(status, 200)
+                body = raw.decode("utf-8")
+                self.assertNotIn(CANARY, body)
+                self.assertNotIn("canary", body)
+                self.assertNotIn("pipes", body)
+                self.assertNotIn("credits", body)
+                self.assertNotIn("$", body)
+                self.assertNotIn("USD", body)
+                self.assertIsNone(re.search(r"\d\s*(USD|usd|元|美元)", body))
+                self.assertIsNone(re.search(r"Bearer|sk-", body))
 
     def test_C8_非GET與其他路徑404_假fetcher零呼叫(self):
         self.build()

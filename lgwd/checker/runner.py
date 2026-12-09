@@ -58,15 +58,13 @@ def _diag_suffix(result) -> str:
     return f" http_status={result.http_status} error_type={result.error_type}"
 
 
-def _check_legacy_go(
+def _check_api_pipe(
     sub: str,
     entry: object,
     client: SocketClient,
     env: Mapping[str, str],
     http_get,
 ) -> None:
-    if sub == "opencode-zen":
-        return
     source = SUBSCRIPTION_SOURCES.get(sub, "api")
     if not isinstance(entry, dict) or type(entry.get("probe_enabled")) is not bool:
         # #419：非法 entry 不再提交特殊結果，也不呼叫 socket；既有快照留給讀取端推算。
@@ -158,7 +156,7 @@ def _check_one(sub, entry, client, env, http_get):
     if not isinstance(entry, dict) or entry.get("probe_enabled") is not True:
         return
     if sub == "ollama-cloud":
-        _check_legacy_go(sub, entry, client, env, http_get)
+        _check_api_pipe(sub, entry, client, env, http_get)
         return
     if sub != "opencode-zen":
         return

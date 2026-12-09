@@ -199,6 +199,14 @@ class LegacyKeyFileTest(unittest.TestCase):
 
     CANARY = "canary-443-legacy-openrouter-value"
 
+    def setUp(self):
+        from lgwd.keys import _reset_legacy_log_for_tests
+        _reset_legacy_log_for_tests()
+
+    def tearDown(self):
+        from lgwd.keys import _reset_legacy_log_for_tests
+        _reset_legacy_log_for_tests()
+
     def _write(self, root, text):
         path = root / "keys.env"
         path.write_text(text, encoding="utf-8")
@@ -224,17 +232,22 @@ class LegacyKeyFileTest(unittest.TestCase):
         self.assertIn("removed key", "\n".join(logs.output))
 
     def test_重讀時舊鍵仍被忽略(self):
+        import lgwd.keys as keys_mod
         from lgwd.keys import KeyStore
-        with tempfile.TemporaryDirectory() as tmp:
-            path = self._write(Path(tmp), "OLLAMA_API_KEY=old\n")
-            store = KeyStore(path)
-            Path(path).write_text(
-                f"OPENROUTER_API_KEY={self.CANARY}\nOLLAMA_API_KEY=new\n",
-                encoding="utf-8")
-            with self.assertLogs("lgwd.keys", level="INFO"):
-                store.reload()
-        self.assertEqual(store.get("ollama-cloud"), "new")
-        self.assertIsNone(store.last_reload_error)
+        keys_mod._legacy_key_logged = False
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = self._write(Path(tmp), "OLLAMA_API_KEY=old\n")
+                store = KeyStore(path)
+                Path(path).write_text(
+                    f"OPENROUTER_API_KEY={self.CANARY}\nOLLAMA_API_KEY=new\n",
+                    encoding="utf-8")
+                with self.assertLogs("lgwd.keys", level="INFO"):
+                    store.reload()
+            self.assertEqual(store.get("ollama-cloud"), "new")
+            self.assertIsNone(store.last_reload_error)
+        finally:
+            keys_mod._legacy_key_logged = False
 
     def test_其他未知鍵仍拒收(self):
         from lgwd.keys import KeyFileError, KeyStore

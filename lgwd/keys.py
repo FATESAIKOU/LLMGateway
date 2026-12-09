@@ -13,6 +13,15 @@ import logging
 import threading
 
 _LOG = logging.getLogger("lgwd.keys")
+_legacy_key_logged = False
+_legacy_log_lock = threading.Lock()
+
+
+def _reset_legacy_log_for_tests() -> None:
+    """測試用：重置舊鍵名 INFO log 的每行程只記一次旗標。"""
+    global _legacy_key_logged
+    with _legacy_log_lock:
+        _legacy_key_logged = False
 
 # 訂閱 → key 檔裡的鍵名
 KEY_NAMES = {
@@ -34,6 +43,7 @@ class KeyFileError(ValueError):
 
 
 def _parse(text: str) -> dict[str, str]:
+    global _legacy_key_logged
     values: dict[str, str] = {}
     ignored_legacy = False
     for lineno, raw in enumerate(text.splitlines(), 1):
@@ -53,7 +63,11 @@ def _parse(text: str) -> dict[str, str]:
             raise KeyFileError(f"line {lineno}: duplicate key")
         values[name] = value.strip()
     if ignored_legacy:
-        _LOG.info("key file contains removed key(s); ignored")
+        with _legacy_log_lock:
+            should_log = not _legacy_key_logged
+            _legacy_key_logged = True
+        if should_log:
+            _LOG.info("key file contains removed key(s); ignored")
     return values
 
 
