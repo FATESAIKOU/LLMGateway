@@ -124,20 +124,23 @@ class QualityReportWorkflowTest(unittest.TestCase):
         self.text = _read_workflow()
 
     def test_uses_and_qmetrics_ref_pin_the_same_sha(self):
-        # 不寫死 SHA：釘的值從 workflow 自己解析，只檢查它們彼此一致、格式正確
-        uses_lines = [l for l in self.text.splitlines() if re.match(r"^\s+uses:", l)]
-        self.assertEqual(len(uses_lines), 2, uses_lines)
-        qmetrics_refs = re.findall(r"qmetrics-ref:\s*(\S+)", self.text)
-        # code 與 task 兩個 job 各一處
-        self.assertEqual(len(qmetrics_refs), 2, qmetrics_refs)
-        # 整份檔只出現一個 40 碼 SHA，沒有殘留舊的 pin
-        shas = set(re.findall(r"\b[0-9a-f]{40}\b", self.text))
-        self.assertEqual(len(shas), 1, shas)
-        (sha,) = shas
-        self.assertRegex(sha, r"^[0-9a-f]{40}$")
-        for line in uses_lines:
-            self.assertTrue(line.endswith(f"@{sha}"), line)
-        self.assertEqual(qmetrics_refs, [sha, sha])
+        # 不寫死 SHA：釘的值從 workflow 自己解析，只檢查每個 job 內彼此一致、格式正確；
+        # 兩個 job 的 pin 允許不同（task job 的 pin 另案升級）
+        job_pins = set()
+        for job in ("code", "task"):
+            block = _job_block(self.text, job)
+            uses_lines = [l for l in block.splitlines() if re.match(r"^\s+uses:", l)]
+            self.assertEqual(len(uses_lines), 1, (job, uses_lines))
+            qmetrics_refs = re.findall(r"qmetrics-ref:\s*(\S+)", block)
+            self.assertEqual(len(qmetrics_refs), 1, (job, qmetrics_refs))
+            (sha,) = qmetrics_refs
+            self.assertRegex(sha, r"^[0-9a-f]{40}$")
+            self.assertTrue(uses_lines[0].endswith(f"@{sha}"), (job, uses_lines[0], sha))
+            job_pins.add(sha)
+
+        # 整份檔出現的 40 碼 SHA 集合必須恰等於兩個 job 各自 pin 的聯集（不得有殘留／第三個 SHA）
+        all_shas = set(re.findall(r"\b[0-9a-f]{40}\b", self.text))
+        self.assertEqual(all_shas, job_pins)
 
     def test_schedule_crons_match_job_conditions_verbatim(self):
         on_block = self.text.split("\njobs:", 1)[0]
