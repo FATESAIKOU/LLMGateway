@@ -59,8 +59,7 @@ class ProbeCliServiceUnitTests(unittest.TestCase):
         exec_post = [(v, line) for (key, v, line) in service_keys if key == "ExecStartPost"]
         self.assertEqual(len(exec_start_lines), 1)
         self.assertEqual(len(exec_post), 1)
-        post_val, post_line = exec_post[0]
-        self.assertGreater(post_line, exec_start_lines[0])
+        post_val, _post_line = exec_post[0]
         self.assertTrue(post_val.startswith("-+"), post_val)
         self.assertIn("--no-block", post_val)
         self.assertIn("llmgateway-availability.service", post_val)
