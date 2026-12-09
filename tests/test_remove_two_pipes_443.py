@@ -199,6 +199,14 @@ class LegacyKeyFileTest(unittest.TestCase):
 
     CANARY = "canary-443-legacy-openrouter-value"
 
+    def setUp(self):
+        from lgwd.keys import _reset_legacy_log_for_tests
+        _reset_legacy_log_for_tests()
+
+    def tearDown(self):
+        from lgwd.keys import _reset_legacy_log_for_tests
+        _reset_legacy_log_for_tests()
+
     def _write(self, root, text):
         path = root / "keys.env"
         path.write_text(text, encoding="utf-8")

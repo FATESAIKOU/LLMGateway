@@ -169,7 +169,7 @@ class KeyStoreReloadTests(unittest.TestCase):
     def test_legacy_key_logged_once_per_process(self):
         import lgwd.keys as keys_mod
 
-        keys_mod._legacy_key_logged = False
+        keys_mod._reset_legacy_log_for_tests()
         try:
             _write(self.path, f"OPENROUTER_API_KEY={CANARY}\nOLLAMA_API_KEY={OTHER}\n")
             with self.assertLogs("lgwd.keys", level="INFO") as cm:
@@ -179,4 +179,4 @@ class KeyStoreReloadTests(unittest.TestCase):
             self.assertIn("removed key(s)", cm.output[0])
             self.assertNotIn(CANARY, cm.output[0])
         finally:
-            keys_mod._legacy_key_logged = False
+            keys_mod._reset_legacy_log_for_tests()

@@ -61,6 +61,9 @@ class Harness(unittest.TestCase):
             lines.append(f"OLLAMA_API_KEY={CANARY}\n")
         keys_path.write_text("".join(lines), encoding="utf-8")
         self.clock = FakeClock(start)
+        from lgwd.keys import _reset_legacy_log_for_tests
+        _reset_legacy_log_for_tests()
+        self.addCleanup(_reset_legacy_log_for_tests)
         self.keys = KeyStore(str(keys_path))
         self.fetcher = FakeFetcher(base=BASE, enabled=enabled)
         fetchers = {"ollama-cloud": self.fetcher}
@@ -212,27 +215,21 @@ class CanaryTest(Harness):
 
     def test_list與resolve的pipes逐欄鍵集合(self):
         service = self.build()
+        self.fetcher.source = "ollama-api-balance"
         service.list_subscriptions()
         self.assertTrue(self.usage.wait_idle())
         listed = {item["id"]: item for item in service.list_subscriptions()["subscriptions"]}
-        pipe_keys = {"id", "label", "session", "weekly"}
-        window_keys = {"remaining_percent", "resets_at"}
-        for sub_id in ("ollama-cloud", "claude-personal"):
-            with self.subTest(sub_id=sub_id):
-                list_pipes = listed[sub_id]["usage"]["pipes"]
-                for pipe in list_pipes:
-                    self.assertEqual(set(pipe), pipe_keys)
-                    for win_name in ("session", "weekly"):
-                        if pipe[win_name] is not None:
-                            self.assertEqual(set(pipe[win_name]), window_keys)
+        pipe_keys = {"id", "models", "models_except", "remaining_percent", "resets_at"}
+        list_pipes = listed["ollama-cloud"]["usage"]["pipes"]
+        self.assertTrue(list_pipes)
+        for pipe in list_pipes:
+            self.assertEqual(set(pipe), pipe_keys)
         resolved = service.resolve("opencode", "ollama-cloud", subscription="ollama-cloud")
         resolve_pipes = resolved["meta"]["usage"]["pipes"]
-        self.assertEqual(listed["ollama-cloud"]["usage"]["pipes"], resolve_pipes)
+        self.assertTrue(resolve_pipes)
+        self.assertEqual(list_pipes, resolve_pipes)
         for pipe in resolve_pipes:
             self.assertEqual(set(pipe), pipe_keys)
-            for win_name in ("session", "weekly"):
-                if pipe[win_name] is not None:
-                    self.assertEqual(set(pipe[win_name]), window_keys)
 
 
 class FailureIsolationTest(Harness):
