@@ -15,6 +15,8 @@ RuntimeDirectoryPreserve=yes
 WorkingDirectory=/opt/llmgateway/current
 ExecStartPre=-+/usr/local/bin/llmgwctl probe-keys sync
 ExecStart=/usr/bin/python3 ops-scripts/lgw-probe-cli
+# probe-cli 成功寫完交接檔後立刻讓 checker 提交，不再等下一輪 30 分鐘（#454）。
+ExecStartPost=-+/usr/bin/systemctl start --no-block llmgateway-availability.service
 SyslogIdentifier=llmgateway-probe-cli
 TimeoutStartSec=10min
 NoNewPrivileges=true

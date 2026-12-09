@@ -41,10 +41,29 @@ class ProbeCliServiceUnitTests(unittest.TestCase):
             "WorkingDirectory": "/opt/llmgateway/current",
             "ExecStartPre": "-+/usr/local/bin/llmgwctl probe-keys sync",
             "ExecStart": "/usr/bin/python3 ops-scripts/lgw-probe-cli",
+            "ExecStartPost": "-+/usr/bin/systemctl start --no-block llmgateway-availability.service",
             "NoNewPrivileges": "true",
         }
         for key, value in expected.items():
             self.assertEqual(self.unit.values("Service", key), [value], key)
+
+    def test_exec_start_post_follows_exec_start_and_triggers_availability(self):
+        # #454：oneshot 探測成功後以 root 非阻塞觸發 checker 提交，避免等下一輪 30 分鐘
+        self.assertEqual(self.unit.values("Service", "Type"), ["oneshot"])
+        service_keys = [
+            (key, value, line)
+            for (section, key, value, line) in self.unit.entries
+            if section == "Service"
+        ]
+        exec_start_lines = [line for (key, _v, line) in service_keys if key == "ExecStart"]
+        exec_post = [(v, line) for (key, v, line) in service_keys if key == "ExecStartPost"]
+        self.assertEqual(len(exec_start_lines), 1)
+        self.assertEqual(len(exec_post), 1)
+        post_val, post_line = exec_post[0]
+        self.assertGreater(post_line, exec_start_lines[0])
+        self.assertTrue(post_val.startswith("-+"), post_val)
+        self.assertIn("--no-block", post_val)
+        self.assertIn("llmgateway-availability.service", post_val)
 
     def test_user_group_are_not_hardcoded(self):
         # host-specific：User／Group 只由 drop-in 提供（C-9）
