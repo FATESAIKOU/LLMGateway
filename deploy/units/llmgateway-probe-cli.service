@@ -15,6 +15,9 @@ RuntimeDirectoryPreserve=yes
 WorkingDirectory=/opt/llmgateway/current
 ExecStartPre=-+/usr/local/bin/llmgwctl probe-keys sync
 ExecStart=/usr/bin/python3 ops-scripts/lgw-probe-cli
+# probe-cli 結束後（含 no_rows 時重送舊檔；會被 stale_seq 擋下）立刻讓 checker 提交，不再等下一輪 30 分鐘（#454）。
+# `-` 是刻意的（觸發失敗只是回到 30 分鐘延遲，不能讓探測 unit 失敗）；`+` 與 NoNewPrivileges 的交互未驗，升級後看 journal。
+ExecStartPost=-+/usr/bin/systemctl start --no-block llmgateway-availability.service
 SyslogIdentifier=llmgateway-probe-cli
 TimeoutStartSec=10min
 NoNewPrivileges=true
