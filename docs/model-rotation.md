@@ -17,6 +17,8 @@
 
 `GET /v1/resolve?role=impl&task_length=short&data=public` 依角色表順序選第一個可用格；`task_length` 必填（`short` 或 `long`），`data` 缺省為 `real`。可用 `exclude`、`exclude_family` 排除訂閱或家族（`family` 是**模型線**，與 MyPMO 的 merge_check 一致：`claude-haiku`、`claude-sonnet`、`claude-opus` 各算一族，其他如 `openai`、`google`、`deepseek`；審查者要避開作者的模型線時，`exclude_family` 填作者的模型線，例如 haiku 作者填 `claude-haiku`），並以 `ref` 關聯請求。回覆的 `meta.skipped` 說明跳過原因。
 
+`data` 由呼叫方判斷，Gateway 不認專案、不會推斷：**私有 repo、含私人資訊或不確定的任務一律傳 `data=real`**（`resolve?role=` 缺省也是 `real`）；`data=public` 只用於公開 repo 與假資料。錯標 `public` 可能挑到免費模型（例如 `privacy` 為 `public` 的 `opencode-zen`），而免費模型的資料訓練／保留條款不一，於此情境一律當作不碰真資料。提醒各 PM 用對等級由各 PM 負責（harness 另案）。
+
 `resolve?role=` 使用角色輪換表的格序；既有 `GET /v1/roles/{role}` 依 policy 的 `roles.<role>.order` 回候選訂閱，兩者順序各自獨立。
 
 #417 唯讀查詢：`GET /v1/rotation` 回 `resolve?role=` 實際使用的完整輪換表快照（與 resolve 同一份，不依 agent、data 或候選篩選；每格明列 agent、subscription、model、effort、tier、family、short_only、unscored）。`GET /v1/roster` 與 `GET /v1/roster/{role}` 回角色名冊屬性（單席、預設 harness id、是否必須明寫），不含模型。三者沿用既有 `roles` 操作授權，業務回應帶 `Cache-Control: no-store`。
