@@ -393,6 +393,25 @@ class CheckPermissionTests(unittest.TestCase):
             self.assertEqual(rep_open.exit_code(), 2)
             self.assertIn("todo keysync（需 root 或 llmgw 才能讀）", out_open)
 
+    def test_keysync_non_permission_oserror_on_stat_is_missing_todo(self):
+        import errno
+        import tempfile
+        from unittest.mock import patch
+        from lgwctl import check
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = self._make_layout(tmp)
+            for err in (
+                NotADirectoryError(errno.ENOTDIR, "not a directory"),
+                OSError(errno.ELOOP, "too many levels of symbolic links"),
+            ):
+                with patch("lgwctl.check.os.stat", side_effect=err):
+                    rep, out = self._run_check(check._check_keysync, layout)
+                self.assertEqual(rep.exit_code(), 2)
+                self.assertIn(
+                    "todo keysync（狀態檔不在（key 拉取可能被關閉，或還沒跑過））",
+                    out,
+                )
+
     def test_rolesync_permission_error_is_todo_and_corrupt_is_fail(self):
         import tempfile
         from unittest.mock import patch

@@ -436,14 +436,11 @@ def _check_keysync(layout, report) -> None:
     status_path = layout.keysync_status_file
     try:
         st = os.stat(status_path)
-    except FileNotFoundError:
-        report.todo("keysync", "狀態檔不在（key 拉取可能被關閉，或還沒跑過）")
-        return
     except PermissionError:
         report.todo("keysync", "需 root 或 llmgw 才能讀")
         return
     except OSError:
-        report.fail("keysync", "狀態檔讀不懂")
+        report.todo("keysync", "狀態檔不在（key 拉取可能被關閉，或還沒跑過）")
         return
     if not stat.S_ISREG(st.st_mode):
         report.todo("keysync", "狀態檔不在（key 拉取可能被關閉，或還沒跑過）")
