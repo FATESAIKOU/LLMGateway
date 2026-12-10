@@ -467,6 +467,56 @@ class CheckPermissionTests(unittest.TestCase):
             self.assertEqual(rep_bad.exit_code(), 1)
             self.assertIn("fail rolesync（角色表不可用）", out_bad)
 
+    def test_rolesync_fallback_permission_error_does_not_mask_local_result(self):
+        import json
+        import tempfile
+        from unittest.mock import patch
+        from lgwctl import check
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = self._make_layout(tmp)
+            os.makedirs(os.path.dirname(layout.rolesync_script), exist_ok=True)
+            with open(layout.rolesync_script, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\n")
+            os.makedirs(os.path.dirname(layout.role_table_file), exist_ok=True)
+            fallback = os.path.join(layout.current_link, "policy", "role-rotation.default.json")
+            real_open = open
+
+            def open_perm_on_fallback(file, *args, **kwargs):
+                if file == fallback:
+                    raise PermissionError("denied")
+                return real_open(file, *args, **kwargs)
+
+            # 2) 本地表壞檔且 fallback PermissionError → 仍 fail「角色表不可用」
+            with open(layout.role_table_file, "w", encoding="utf-8") as fh:
+                fh.write("{bad json")
+            with patch("builtins.open", side_effect=open_perm_on_fallback), \
+                 patch("lgwd.policy.load_policy", return_value={}), \
+                 patch("lgwd.roletable.load_valid", return_value=None):
+                rep_bad, out_bad = self._run_check(check._check_rolesync, layout)
+            self.assertEqual(rep_bad.exit_code(), 1)
+            self.assertIn("fail rolesync（角色表不可用）", out_bad)
+
+            # 3) 本地表正常且 fallback PermissionError → 仍 ok
+            import time
+            os.makedirs(os.path.dirname(layout.rolesync_status_file), exist_ok=True)
+            with open(layout.rolesync_status_file, "w", encoding="utf-8") as fh:
+                json.dump({"ok": True, "ever_ok": True, "ts": time.time(), "reason": ""}, fh)
+            with patch("builtins.open", side_effect=open_perm_on_fallback), \
+                 patch("lgwd.policy.load_policy", return_value={}), \
+                 patch("lgwd.roletable.load_valid", side_effect=lambda p, pol: {"ok": True} if p == layout.role_table_file else None):
+                rep_ok, out_ok = self._run_check(check._check_rolesync, layout)
+            self.assertEqual(rep_ok.exit_code(), 0)
+            self.assertIn("ok rolesync", out_ok)
+
+            # 4) 本地表不存在 → 照舊（fallback 不可讀且無本地表時 fail「角色表不可用」）
+            os.remove(layout.role_table_file)
+            with patch("builtins.open", side_effect=open_perm_on_fallback), \
+                 patch("lgwd.policy.load_policy", return_value={}), \
+                 patch("lgwd.roletable.load_valid", return_value=None):
+                rep_missing, out_missing = self._run_check(check._check_rolesync, layout)
+            self.assertEqual(rep_missing.exit_code(), 1)
+            self.assertIn("fail rolesync（角色表不可用）", out_missing)
+
     def test_roster_permission_error_is_todo_and_corrupt_is_fail(self):
         import tempfile
         from unittest.mock import patch
