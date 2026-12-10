@@ -700,6 +700,15 @@ def _check_rolesync(layout, report):
         return
     path = layout.role_table_file
     fallback = os.path.join(layout.current_link, "policy", "role-rotation.default.json")
+    for probe_path in (path, fallback):
+        try:
+            with open(probe_path, "rb"):
+                pass
+        except PermissionError:
+            report.todo("rolesync", "需 root 或 llmgw 才能讀")
+            return
+        except OSError:
+            pass
     try:
         policy = load_policy(os.path.join(layout.current_link, "policy", "default.json"))
         local = load_valid(path, policy)

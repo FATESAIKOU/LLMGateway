@@ -436,6 +436,37 @@ class CheckPermissionTests(unittest.TestCase):
                 self.assertEqual(rep_bad.exit_code(), 1)
                 self.assertIn("fail rolesync（狀態檔讀不懂）", out_bad)
 
+    def test_rolesync_role_table_permission_error_is_todo_and_corrupt_is_fail(self):
+        import tempfile
+        from unittest.mock import patch
+        from lgwctl import check
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = self._make_layout(tmp)
+            os.makedirs(os.path.dirname(layout.rolesync_script), exist_ok=True)
+            with open(layout.rolesync_script, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\n")
+            os.makedirs(os.path.dirname(layout.role_table_file), exist_ok=True)
+            with open(layout.role_table_file, "w", encoding="utf-8") as fh:
+                fh.write("{bad json")
+
+            real_open = open
+
+            def open_perm_on_role_table(file, *args, **kwargs):
+                if file == layout.role_table_file:
+                    raise PermissionError("denied")
+                return real_open(file, *args, **kwargs)
+
+            with patch("builtins.open", side_effect=open_perm_on_role_table):
+                rep_perm, out_perm = self._run_check(check._check_rolesync, layout)
+            self.assertEqual(rep_perm.exit_code(), 2)
+            self.assertIn("todo rolesync（需 root 或 llmgw 才能讀）", out_perm)
+
+            with patch("lgwd.policy.load_policy", return_value={}), \
+                 patch("lgwd.roletable.load_valid", return_value=None):
+                rep_bad, out_bad = self._run_check(check._check_rolesync, layout)
+            self.assertEqual(rep_bad.exit_code(), 1)
+            self.assertIn("fail rolesync（角色表不可用）", out_bad)
+
     def test_roster_permission_error_is_todo_and_corrupt_is_fail(self):
         import tempfile
         from unittest.mock import patch
