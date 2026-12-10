@@ -356,5 +356,115 @@ class StatusTests(unittest.TestCase):
         self.assertNotIn("Traceback", out + err)
 
 
+class CheckPermissionTests(unittest.TestCase):
+    """#460：非 root 讀不到 keysync / rolesync / roster 狀態檔時應列 todo，不列 fail。"""
+
+    def _make_layout(self, tmp: str):
+        from lgwctl.layout import Layout
+        return Layout.from_env({"LLMGW_PREFIX": tmp})
+
+    def _run_check(self, fn, layout):
+        import contextlib
+        import io
+        from lgwctl import check
+        buf = io.StringIO()
+        rep = check.Report()
+        with contextlib.redirect_stdout(buf):
+            fn(layout, rep)
+        return rep, buf.getvalue()
+
+    def test_keysync_permission_error_on_stat_and_open_is_todo(self):
+        import tempfile
+        from unittest.mock import patch
+        from lgwctl import check
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = self._make_layout(tmp)
+            os.makedirs(os.path.dirname(layout.keysync_status_file), exist_ok=True)
+            with open(layout.keysync_status_file, "w", encoding="utf-8") as fh:
+                fh.write('{"ok": true, "ts": 1}')
+
+            with patch("lgwctl.check.os.stat", side_effect=PermissionError("denied")):
+                rep_stat, out_stat = self._run_check(check._check_keysync, layout)
+            self.assertEqual(rep_stat.exit_code(), 2)
+            self.assertIn("todo keysync（需 root 或 llmgw 才能讀）", out_stat)
+
+            with patch("builtins.open", side_effect=PermissionError("denied")):
+                rep_open, out_open = self._run_check(check._check_keysync, layout)
+            self.assertEqual(rep_open.exit_code(), 2)
+            self.assertIn("todo keysync（需 root 或 llmgw 才能讀）", out_open)
+
+    def test_keysync_non_permission_oserror_on_stat_is_missing_todo(self):
+        import errno
+        import tempfile
+        from unittest.mock import patch
+        from lgwctl import check
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = self._make_layout(tmp)
+            for err in (
+                NotADirectoryError(errno.ENOTDIR, "not a directory"),
+                OSError(errno.ELOOP, "too many levels of symbolic links"),
+            ):
+                with patch("lgwctl.check.os.stat", side_effect=err):
+                    rep, out = self._run_check(check._check_keysync, layout)
+                self.assertEqual(rep.exit_code(), 2)
+                self.assertIn(
+                    "todo keysync（狀態檔不在（key 拉取可能被關閉，或還沒跑過））",
+                    out,
+                )
+
+    def test_rolesync_permission_error_is_todo_and_corrupt_is_fail(self):
+        import tempfile
+        from unittest.mock import patch
+        from lgwctl import check
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = self._make_layout(tmp)
+            os.makedirs(os.path.dirname(layout.rolesync_script), exist_ok=True)
+            with open(layout.rolesync_script, "w", encoding="utf-8") as fh:
+                fh.write("#!/bin/sh\n")
+            os.makedirs(os.path.dirname(layout.rolesync_status_file), exist_ok=True)
+            with open(layout.rolesync_status_file, "w", encoding="utf-8") as fh:
+                fh.write("{bad json")
+
+            with patch("lgwd.policy.load_policy", return_value={}), \
+                 patch("lgwd.roletable.load_valid", return_value={}):
+                with patch("builtins.open", side_effect=PermissionError("denied")):
+                    rep_perm, out_perm = self._run_check(check._check_rolesync, layout)
+                self.assertEqual(rep_perm.exit_code(), 2)
+                self.assertIn("todo rolesync（需 root 或 llmgw 才能讀）", out_perm)
+
+                rep_bad, out_bad = self._run_check(check._check_rolesync, layout)
+                self.assertEqual(rep_bad.exit_code(), 1)
+                self.assertIn("fail rolesync（狀態檔讀不懂）", out_bad)
+
+    def test_roster_permission_error_is_todo_and_corrupt_is_fail(self):
+        import tempfile
+        from unittest.mock import patch
+        from lgwctl import check
+        with tempfile.TemporaryDirectory() as tmp:
+            layout = self._make_layout(tmp)
+            roster_py = os.path.join(layout.current_link, "lgwd", "roster.py")
+            os.makedirs(os.path.dirname(roster_py), exist_ok=True)
+            with open(roster_py, "w", encoding="utf-8") as fh:
+                fh.write("")
+            os.makedirs(os.path.dirname(layout.role_roster_file), exist_ok=True)
+            with open(layout.role_roster_file, "w", encoding="utf-8") as fh:
+                fh.write("{bad json")
+
+            with patch("lgwctl.check.os.path.isfile", return_value=True), \
+                 patch("lgwctl.check.os.stat", side_effect=PermissionError("denied")):
+                rep_stat, out_stat = self._run_check(check._check_roster, layout)
+            self.assertEqual(rep_stat.exit_code(), 2)
+            self.assertIn("todo roster（需 root 或 llmgw 才能讀）", out_stat)
+
+            with patch("builtins.open", side_effect=PermissionError("denied")):
+                rep_open, out_open = self._run_check(check._check_roster, layout)
+            self.assertEqual(rep_open.exit_code(), 2)
+            self.assertIn("todo roster（需 root 或 llmgw 才能讀）", out_open)
+
+            rep_bad, out_bad = self._run_check(check._check_roster, layout)
+            self.assertEqual(rep_bad.exit_code(), 1)
+            self.assertIn("fail roster（名冊讀不懂）", out_bad)
+
+
 if __name__ == "__main__":
     unittest.main()
