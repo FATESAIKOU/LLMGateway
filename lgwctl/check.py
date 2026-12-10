@@ -56,6 +56,7 @@ import json
 import os
 import re
 import shutil
+import stat
 import time
 
 from . import capability, local_auth, mode_history, probe, units
@@ -433,12 +434,26 @@ def _check_keysync(layout, report) -> None:
     """``.keysync.status``（lgwd 寫的）：不存在→todo；ok:false→fail；
     ok:true 但 ts 超過 ``keysync_stale``（預設 30 分鐘，3 個 interval）→fail。"""
     status_path = layout.keysync_status_file
-    if not os.path.isfile(status_path):
+    try:
+        st = os.stat(status_path)
+    except FileNotFoundError:
+        report.todo("keysync", "狀態檔不在（key 拉取可能被關閉，或還沒跑過）")
+        return
+    except PermissionError:
+        report.todo("keysync", "需 root 或 llmgw 才能讀")
+        return
+    except OSError:
+        report.fail("keysync", "狀態檔讀不懂")
+        return
+    if not stat.S_ISREG(st.st_mode):
         report.todo("keysync", "狀態檔不在（key 拉取可能被關閉，或還沒跑過）")
         return
     try:
         with open(status_path, encoding="utf-8") as fh:
             data = json.load(fh)
+    except PermissionError:
+        report.todo("keysync", "需 root 或 llmgw 才能讀")
+        return
     except (OSError, ValueError):
         report.fail("keysync", "狀態檔讀不懂")
         return
@@ -704,6 +719,9 @@ def _check_rolesync(layout, report):
     except FileNotFoundError:
         report.todo("rolesync", "尚未同步，使用 tag 保底")
         return
+    except PermissionError:
+        report.todo("rolesync", "需 root 或 llmgw 才能讀")
+        return
     except (OSError, ValueError):
         report.fail("rolesync", "狀態檔讀不懂")
         return
@@ -737,12 +755,18 @@ def _check_roster(layout, report):
     except FileNotFoundError:
         report.todo("roster", "尚未同步名冊（新端點回 503，既有服務不受影響）")
         return
+    except PermissionError:
+        report.todo("roster", "需 root 或 llmgw 才能讀")
+        return
     except OSError:
         report.fail("roster", "名冊讀不懂")
         return
     try:
         with open(path, "rb") as fh:
             roster.parse(fh.read(roster.MAX_BYTES + 1))
+    except PermissionError:
+        report.todo("roster", "需 root 或 llmgw 才能讀")
+        return
     except (OSError, roster.RosterError):
         report.fail("roster", "名冊讀不懂")
         return
