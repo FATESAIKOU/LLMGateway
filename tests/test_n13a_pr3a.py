@@ -427,14 +427,14 @@ def test_usage_fractional_and_equal_now_do_not_block(service):
 
 def test_role_audit_columns_and_sensitive_values(service):
     from urllib.parse import urlencode
-    q = _resolve_query(urlencode({'role':'impl','task_length':'long','data':'public','exclude_family':'deepseek,zhipu','ref':'life.1'}))
+    q = _resolve_query(urlencode({'role':'impl','task_length':'long','data':'public','exclude_family':'deepseek,google','ref':'life.1'}))
     result = service.resolve_role(q)
     meta = result['meta']
     with service._store.txn() as cur: row = dict(cur.execute('SELECT * FROM audit').fetchone())
     for name in ('role','tier','family','effort','task_length','table_sha'):
         assert row[name] == meta[name]
     assert row['slot'] == str(meta['slot'])
-    assert row['exclude_family'] == 'deepseek,zhipu'
+    assert row['exclude_family'] == 'deepseek,google'
     assert (row['data'], row['data_declared'], row['ref'], row['explicit_model'],row['skipped_truncated']) == ('public','public','life.1','0','0')
     assert json.loads(row['skipped']) == meta['skipped']
     assert all(value not in repr(row) for value in CANARY.values())

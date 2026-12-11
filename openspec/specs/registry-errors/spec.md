@@ -13,7 +13,7 @@
 - **THEN** body 只有 `error` 鍵，沒有 `env`、沒有 `usage`、沒有 `until`（角色路徑的 409 另見「角色路徑的 409」）
 
 ### Requirement: 400 bad_request 的輸入形狀
-`400 bad_request` SHALL 用於 JSON 解析失敗、body 不是物件、缺必填（帶 `missing: [...]`）；resolve 的輸入形狀錯（缺 `agent`／`provider`、`agent` 不是 `claude-code`／`opencode`／`agy`、`data` 有給但不在 `public`／`general`／`real` 之內、`subscription` 與 `provider` 不一致、`subscription` 與 `exclude` 同時給、同一 query 參數重複）。
+`400 bad_request` SHALL 用於 JSON 解析失敗、body 不是物件、缺必填（帶 `missing: [...]`）；resolve 的輸入形狀錯（缺 `agent`／`provider`、`agent` 不是 `claude-code`／`opencode`／`agy`、`data` 有給但不在 `public`／`general`／`real` 之內、`subscription` 與 `provider` 不一致、`subscription` 與 `exclude` 同時給、同一 query 參數重複、角色路徑的 `exclude_family` 含未知名，見下一條）。
 
 #### Scenario: 缺必填
 - **WHEN** 登錄冷卻的 body 沒有 `until`
@@ -22,6 +22,17 @@
 #### Scenario: 未知 agent 是輸入錯誤
 - **WHEN** resolve 的 `agent` 不是 `claude-code`、`opencode` 或 `agy`
 - **THEN** 回 400 `bad_request`
+
+### Requirement: 400 bad_request 的未知 exclude_family 名
+角色路徑（`GET /v1/resolve?role=…`）的 `exclude_family` 含任何名字**不在**「輪換表任何格的 `family`」與「固定清單 {`claude-haiku`、`claude-sonnet`、`claude-opus`、`claude-fable`}」的聯集中時 MUST 回 400 `bad_request`，body MUST 附 `known_families`：該聯集，去重並排序。`known_families` 的來源是伺服器的固定集合（輪換表的 family 加上固定清單），**不是回顯呼叫方送的值**；body MUST NOT 含呼叫方送的任何 `exclude_family` 名字，這與「不回顯 `exclude`／`exclude_family`」並存。固定清單讓表內沒有格的 `claude-opus`、`claude-fable` 不被當成未知名（表內沒有格也視為已知，排除它是 no-op）。
+
+#### Scenario: 含未知名回 400 並附 known_families
+- **WHEN** 角色路徑的 `exclude_family` 含 `anthropic`（provider 名，不是 family）
+- **THEN** 回 400 `bad_request`，body 為 `{"error": "bad_request", "known_families": [...]}`，`known_families` 為輪換表 family 與固定清單的去重排序聯集，body 不含 `anthropic`
+
+#### Scenario: 固定清單的名字不是未知名
+- **WHEN** 角色路徑的 `exclude_family` 只含 `claude-opus`（表內沒有格）
+- **THEN** 回 200，`claude-opus` 不排除任何格（no-op），不回 400
 
 ### Requirement: 400 bad_request 的登錄冷卻 model 形狀
 登錄冷卻的 `model` 不是非空字串（`null` 除外——那是「沒給」）、超過 200 字元、以 `<agent>/` 開頭（`opencode/`、`claude-code/`、`agy/`）、含萬用字元，或不被該把 `models.allow` 涵蓋時，MUST 回 400 `bad_request`。
@@ -172,7 +183,7 @@ resolve 的 409（`cooling`、`no_candidate`）MAY 帶加性欄位，舊客戶�
 - **THEN** 結果的 `error` 為 `unreachable`，呼叫方沒有拿到例外
 
 ### Requirement: 錯誤的優先序
-多個錯誤同時成立時 SHALL 回優先序最前者：輸入形狀（400 `bad_request`）先於查無（404 `not_found`）先於政策拒絕（403，與 400 `no_model`）先於候選狀態（409 `no_candidate`／`not_deployed`）——與 `resolve`「resolve 的選把規則」的步驟同一軸。角色路徑的 409 另有次序 `cooling` 先於 `not_deployed` 先於 `no_candidate`，見「角色路徑的 409」；角色路徑選中格後才發現金鑰缺（晚發現未部署）是此序的已知例外：直接回 409 `not_deployed`，不走 `cooling` 先序，見「角色路徑的 409」的「晚發現未部署的例外」。
+多個錯誤同時成立時 SHALL 回優先序最前者：輸入形狀（400 `bad_request`，含未知的 `exclude_family` 名）先於查無（404 `not_found`）先於政策拒絕（403，與 400 `no_model`）先於候選狀態（409 `no_candidate`／`not_deployed`）——與 `resolve`「resolve 的選把規則」的步驟同一軸。角色路徑的 409 另有次序 `cooling` 先於 `not_deployed` 先於 `no_candidate`，見「角色路徑的 409」；角色路徑選中格後才發現金鑰缺（晚發現未部署）是此序的已知例外：直接回 409 `not_deployed`，不走 `cooling` 先序，見「角色路徑的 409」的「晚發現未部署的例外」。
 
 #### Scenario: 輸入形狀錯誤先於查無
 - **WHEN** 以 `provider=NoSuchProvider&subscription=claude-personal` resolve（`claude-personal` 存在、其 provider 是 `anthropic`，與請求的 `provider` 不一致；`NoSuchProvider` 也不是政策裡的 provider）

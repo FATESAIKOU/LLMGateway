@@ -15,7 +15,7 @@
 
 ## 依角色選格
 
-`GET /v1/resolve?role=impl&task_length=short&data=public` 依角色表順序選第一個可用格；`task_length` 必填（`short` 或 `long`），`data` 缺省為 `real`。可用 `exclude`、`exclude_family` 排除訂閱或家族（`family` 是**模型線**，與 MyPMO 的 merge_check 一致：`claude-haiku`、`claude-sonnet`、`claude-opus` 各算一族，其他如 `openai`、`google`、`deepseek`；審查者要避開作者的模型線時，`exclude_family` 填作者的模型線，例如 haiku 作者填 `claude-haiku`），並以 `ref` 關聯請求。回覆的 `meta.skipped` 說明跳過原因。
+`GET /v1/resolve?role=impl&task_length=short&data=public` 依角色表順序選第一個可用格；`task_length` 必填（`short` 或 `long`），`data` 缺省為 `real`。可用 `exclude`、`exclude_family` 排除訂閱或家族。`exclude_family` 的名字是輪換表裡的**模型家族**（`family` 是**模型線**，與 MyPMO 的 merge_check 一致，例如 `claude-haiku`、`claude-sonnet`、`openai`、`google`、`deepseek`…，以 `GET /v1/rotation` 為準），**不是 provider 名**（`anthropic` 不是 family）；含不在輪換表任何格的名字時，未知名回 400 `bad_request`，body 附 `known_families`（輪換表內所有格的 family 加上固定清單 claude-haiku／claude-sonnet／claude-opus／claude-fable；表內沒有格也視為已知）。審查者要避開作者的模型線時，`exclude_family` 填作者的模型線，例如 haiku 作者填 `claude-haiku`。以 `ref` 關聯請求。回覆的 `meta.skipped` 說明跳過原因。
 
 `data` 由呼叫方判斷，Gateway 不認專案、不會推斷：**私有 repo、含私人資訊或不確定的任務一律傳 `data=real`**（`resolve?role=` 缺省也是 `real`）；`data=public` 只用於公開 repo 與假資料。錯標 `public` 可能挑到免費模型（例如 `privacy` 為 `public` 的 `opencode-zen`），而免費模型的資料訓練／保留條款不一，於此情境一律當作不碰真資料。提醒各 PM 用對等級由各 PM 負責（harness 另案）。
 

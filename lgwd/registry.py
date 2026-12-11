@@ -51,6 +51,7 @@ from .errors import (
     not_found,
     privacy_not_allowed,
     roles_unavailable,
+    unknown_family,
     unknown_role,
     until_out_of_range,
 )
@@ -63,6 +64,12 @@ from .usage import UsageService, available_again_at, internal_usage, exhausted_u
 _LOG = logging.getLogger("lgwd.registry")
 
 SCHEMA_VERSION = 1
+
+# #471：exclude_family 的「已知 family」＝目前輪換表所有格的 family ∪ 這份固定清單。
+# 固定清單存在的原因：作者常是 Claude 模型線（PMO 以 claude-opus 開審查者時要排除自己的家族），
+# 而輪換表不一定有該線的格；排除一個表內沒有的家族只是 no-op，不該被 400 擋掉。
+# 何時要加名字：新的模型線進輪換表、或常被當作者家族使用時（同步更新 docs/model-rotation.md）。
+KNOWN_MODEL_FAMILIES_EXTRA = frozenset({"claude-haiku", "claude-sonnet", "claude-opus", "claude-fable"})
 
 # resolve 回覆形狀的版本（與 list 的 SCHEMA_VERSION 各自獨立；design 決定 1）：
 # 不相容變更（移除／改名／改語意）才 bump；只新增 meta 欄位不 bump（消費端忽略新欄位）。
@@ -557,6 +564,10 @@ class RegistryService:
         table = self._roles_provider() if self._roles_provider is not None else None
         if table is None:
             raise ApiError(503, "roles_unavailable")
+        # #471：exclude_family 的名字必須是輪換表任何格的 family（不是 provider 名）；未知名不無聲忽略
+        known_families = {slot.family for slots in table.roles.values() for slot in slots} | KNOWN_MODEL_FAMILIES_EXTRA
+        if any(name not in known_families for name in params.get("exclude_family", [])):
+            raise unknown_family(known_families)
         if role not in ROLES or role not in table.roles:
             raise not_found()
         slots = table.roles[role]
