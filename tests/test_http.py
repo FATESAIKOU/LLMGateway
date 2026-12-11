@@ -725,7 +725,7 @@ class ResolveHttpTest(ServerCase):
         self.assertEqual(data["env"]["OPENCODE_PROVIDER_ID"], "groq")
         self.assertEqual(data["env"]["OPENCODE_API_KEY"], "fake-groq")
         self.assertEqual(data["env"]["OPENCODE_MODEL"], "openai/gpt-oss-120b")
-        # anthropic 只剩 personal：預設挑它，model 取政策預設
+        # anthropic 的出廠順序是 personal（40）先、company（41）後：預設挑 personal，model 取政策預設
         status, payload = self.call(
             "GET", "/v1/resolve?agent=claude-code&provider=anthropic")
         self.assertEqual(status, 200)
@@ -735,14 +735,17 @@ class ResolveHttpTest(ServerCase):
         self.assertEqual(data["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "fake-personal")
         self.assertEqual(data["env"]["ANTHROPIC_MODEL"], "claude-sonnet-5-5")
         self.assertEqual(data["env"]["ANTHROPIC_SMALL_FAST_MODEL"], "claude-sonnet-5-5")
-        # 釘住已移除的公司那一把 → 404
+        # #464：釘住出廠的公司那一把（金鑰已部署）→ 200，選的就是它
         status, payload = self.call(
             "GET", "/v1/resolve?agent=claude-code&provider=anthropic&subscription=claude-company")
-        self.assertEqual(status, 404)
-        self.assertEqual(self.json_of(payload)["error"], "not_found")
-        # exclude 掉唯一一把 → 409 no_candidate
+        self.assertEqual(status, 200)
+        data = self.json_of(payload)
+        self.assertEqual(data["meta"]["subscription"], "claude-company")
+        self.assertEqual(data["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "fake-company")
+        # exclude 掉 anthropic 的兩把 → 409 no_candidate
         status, payload = self.call(
-            "GET", "/v1/resolve?agent=claude-code&provider=anthropic&exclude=claude-personal")
+            "GET", "/v1/resolve?agent=claude-code&provider=anthropic"
+                   "&exclude=claude-personal,claude-company")
         self.assertEqual(status, 409)
         self.assertEqual(self.json_of(payload)["error"], "no_candidate")
 
@@ -918,7 +921,7 @@ class RolesHttpTest(ServerCase):
         data = self.json_of(payload)
         self.assertEqual(data["data"], "real")
         self.assertEqual([row["id"] for row in data["candidates"]],
-                         ["claude-personal", "ollama-cloud"])
+                         ["claude-personal", "claude-company", "ollama-cloud"])  # #464
         self.assertEqual(data["candidates"][0]["provider"], "anthropic")
 
     def test_roles端到端_錯誤(self):

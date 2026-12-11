@@ -390,6 +390,14 @@ class C4HiddenSubscriptionsTests(RegistryCase):
         assert "opencode-zen" in ids
         assert "ollama-cloud" in ids
 
+    def test_出廠claude_company不列入availability(self):
+        # #464：claude-company 在出廠政策（availability_enabled 關）：list 看得到，availability 不列
+        ids = {item["id"] for item in self.service.availability()["items"]}
+        assert "claude-company" not in ids
+        assert "claude-personal" in ids
+        listed = {x["id"] for x in self.service.list_subscriptions()["subscriptions"]}
+        assert "claude-company" in listed
+
     def test_db_rows_of_removed_subscriptions_are_ignored(self):
         # DB 有已移除兩管的舊快照與冷卻列時，availability 不報錯也不列出。
         snapshot = to_rfc3339(self.clock.now())

@@ -7,6 +7,13 @@
       "agents": ["claude-code"],
       "models": {"allow": ["*"], "default": "claude-sonnet-5-5"}
     },
+    "claude-company": {
+      "priority": 41,
+      "privacy": "real",
+      "agents": ["claude-code"],
+      "models": {"allow": ["*"], "default": "claude-sonnet-5-5"},
+      "availability_enabled": false
+    },
     "opencode-zen": {
       "priority": 10,
       "privacy": "public",
@@ -78,13 +85,13 @@
     }
   },
   "roles": {
-    "PMO": {"floor": "real", "order": ["claude-personal", "ollama-cloud"]},
-    "PM": {"floor": "real", "order": ["claude-personal", "ollama-cloud"]},
-    "impl": {"floor": "public", "order": ["opencode-zen", "antigravity-gemini", "antigravity-claude-oss", "ollama-cloud", "chatgpt-personal", "claude-personal"]},
-    "rev": {"floor": "public", "order": ["opencode-zen", "antigravity-gemini", "antigravity-claude-oss", "ollama-cloud", "chatgpt-personal", "claude-personal"]},
-    "qa": {"floor": "public", "order": ["opencode-zen", "antigravity-gemini", "antigravity-claude-oss", "ollama-cloud", "chatgpt-personal", "claude-personal"]},
-    "arch": {"floor": "public", "order": ["antigravity-gemini", "antigravity-claude-oss", "chatgpt-personal", "claude-personal", "ollama-cloud"]}
+    "PMO": {"floor": "real", "order": ["claude-personal", "claude-company", "ollama-cloud"]},
+    "PM": {"floor": "real", "order": ["claude-personal", "claude-company", "ollama-cloud"]},
+    "impl": {"floor": "public", "order": ["opencode-zen", "antigravity-gemini", "antigravity-claude-oss", "ollama-cloud", "chatgpt-personal", "claude-personal", "claude-company"]},
+    "rev": {"floor": "public", "order": ["opencode-zen", "antigravity-gemini", "antigravity-claude-oss", "ollama-cloud", "chatgpt-personal", "claude-personal", "claude-company"]},
+    "qa": {"floor": "public", "order": ["opencode-zen", "antigravity-gemini", "antigravity-claude-oss", "ollama-cloud", "chatgpt-personal", "claude-personal", "claude-company"]},
+    "arch": {"floor": "public", "order": ["antigravity-gemini", "antigravity-claude-oss", "chatgpt-personal", "claude-personal", "claude-company", "ollama-cloud"]}
   },
-  "usage": {"claude-personal": {"enabled": true}},
+  "usage": {"claude-personal": {"enabled": true}, "claude-company": {"enabled": true}},
   "until_max_ahead_seconds": 691200
 }

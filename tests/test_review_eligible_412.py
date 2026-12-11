@@ -82,6 +82,7 @@ PROVIDERS = {
     'antigravity-gemini': 'google',
     'antigravity-claude-oss': 'google',
     'claude-personal': 'anthropic',
+    'claude-company': 'anthropic',  # #464：同 provider、同模型名，合格與否跟 personal 一樣
     'chatgpt-personal': 'openai',
     'ollama-cloud': 'ollama-cloud',
     'opencode-zen': 'opencode',

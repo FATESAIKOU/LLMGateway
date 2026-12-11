@@ -54,9 +54,10 @@ class LoadDefaultPolicyTests(unittest.TestCase):
         policy = load_policy(str(REPO_ROOT / "policy" / "default.json"))
         order = [s.name for s in policy.in_priority_order()]
         # #347 §5.1：agy 拆兩管（gemini priority 35、claude-oss 36）；#443 移除兩管
+        # #464：claude-company（priority 41）排在 claude-personal（40）之後
         self.assertEqual(order, ["opencode-zen", "ollama-cloud", "antigravity-gemini",
                                  "antigravity-claude-oss", "chatgpt-personal",
-                                 "claude-personal"])
+                                 "claude-personal", "claude-company"])
         self.assertEqual(policy.subscriptions["claude-personal"].agents, ("claude-code",))
         self.assertEqual(policy.subscriptions["opencode-zen"].agents, ("opencode",))
         self.assertIn("claude-code", policy.subscriptions["ollama-cloud"].agents)
@@ -69,30 +70,40 @@ class LoadDefaultPolicyTests(unittest.TestCase):
         self.assertFalse(hasattr(policy, "cooldown_buffer_seconds"))  # 窗口欄位拿掉
         self.assertFalse(hasattr(policy, "resets_at_max_ahead_seconds"))
 
-    def test_出廠政策移除claude_company且claude_personal排最後(self):
-        # #50：拔掉公司 Claude 訂閱；claude-personal 排在 Ollama 之後並預設 Sonnet。
-        # #187 P4：chatgpt-personal 排在 claude-personal 之前（見 test_C20）。
+    def test_出廠政策含claude_company且availability關閉_排在personal之後(self):
+        # #50 曾拔掉公司 Claude 訂閱；#464（本人 12-11 緊急插單）追加回來：priority 41、
+        # 排在 claude-personal（40）之後；availability_enabled 關（不列入可用性探測）。
+        # claude-personal 仍預設 Sonnet、排在 Ollama 之後；chatgpt-personal 排在 personal 之前（見 test_C20）。
         policy = load_policy(str(REPO_ROOT / "policy" / "default.json"))
         self.assertEqual(set(policy.subscriptions),
-                         {"claude-personal", "opencode-zen",
+                         {"claude-personal", "claude-company", "opencode-zen",
                           "ollama-cloud", "antigravity-gemini",
                           "antigravity-claude-oss", "chatgpt-personal"})
         self.assertEqual([s.name for s in policy.in_priority_order()],
                          ["opencode-zen", "ollama-cloud", "antigravity-gemini",
                           "antigravity-claude-oss", "chatgpt-personal",
-                          "claude-personal"])
+                          "claude-personal", "claude-company"])
         self.assertEqual(policy.subscriptions["claude-personal"].models_default,
                          "claude-sonnet-5-5")
+        company = policy.subscriptions["claude-company"]
+        self.assertEqual(company.priority, 41)
+        self.assertEqual(company.agents, ("claude-code",))
+        self.assertEqual(company.privacy, "real")
+        self.assertEqual(company.models_default, "claude-sonnet-5-5")
+        self.assertFalse(company.availability_enabled)
+        self.assertTrue(policy.subscriptions["claude-personal"].availability_enabled)
+        self.assertTrue(policy.usage["claude-company"].enabled)
 
     def test_出廠六筆訂閱的models_default(self):
         # 出廠政策檔逐筆釘住：各筆各自有 default（#50 起 claude-personal 預設
-        # claude-sonnet-5-5，claude-company 已移除；#88 加 groq、#128 移除；
+        # claude-sonnet-5-5；#464 加回 claude-company（預設同 personal）；#88 加 groq、#128 移除；
         # #107 加 antigravity；#187 P4 加 chatgpt-personal；#347 §5.1 antigravity
         # 拆兩管；#443 移除 opencode-go、openrouter）。非 null 的 default 必須被同一筆的 allow 樣式涵蓋
         # （allow 是 fnmatch 樣式；lgwd 沒有現成的比對函式，測試內用 fnmatchcase 檢查）。
         policy = load_policy(str(REPO_ROOT / "policy" / "default.json"))
         expected = {
             "claude-personal": "claude-sonnet-5-5",
+            "claude-company": "claude-sonnet-5-5",
             "opencode-zen": "mimo-v2.6-flash-free",
             "ollama-cloud": "deepseek-v4.1-flash",
             "antigravity-gemini": "gemini-4-hydrogen-low",
@@ -631,6 +642,7 @@ class RoleAndPrivacyPolicyTests(PolicyValidationTests):
             {name: policy.subscriptions[name].privacy for name in policy.subscriptions},
             {
                 "claude-personal": "real",
+                "claude-company": "real",  # #464
                 "opencode-zen": "public",
                 "ollama-cloud": "real",
                 # #347 §5a（本人 2026-11-28 核准）：agy 兩管與 chatgpt-personal 放寬為 real
@@ -642,20 +654,22 @@ class RoleAndPrivacyPolicyTests(PolicyValidationTests):
         self.assertEqual(
             {role: (rp.floor, rp.order) for role, rp in policy.roles.items()},
             {
-                "PMO": ("real", ("claude-personal", "ollama-cloud")),
-                "PM": ("real", ("claude-personal", "ollama-cloud")),
+                # #464：每個 claude-personal 後面緊接 claude-company
+                "PMO": ("real", ("claude-personal", "claude-company", "ollama-cloud")),
+                "PM": ("real", ("claude-personal", "claude-company", "ollama-cloud")),
                 "impl": ("public", ("opencode-zen", "antigravity-gemini",
                                     "antigravity-claude-oss", "ollama-cloud",
-                                    "chatgpt-personal", "claude-personal")),
+                                    "chatgpt-personal", "claude-personal", "claude-company")),
                 "rev": ("public", ("opencode-zen", "antigravity-gemini",
                                    "antigravity-claude-oss", "ollama-cloud",
-                                   "chatgpt-personal", "claude-personal")),
+                                   "chatgpt-personal", "claude-personal", "claude-company")),
                 "qa": ("public", ("opencode-zen", "antigravity-gemini",
                                   "antigravity-claude-oss", "ollama-cloud",
-                                  "chatgpt-personal", "claude-personal")),
-                # #347 §5.1：arch 角色（floor public；兩管＋chatgpt-personal＋claude-personal＋ollama-cloud）
+                                  "chatgpt-personal", "claude-personal", "claude-company")),
+                # #347 §5.1：arch 角色（floor public；兩管＋chatgpt-personal＋claude-personal＋ollama-cloud）；#464 personal 後接 company
                 "arch": ("public", ("antigravity-gemini", "antigravity-claude-oss",
-                                    "chatgpt-personal", "claude-personal", "ollama-cloud")),
+                                    "chatgpt-personal", "claude-personal", "claude-company",
+                                    "ollama-cloud")),
             },
         )
         # groq 不在任何 order
@@ -698,7 +712,7 @@ class RoleAndPrivacyPolicyTests(PolicyValidationTests):
         by_level = lambda floor: {n for n, s in policy.subscriptions.items()  # noqa: E731
                                   if rank[s.privacy] >= rank[floor]}
         self.assertEqual(by_level("real"),
-                         {"claude-personal", "ollama-cloud", "antigravity-gemini",
+                         {"claude-personal", "claude-company", "ollama-cloud", "antigravity-gemini",
                           "antigravity-claude-oss", "chatgpt-personal"})
         self.assertEqual(by_level("general") - by_level("real"), set())
         self.assertEqual({n for n, s in policy.subscriptions.items() if s.privacy == "public"},
@@ -725,12 +739,13 @@ class RoleAndPrivacyPolicyTests(PolicyValidationTests):
         self.assertIn("chatgpt-personal", rev)
         agy_subs = ("antigravity-gemini", "antigravity-claude-oss")
         # 拿掉 agy 兩管後，順序與 P4 之前逐字相同（相對順序不變）
+        # #464：claude-company 緊接 claude-personal 之後（只加在 personal 後面，其餘相對順序不變）
         self.assertEqual(tuple(x for x in impl if x not in agy_subs),
                          ("opencode-zen", "ollama-cloud", "chatgpt-personal",
-                          "claude-personal"))
+                          "claude-personal", "claude-company"))
         self.assertEqual(tuple(x for x in qa if x not in agy_subs),
                          ("opencode-zen", "ollama-cloud", "chatgpt-personal",
-                          "claude-personal"))
+                          "claude-personal", "claude-company"))
         # PMO／PM 不加（#347 §5.1 只補 impl/qa/rev/arch）
         for role in ("PMO", "PM"):
             with self.subTest(role=role):
