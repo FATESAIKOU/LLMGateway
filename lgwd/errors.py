@@ -4,6 +4,7 @@
 
 完整錯誤碼表（回覆 JSON 一律為 {"error": "<碼>", ...}）：
 - 400 bad_request：JSON 解析失敗、body 不是物件、缺必填（保留 "missing": [...] 欄位）、
+  角色路徑的 exclude_family 含不在輪換表任何格的 family 名（#471；附 "known_families": [...]，不回顯請求值）、
   登錄冷卻的 model 不是非空字串（null 除外——那是「沒給」）、超過 200 字元、
   以 agent 前綴開頭（`AGENTS` 的任一前綴，如 opencode/、claude-code/、agy/、codex/）、含 fnmatch 萬用字元，或不被該把的
   models.allow 涵蓋、
@@ -64,6 +65,12 @@ def bad_request(missing: list[str] | None = None) -> ApiError:
     if missing:
         extra["missing"] = sorted(missing)
     return ApiError(400, "bad_request", **extra)
+
+
+# 400：exclude_family 含不在輪換表任何格的 family 名（#471）。只附表內的已知清單（known_families），
+# 不回顯呼叫方送的名字。
+def unknown_family(known_families) -> ApiError:
+    return ApiError(400, "bad_request", known_families=sorted(known_families))
 
 
 # 400：until 不是 RFC 3339 字串（或型別不對）
