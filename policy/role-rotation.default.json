@@ -5,7 +5,7 @@
       {"agent": "opencode", "subscription": "opencode-zen", "model": "deepseek-v4.1-flash-free", "effort": "high", "tier": "free", "family": "deepseek"},
       {"agent": "opencode", "subscription": "opencode-zen", "model": "mimo-v2.6-flash-free", "effort": null, "tier": "free", "family": "xiaomi"},
       {"agent": "opencode", "subscription": "opencode-zen", "model": "hy4-flash-free", "effort": null, "tier": "free", "family": "hy4", "short_only": true, "unscored": true},
-      {"agent": "opencode", "subscription": "opencode-zen", "model": "flint-40b-free", "effort": null, "tier": "free", "family": "recursive", "short_only": true, "unscored": true},
+      {"agent": "opencode", "subscription": "opencode-zen", "model": "muse-ember-1.1-free", "effort": null, "tier": "free", "family": "muse", "short_only": true, "unscored": true},
       {"agent": "opencode", "subscription": "opencode-zen", "model": "nemotron-3.5-super-vl-free", "effort": null, "tier": "free", "family": "nvidia", "short_only": true, "unscored": true},
       {"agent": "opencode", "subscription": "opencode-zen", "model": "nemotron-3.5-lightning-free", "effort": null, "tier": "free", "family": "nvidia", "short_only": true, "unscored": true},
       {"agent": "codex", "subscription": "chatgpt-personal", "model": "gpt-6.1-terra", "effort": "medium", "tier": "low", "family": "openai"},

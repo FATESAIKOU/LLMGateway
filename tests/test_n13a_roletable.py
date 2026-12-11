@@ -64,10 +64,36 @@ def test_388_impl與qa鏈不含已退出的免費模型():
             assert model not in models, (role, model)
 
 
+# ---- #469（12-12 本人裁定）：impl 鏈的 flint-40b-free（已下架）原地換成 muse-ember-1.1-free ----
+
+def test_469_所有角色鏈都不含flint_40b_free():
+    table = parse(RAW, POLICY)
+    for role, slots in table.roles.items():
+        assert 'flint-40b-free' not in [s.model for s in slots], role
+
+
+def test_469_impl鏈第4格是muse_ember且旗標與家族正確():
+    table = parse(RAW, POLICY)
+    slot = table.roles['impl'][3]
+    assert slot.model == 'muse-ember-1.1-free'
+    assert (slot.agent, slot.subscription, slot.tier, slot.family) == (
+        'opencode', 'opencode-zen', 'free', 'muse')
+    assert slot.short_only is True
+    assert slot.unscored is True
+    assert slot.effort is None
+
+
+def test_469_整張表parse通過且muse_ember被zen的allow涵蓋():
+    table = parse(RAW, POLICY)
+    allow = POLICY.subscriptions['opencode-zen'].models_allow
+    assert any(fnmatch.fnmatchcase('muse-ember-1.1-free', p) for p in allow)
+    assert sum(len(v) for v in table.roles.values()) == 12 + 7 + 10 + 6
+
+
 # 線上對齊閘門（#428）：repo 預設表是無同步表時的 fallback，內容須與線上 keys 庫的 role-rotation.json 一致。
 # 下面釘 roles 的正規化 sha256（含 effort、順序、flags）；改表時必須與線上一起改、並同步更新這個值。
-# 與線上 keys 庫同步改；PMO 以本檔 roles 內容更新線上（#464：追加 claude-company 格）。
-ONLINE_ROLES_SHA256 = 'c9db9e8d27b44a7e65d7796aa960e1fc5c8f0240b1966c17399891d26207c6f4'
+# 與線上 keys 庫同步改；PMO 以本檔 roles 內容更新線上（#464：追加 claude-company 格；#469：impl 第 4 格 flint-40b-free 換 muse-ember-1.1-free）。
+ONLINE_ROLES_SHA256 = '7d415b26e19f8580ba8c8ceb78494d78adf069ee3736b9801b9920ab2773a555'
 
 
 def test_428_repo預設表roles與線上對齊快照一致():
