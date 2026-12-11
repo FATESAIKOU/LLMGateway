@@ -488,6 +488,41 @@ list 的每一筆多 `usage` 與 `available_again_at`，resolve 的 `meta` 多�
 - **相容**：兩鍵是新增欄位，舊消費端忽略即可。但嚴格檢查舊的十鍵一覽的外部讀者會壞；週報讀取端尚未實作，部署前須確認它容忍未知鍵。
 - 退版（`install.sh --tag` 回前一版）安全：欄位是新增的，舊消費端忽略即可。
 
+### 5.7a Claude 用量抓取（`claude-personal`／`claude-company`）
+
+兩把 Claude 訂閱的 `usage` 由 `claude-statusline` 來源提供（5.7）。這一節只講部署前提與怎麼判斷有沒有生效；行為細節以程式為準（下面括號內是行號）。
+
+**① 做什麼。** Gateway 不自己拿訂閱 token 去打 Anthropic。它在主機上執行**未修改的原版 Claude Code**，以 pty 啟動互動式 claude、送一句最短的輸入（`ok`，模型用 `haiku`），再讀 statusline 寫出的 `rate_limits`（`five_hour`→session、`seven_day`→weekly，給的是 used，remaining＝100 − used）（`lgwd/usage_claude.py:3-5`、`:13-14`、`:58-61`、`:134-147`）。每次取都會耗一點訂閱額度，所以 TTL 下限是 30 分鐘、政策不能調低（`lgwd/usage_claude.py:168-169`）。程式預設關閉（`default_enabled = False`，`:170`）；出廠政策 `policy/default.json` 的 `usage` 段開啟兩把（`:95`）。
+
+**② 需要什麼。**
+
+- **環境變數 `LGW_USAGE_CLAUDE_CWD`**（或 CLI `--usage-claude-cwd`）：指向一個**事先建立、事先 trust 過**的固定目錄（`lgwd/main.py:62`、`:81`、`:127`、`:192`）。寫在 `/etc/llmgateway/llmgateway.env`（權限 `root:llmgw` 0640，`docs/deploy.md` 1.2 節的檔案表；服務以 `EnvironmentFile` 讀進來，`deploy/units/llmgateway.service:32`）。目錄**不會自動建立**（`lgwd/usage_claude.py:194-195`），沒設或不存在就是 `upstream_error`。
+- **原版 `claude` 可執行檔在 `llmgw` 的 PATH 上**：子行程的環境只保留白名單 `PATH`、`HOME`、`LANG`、`LC_ALL`、`TMPDIR`（`lgwd/usage_claude.py:58`、`:188-191`），用 `shutil.which` 在這個 PATH 找（`:197-199`），找不到就是 `upstream_error`。安裝方式照官方文件以服務帳號安裝、不修改（`openspec/changes/archive/2026-10-26-usage-in-responses/tasks.md` 10.1 的記錄）；具體安裝指令**待確認**（本文件沒有寫）。
+- **trust**：原版 Claude Code 在工作目錄沒接受 workspace trust 時 statusline 是空的（`openspec/changes/archive/2026-10-26-usage-in-responses/design.md` 決定 6 與 `tasks.md` 10.2）。design 決定 6 記的官方做法是在 `~/.claude.json` 把 `projects["<固定目錄>"].hasTrustDialogAccepted` 設成 `true`；**本文件不提供自動化步驟**，每台新機器照做後以下面的 `reason` 驗證。
+- **兩把共用同一個目錄**：`claude-personal` 與 `claude-company` 都是 `AnthropicProvider`（`lgwd/providers.py:174-175`），各自由 `make_usage_fetcher` 建一個 `ClaudeUsageFetcher`，拿到的是同一個 `claude_cwd`（`lgwd/providers.py:105-108`；`lgwd/main.py:374`、`:378-380`）。
+- **暫存目錄**：服務帳號自己目錄下 `~/.cache/lgwd-usage`（`lgwd/usage_claude.py:80-82`），每次取用量建一個前綴 `lgwd-usage-` 的子目錄、用完刪掉；lgwd 啟動時掃掉殘留（`:85-97`；`lgwd/main.py:382-384`）。
+
+**③ 怎麼知道有沒有生效。** 呼叫 `GET /v1/usage`（5.7），看每筆的 `status`／`reason`。第一次一律是 `unknown`／`not_fetched_yet`（`lgwd/usage.py:165`），等背景取完再查一次。
+
+| `reason` | 在 Claude 上代表 |
+|---|---|
+| `upstream_error` | 沒設 `LGW_USAGE_CLAUDE_CWD`、目錄不存在（`lgwd/usage_claude.py:195`）；找不到 `claude`（`:199`）；暫存目錄建不起來（`:204`）；子行程起不來（`:221`）；畫面出現 trust 或登入關卡（`:277`、`:288`、`:297`，關鍵字見 `:72-73`） |
+| `no_key` | 這把 key 還沒部署（`lgwd/usage.py:309`） |
+| `no_windows` | claude 有回應，但 statusline 沒有 `rate_limits`：非 Pro／Max，或送出後有 API 回應卻沒寫出（`lgwd/usage_claude.py:110`、`:130`、`:305`） |
+| `parse_error` | `rate_limits` 欄位型別不對（`lgwd/usage_claude.py:111-127`） |
+| `timeout` | 整次取用量超過 60 秒（`lgwd/usage_claude.py:55`、`:256`） |
+| `disabled` | 政策 `usage` 段關閉（`lgwd/usage.py:306-307`） |
+
+`reason` 是最近一次失敗的碼：有舊值但 `stale: true` 時也會帶著（`lgwd/usage.py:198`）。
+
+**④ 用量未知不影響 resolve、輪換。** `usage` 只是附加資訊。取用量的例外在背景執行緒裡捕捉、轉成 `unknown`，不丟給請求（`lgwd/usage.py:386-388`、`:318-320`）。角色路徑（resolve 選把）取用量時，`usage` 不是 `ok` 就回 None，整把放行（fail-open，`lgwd/usage.py:221-226`；`lgwd/registry.py:579-580`）；組裝失敗也回 `unknown`／`internal`，不拖累回應（`lgwd/registry.py:730-736`）。所以取不到 Claude 用量時，選把與輪換照常，只是少了「用完就避開」的資訊。
+
+**⑤ 待確認。** 以下沒有程式或文件依據，未驗：
+
+- 原版 Claude Code 的安裝指令與版本（只有 `tasks.md` 10.1 的結果記錄）。
+- 每台新機器的 trust 具體操作步驟（上面只記出處）。
+- 真機是否命中 `_GATE_WORDS` 的關卡字樣（`lgwd/usage_claude.py:72-73`）：`design.md` 把它列為「尚待真機確認」，`tasks.md` 10.4 記 OK 但沒有逐一記錄字樣命中。
+
 ### 5.8 政策檔的 `models.allow`（fnmatch 樣式）
 
 `policy/default.json` 裡每個 subscription 的 `models.allow` 是一組 **fnmatch 樣式**（`*`、`?`、`[...]`）。比對用的是 `fnmatch.fnmatchcase`：載入政策時，`models.default` 的涵蓋檢查在 `lgwd/policy.py` 約第 98 行的 inline fnmatch；resolve 時 model 是否被 allow 涵蓋的比對在 `lgwd/registry.py` 的 `_covered`。有三件事要特別注意：
