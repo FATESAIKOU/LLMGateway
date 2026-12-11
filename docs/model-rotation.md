@@ -23,6 +23,16 @@
 
 #417 唯讀查詢：`GET /v1/rotation` 回 `resolve?role=` 實際使用的完整輪換表快照（與 resolve 同一份，不依 agent、data 或候選篩選；每格明列 agent、subscription、model、effort、tier、family、short_only、unscored）。`GET /v1/roster` 與 `GET /v1/roster/{role}` 回角色名冊屬性（單席、預設 harness id、是否必須明寫），不含模型。三者沿用既有 `roles` 操作授權，業務回應帶 `Cache-Control: no-store`。
 
+## 第二個 Claude 訂閱：claude-company（#464）
+
+- 政策（`policy/default.json`）：`claude-company` 與 `claude-personal` 同型（只給原版 Claude Code、`privacy` real、`models.allow` `*`），`priority` 41（personal 為 40）；`availability_enabled` 為 false，不列入可用性探測，但 list／resolve 看得到。
+- 角色順序：`roles.<role>.order` 裡每個 `claude-personal` 後面緊接 `claude-company`。
+- 輪換表（`policy/role-rotation.default.json`）：每個 `claude-personal` 格後面緊接一格同 agent／model／effort／tier／family、訂閱為 `claude-company` 的格（先 personal，撞額度或冷卻再接 company）。
+- 排序與冷卻：resolve 仍以 priority 排、冷卻不參與排序；personal 撞額度冷卻後，resolve 會落到 company。
+- 金鑰未部署（`CLAUDE_COMPANY_OAUTH_TOKEN` 不在 `keys.env`）時，resolve 略過 company，不回錯、也不選它；公司訂閱關閉時只要拿掉該鍵，政策不用改。
+- 線上輪換表（keys 庫的 `role-rotation.json`）須在升級之後由 PMO 依本檔 `roles` 內容更新；`test_n13a_roletable` 的 `ONLINE_ROLES_SHA256` 與線上同步改。
+- 部署步驟見 `docs/deploy.md` §5.6a。
+
 ## 怎麼讀
 
 - 「主觀」是 AI 判斷，不是實測。

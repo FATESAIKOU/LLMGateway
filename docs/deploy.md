@@ -432,6 +432,18 @@ git add keys.env.enc && git commit -m 'update keys' && git push
 
 推送後，放服務的機器會在排程（或手動執行 `llmgwctl sync`）時自動同步。
 
+### 5.6a 新增 Claude 公司訂閱（`claude-company`，#464）
+
+政策與程式已內建 `claude-company`（出廠政策 priority 41、`availability_enabled` false）。部署只差金鑰：
+
+1. 本人在本地的明文 `keys.env` 加一行鍵名 `CLAUDE_COMPANY_OAUTH_TOKEN=<值>`。值只在本人本地，AI 與文件都不碰、不記。
+2. 照 §5.6 加密、commit、push（`keys.env.enc`）。
+3. 換版（升級到含 #464 的版本）後重啟服務，金鑰同步之後生效（排程或 `llmgwctl sync`）。
+4. 線上輪換表（keys 庫的 `role-rotation.json`）在升級**之後**由 PMO 依 repo 的 `policy/role-rotation.default.json` 更新；不要早於升級更新。
+5. 公司訂閱關閉：從明文 `keys.env` 拿掉 `CLAUDE_COMPANY_OAUTH_TOKEN`，重新加密同步。resolve 會自動略過 `claude-company`（未部署即排除），政策不用改。
+
+驗證：`llmgwctl list` 看得到 `claude-company`（只看名稱與狀態，不看值）；`availability` 不列它。
+
 ---
 
 ### 5.7 用量（`usage`）與政策檔的 `usage` 段

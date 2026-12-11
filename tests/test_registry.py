@@ -30,6 +30,16 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 POLICY_PATH = str(REPO_ROOT / "policy" / "default.json")
 UTC = _dt.timezone.utc
 
+
+def factory_policy_without_company():
+    """出廠政策拿掉 claude-company（#464 前的出廠形狀）。給「政策檔沒有這把」的案例用。"""
+    obj = json.loads(Path(POLICY_PATH).read_text(encoding="utf-8"))
+    obj["subscriptions"].pop("claude-company")
+    obj["usage"].pop("claude-company", None)
+    for rp in obj["roles"].values():
+        rp["order"] = [x for x in rp["order"] if x != "claude-company"]
+    return obj
+
 # 假資料：絕不是真的 key
 CANARY = {
     "claude-personal": "canary-registry-personal-0001",
@@ -125,6 +135,7 @@ class JsonSchemaTest(RegistryCase):
     def test_provider欄位(self):
         expected = {
             "claude-personal": ("anthropic", "claude-subscription", None),
+            "claude-company": ("anthropic", "claude-subscription", None),  # #464
             "opencode-zen": ("opencode-zen", "api-key", "https://opencode.ai/zen/v1"),
             "ollama-cloud": ("ollama-cloud", "api-key", "https://ollama.com"),
             "antigravity-gemini": ("google", "local-login", None),
@@ -145,6 +156,7 @@ class JsonSchemaTest(RegistryCase):
         # lgwd/providers.py 為準）；Claude 訂閱是 null（由 agent 直連）。
         expected = {
             "claude-personal": None,
+            "claude-company": None,  # #464
             "ollama-cloud": "https://ollama.com",
             "opencode-zen": "https://opencode.ai/zen/v1",
             "antigravity-gemini": None,
@@ -153,6 +165,7 @@ class JsonSchemaTest(RegistryCase):
         }
         agents = {
             "claude-personal": "claude-code",
+            "claude-company": "claude-code",  # #464
             "ollama-cloud": "opencode",
             "opencode-zen": "opencode",
             "antigravity-gemini": "agy",
@@ -194,6 +207,7 @@ class JsonSchemaTest(RegistryCase):
         # 預設 claude-sonnet-5-5）。
         expected = {
             "claude-personal": "claude-sonnet-5-5",
+            "claude-company": "claude-sonnet-5-5",  # #464
             "opencode-zen": "mimo-v2.6-flash-free",
             "ollama-cloud": "deepseek-v4.1-flash",
             "antigravity-gemini": "gemini-4-hydrogen-low",
@@ -353,7 +367,7 @@ class LocalLoginTest(RegistryCase):
         self.assertEqual(
             [item["id"] for item in items],
             ["opencode-zen", "ollama-cloud",
-             "antigravity-gemini", "chatgpt-personal", "claude-personal"],
+             "antigravity-gemini", "chatgpt-personal", "claude-personal", "claude-company"],
         )
 
     def test_list的available與usage(self):
@@ -658,7 +672,7 @@ class ListTest(RegistryCase):
             [item["id"] for item in items],
             ["opencode-zen", "ollama-cloud",
              "antigravity-gemini", "antigravity-claude-oss", "chatgpt-personal",
-             "claude-personal"],
+             "claude-personal", "claude-company"],
         )
 
     def test_冷卻反映在list(self):
@@ -735,7 +749,8 @@ class RoleCandidatesTest(RegistryCase):
     def test_PMO想用較低等級(self):
         payload = self.role("PMO", "claude-code", "public")
         self.assertEqual(payload["data"], "real")  # floor 較嚴
-        self.assertEqual(self.ids(payload), ["claude-personal", "ollama-cloud"])
+        self.assertEqual(self.ids(payload),
+                         ["claude-personal", "claude-company", "ollama-cloud"])  # #464
 
     def test_缺省data取最嚴(self):
         payload = self.role("qa", "opencode")
@@ -1250,10 +1265,18 @@ class ModelCooldownTest(RegistryCase):
             {"until": "2026-10-11T15:00:00Z", "model": "opencode/big-pickle"})
 
     def test_已移除的claude_company登錄冷卻回404(self):
-        # L1-1（#48 審查）：lgwd 仍認得、但出廠政策檔已沒有的 id → 404，且不寫冷卻
-        self.assert_api_error(
-            404, "not_found", self.cooldown, "claude-company", "2026-10-11T15:00:00Z")
-        self.assertNotIn("claude-company", _by_id(self.list_items()))
+        # L1-1（#48 審查）：lgwd 仍認得、但政策檔沒有的 id → 404，且不寫冷卻
+        # （#464 出廠政策已加回 claude-company，這裡用拿掉它的政策檔）
+        path = self.root / "policy-without-company.json"
+        path.write_text(json.dumps(factory_policy_without_company()), encoding="utf-8")
+        service = RegistryService(self.db_path, load_policy(str(path)), self.keys, self.clock)
+        try:
+            self.assert_api_error(
+                404, "not_found", service.register_cooldown, "claude-company",
+                {"until": "2026-10-11T15:00:00Z"})
+            self.assertNotIn("claude-company", _by_id(service.list_subscriptions()["subscriptions"]))
+        finally:
+            service.close()
 
     def test_壞的until先於壞的model(self):
         self.assert_api_error(
@@ -1579,11 +1602,21 @@ class ResolveTest(RegistryCase):
         self.assertNotEqual(a["env"], b["env"])  # 模型設定不同
 
     def test_釘住已移除的公司那一把(self):
-        # #50：claude-company 已不在出廠政策檔 → 404
-        err = self.assert_api_error(
-            404, "not_found", self.resolve, "claude-code", "anthropic",
-            subscription="claude-company")
+        # #50：政策檔沒有 claude-company → 404（#464 前的出廠形狀；出廠現在已有它）
+        service = self._service_with_policy(factory_policy_without_company())
+        try:
+            err = self.assert_api_error(
+                404, "not_found", service.resolve, "claude-code", "anthropic",
+                subscription="claude-company")
+        finally:
+            service.close()
         self.assertNotIn("env", err.body())
+
+    def test_釘住出廠的公司那一把(self):
+        # #464：出廠政策有 claude-company；金鑰部署時釘住它就選它
+        payload = self.resolve("claude-code", "anthropic", subscription="claude-company")
+        self.assertEqual(payload["meta"]["subscription"], "claude-company")
+        self.assertEqual(payload["env"]["CLAUDE_CODE_OAUTH_TOKEN"], CANARY["claude-company"])
 
     def test_釘住的那把冷卻中(self):
         # 兩把的假政策：釘住的 personal 冷卻中，仍回 200＋附冷卻資訊（不代換成 company）
@@ -1615,19 +1648,55 @@ class ResolveTest(RegistryCase):
         self.assertNotIn("env", err.body())
 
     def test_排除唯一一把回no_candidate(self):
-        # claude-company 已不在出廠政策檔，anthropic 只剩 claude-personal；
-        # exclude 掉它就沒有候選
-        err = self.assert_api_error(
-            409, "no_candidate", self.resolve, "claude-code", "anthropic",
-            exclude="claude-personal")
-        self.assertNotIn("env", err.body())
-        # 被排除的那把冷卻中也不回 cooling：no_candidate 是 exclude 造成的
-        self.cooldown("claude-personal", "2026-10-11T15:00:00Z")
-        err = self.assert_api_error(
-            409, "no_candidate", self.resolve, "claude-code", "anthropic",
-            exclude="claude-personal")
-        self.assertNotIn("env", err.body())
-        self.assertNotIn("until", err.body())  # 不回 cooling（沒有恢復時刻）
+        # 政策檔的 anthropic 只剩 claude-personal（#464 前的形狀）；exclude 掉它就沒有候選
+        service = self._service_with_policy(factory_policy_without_company())
+        try:
+            err = self.assert_api_error(
+                409, "no_candidate", service.resolve, "claude-code", "anthropic",
+                exclude="claude-personal")
+            self.assertNotIn("env", err.body())
+            # 被排除的那把冷卻中也不回 cooling：no_candidate 是 exclude 造成的
+            service.register_cooldown("claude-personal", {"until": "2026-10-11T15:00:00Z"})
+            err = self.assert_api_error(
+                409, "no_candidate", service.resolve, "claude-code", "anthropic",
+                exclude="claude-personal")
+            self.assertNotIn("env", err.body())
+            self.assertNotIn("until", err.body())  # 不回 cooling（沒有恢復時刻）
+        finally:
+            service.close()
+
+    def test_公司金鑰未部署時略過它而選personal(self):
+        # #464：claude-company 的金鑰沒部署 → resolve 略過它（不回 409，也不選它）；
+        # 把 company 的 priority 壓到 personal 之前，才測得到「略過」而不是「本來就不選」。
+        obj = factory_policy_without_company()
+        obj["subscriptions"]["claude-company"] = {
+            "priority": 10, "privacy": "real", "agents": ["claude-code"],
+            "models": {"allow": ["*"], "default": "claude-sonnet-5-5"},
+            "availability_enabled": False,
+        }
+        obj["usage"]["claude-company"] = {"enabled": True}
+        for rp in obj["roles"].values():
+            if "claude-personal" in rp["order"]:
+                rp["order"].append("claude-company")
+        service = self._service_with_policy(obj)
+        try:
+            self.keys_path.write_text(
+                key_text({k: v for k, v in CANARY.items() if k != "claude-company"}),
+                encoding="utf-8")
+            self.keys.reload()
+            payload = service.resolve("claude-code", "anthropic")
+            self.assertEqual(payload["meta"]["subscription"], "claude-personal")
+            self.assertEqual(payload["env"]["CLAUDE_CODE_OAUTH_TOKEN"], CANARY["claude-personal"])
+            # 排除 personal 後只剩未部署的 company → 409 not_deployed（不是 no_candidate，也不是 200）
+            self.assert_api_error(409, "not_deployed", service.resolve,
+                                  "claude-code", "anthropic", exclude="claude-personal")
+            # 部署 company 的金鑰後就選它
+            self.keys_path.write_text(key_text(CANARY), encoding="utf-8")
+            self.keys.reload()
+            payload = service.resolve("claude-code", "anthropic")
+            self.assertEqual(payload["meta"]["subscription"], "claude-company")
+        finally:
+            service.close()
 
     def test_換把時排除剛耗盡的那一把(self):
         service = self._service_with_policy(self._policy_with_company())
@@ -3141,6 +3210,12 @@ class SnapshotC4cTest(RegistryCase):
     """C-4c：空的 UsageService（同 PR1 前快照的設定），list 與 resolve 的非 usage 欄位逐值不變。"""
 
     def test_C4c_list與resolve非usage欄位逐值不變(self):
+        # 快照是 #464 前的出廠形狀（無 claude-company）；#464 後 personal 冷卻會改落到 company，
+        # 所以這裡固定用拿掉 claude-company 的政策檔，快照本身不改。
+        path = self.root / "policy-pre-464.json"
+        path.write_text(json.dumps(factory_policy_without_company()), encoding="utf-8")
+        self.service.close()
+        self.service = RegistryService(self.db_path, load_policy(str(path)), self.keys, self.clock)
         self.cooldown("claude-personal", "2026-10-11T00:30:00Z")
         listed = [{k: v for k, v in item.items() if k != "usage"} for item in self.list_items()]
         self.assertEqual(listed, _PRE_PR1_SNAPSHOT["list"])

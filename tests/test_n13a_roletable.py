@@ -13,7 +13,8 @@ RAW = (ROOT / 'policy/role-rotation.default.json').read_bytes()
 
 def test_appendix_and_sha():
     table = parse(RAW, POLICY)
-    assert {k:len(v) for k,v in table.roles.items()} == {'impl':11,'qa':6,'rev':8,'arch':5}
+    # #464：各鏈各加一格 claude-company（rev 與 impl 等於 personal 後面緊接），數量隨之 +1／+2
+    assert {k:len(v) for k,v in table.roles.items()} == {'impl':12,'qa':7,'rev':10,'arch':6}
     assert table.table_sha == hashlib.sha256(RAW).hexdigest()[:12]
 
 
@@ -65,7 +66,8 @@ def test_388_impl與qa鏈不含已退出的免費模型():
 
 # 線上對齊閘門（#428）：repo 預設表是無同步表時的 fallback，內容須與線上 keys 庫的 role-rotation.json 一致。
 # 下面釘 roles 的正規化 sha256（含 effort、順序、flags）；改表時必須與線上一起改、並同步更新這個值。
-ONLINE_ROLES_SHA256 = 'ab9e4f2cd61fa46fb429019734acafaa73220eacc1109f53aacbd7567a5f847a'
+# 與線上 keys 庫同步改；PMO 以本檔 roles 內容更新線上（#464：追加 claude-company 格）。
+ONLINE_ROLES_SHA256 = 'c9db9e8d27b44a7e65d7796aa960e1fc5c8f0240b1966c17399891d26207c6f4'
 
 
 def test_428_repo預設表roles與線上對齊快照一致():
@@ -218,3 +220,43 @@ def test_agy_slot_must_not_carry_effort():
 def test_unknown_slot_key_rejected():
     obj = _obj(); obj['roles']['impl'][0]['extra'] = 1
     assert _reason(json.dumps(obj).encode()) == 'slot keys'
+
+
+# ---- #464（12-11 緊急插單）：追加第二個 Claude 訂閱 claude-company ----
+
+def test_464_輪換表含company格且parse成功_company在policy_allow內():
+    assert 'claude-company' in POLICY.subscriptions
+    table = parse(RAW, POLICY)
+    company = [s for slots in table.roles.values() for s in slots
+               if s.subscription == 'claude-company']
+    assert len(company) == 5   # impl 1、qa 1、rev 2（haiku、sonnet）、arch 1（sonnet）
+    allow = POLICY.subscriptions['claude-company'].models_allow
+    for slot in company:
+        assert slot.agent == 'claude-code', slot
+        assert any(fnmatch.fnmatchcase(slot.model, p) for p in allow), slot.model
+
+
+def test_464_每條company格緊接在同鏈的personal格之後且其餘欄位相同():
+    table = parse(RAW, POLICY)
+    for role, slots in table.roles.items():
+        company_idx = [i for i, s in enumerate(slots) if s.subscription == 'claude-company']
+        personal_idx = [i for i, s in enumerate(slots) if s.subscription == 'claude-personal']
+        assert len(company_idx) == len(personal_idx), role
+        for i in company_idx:
+            twin, prev = slots[i], slots[i - 1]
+            assert prev.subscription == 'claude-personal', (role, i)
+            assert (twin.agent, twin.model, twin.effort, twin.tier, twin.family) == (
+                prev.agent, prev.model, prev.effort, prev.tier, prev.family), (role, i)
+
+
+def test_464_company格不改動任何既有格的相對順序():
+    # 拿掉 claude-company 格後，表回到 #464 前的內容（逐格相同）
+    table = parse(RAW, POLICY)
+    before = json.loads(RAW)['roles']
+    for role, slots in table.roles.items():
+        kept = [(s.agent, s.subscription, s.model) for s in slots
+                if s.subscription != 'claude-company']
+        old = [(x['agent'], x['subscription'], x['model']) for x in before[role]
+               if x['subscription'] != 'claude-company']
+        assert kept == old, role
+
