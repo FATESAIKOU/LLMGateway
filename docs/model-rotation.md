@@ -29,7 +29,7 @@
 - 角色順序：`roles.<role>.order` 裡每個 `claude-personal` 後面緊接 `claude-company`。
 - 輪換表（`policy/role-rotation.default.json`）：每個 `claude-personal` 格後面緊接一格同 agent／model／effort／tier／family、訂閱為 `claude-company` 的格（先 personal，撞額度或冷卻再接 company）。
 - 排序與冷卻：resolve 仍以 priority 排、冷卻不參與排序；personal 撞額度冷卻後，resolve 會落到 company。
-- 金鑰未部署（`CLAUDE_COMPANY_OAUTH_TOKEN` 不在 `keys.env`）時，resolve 略過 company，不回錯、也不選它；公司訂閱關閉時只要拿掉該鍵，政策不用改。
+- 金鑰未部署（`CLAUDE_COMPANY_OAUTH_TOKEN` 不在 `keys.env`）時，resolve 略過 company，不選它、不因它單獨報錯；公司訂閱關閉時只要拿掉該鍵，政策不用改。
 - 線上輪換表（keys 庫的 `role-rotation.json`）須在升級之後由 PMO 依本檔 `roles` 內容更新；`test_n13a_roletable` 的 `ONLINE_ROLES_SHA256` 與線上同步改。
 - 部署步驟見 `docs/deploy.md` §5.6a。
 

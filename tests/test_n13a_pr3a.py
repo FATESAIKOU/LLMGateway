@@ -124,7 +124,8 @@ def test_http_role_authz(service, mode, agent_allowed, role_allowed, status, out
     finally:
         server.shutdown(); server.server_close(); thread.join()
 
-@pytest.mark.parametrize('role,public,real', [('impl',11,5),('qa',6,5),('rev',8,7),('arch',5,5)])
+# #464：每個 claude-personal 格後多一格 claude-company（privacy 同為 real），數字已依新表重算
+@pytest.mark.parametrize('role,public,real', [('impl',12,6),('qa',7,6),('rev',10,9),('arch',6,6)])
 def test_data_role_matrix(service, role, public, real):
     slots = service._roles_provider().roles[role]
     from lgwd.policy import PRIVACY_LEVELS
@@ -941,7 +942,8 @@ def test_408_no_candidate_short_only_vs_excluded(service):
     _cool(service, [short_only], '2026-10-11T01:00:00Z')
     _cool(service, [deployed_excluded], '2026-10-11T02:00:00Z')
     # task_length=long：short_only 格以 short_only 排除，其餘格以 exclude 排除，沒有任何候選 → no_candidate
-    exclude = 'opencode-zen,antigravity-gemini,antigravity-claude-oss,chatgpt-personal,ollama-cloud,claude-personal'
+    # #464：claude-company 也要排除（否則它的格會被選到，不會 no_candidate）
+    exclude = 'opencode-zen,antigravity-gemini,antigravity-claude-oss,chatgpt-personal,ollama-cloud,claude-personal,claude-company'
     with pytest.raises(ApiError) as exc:
         service.resolve_role(_resolve_query(f'role=impl&task_length=long&data=public&exclude={exclude}'))
     extra = exc.value.extra
@@ -1016,3 +1018,25 @@ def test_408_http_no_candidate_without_until_has_no_retry_after(service):
         assert 'retry-after' not in headers
     finally:
         server.shutdown(); server.server_close(); thread.join()
+
+def test_464_公司金鑰未部署且其餘格都冷卻時role回cooling不是not_deployed(tmp_path):
+    # #464（M1）：出廠政策、不放 claude-company 金鑰；claude-personal 冷卻、其餘非 company 的格也全冷卻。
+    # 期望 409 cooling（company 格以 not_deployed 略過、不計入 cooling 原因）；若略過判斷壞掉，
+    # company 格會被當成候選、最後以 not_deployed 報錯，這個測試要轉紅。
+    policy = load_policy(str(ROOT / 'policy/default.json'))
+    table = load_valid(ROOT / 'policy/role-rotation.default.json', policy)
+    keys = tmp_path / 'keys'
+    keys.write_text(key_text({k: v for k, v in CANARY.items() if k != 'claude-company'}), encoding='utf-8')
+    obj = RegistryService(str(tmp_path / 'db'), policy, CountingKeyStore(str(keys)), FakeClock(), roles_provider=lambda: table)
+    try:
+        assert not obj._keys.deployed('claude-company')
+        slots = table.roles['impl']
+        assert any(s.subscription == 'claude-company' for s in slots)
+        for s in slots:
+            if s.subscription != 'claude-company':
+                obj.register_cooldown(s.subscription, {'until': '2026-10-11T02:00:00Z', 'model': s.model})
+        with pytest.raises(ApiError) as exc:
+            obj.resolve_role(_resolve_query('role=impl&task_length=short&data=public'))
+        assert exc.value.code == 'cooling'
+    finally:
+        obj.close()
