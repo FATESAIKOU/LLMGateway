@@ -1695,7 +1695,7 @@ sudo systemctl start llmgateway-check.timer
 
 回滾：unit 是版本的一部分。`llmgwctl rollback` 回滾到**沒有**這些 check unit 的版本時，會先對 timer 做 `disable --now`、再刪檔、`daemon-reload`（不會留下一個指向已刪 unit 的計時器）；notify unit 同理被移除（它沒有 `[Install]`，`disable --now` 對它是 no-op）。回滾到**有** timer 的版本時照裝並 enable（已在跑就不動）。從 v0.1.x 的 user unit 遷移時，`cutover` 會在新服務健康之後、跑 `check` 之前 `enable --now` timer（不然 `check-timer` 的 todo 會讓遷移被判停損）；`rollback-to-user` 與停損回滾會對這兩個 check unit 做 `disable --now`（timer 先於 service，**不刪 unit 檔**，與 `llmgateway.service` 的回退處理一致），所以從 `reverted` 直接再跑 `cutover` 時會重新 enable；若回到舊版後不再切回新版，這兩個 unit 檔留在 `/etc/systemd/system` 但不會執行。
 
-### 8.20 從 MLP 清單同步名冊（外圍腳本 `lgw-registry-sync`，#292）
+### 8.20 從主機池清單同步名冊（外圍腳本 `lgw-registry-sync`，#292）
 
 **root：** 要（寫候選檔與審計、跑 `check --against-trust`）。**lgwd 停止：** 不用。
 

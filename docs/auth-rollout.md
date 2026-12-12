@@ -6,8 +6,8 @@ repo 內的呼叫方由測試守著（`tests/test_caller_inventory.py`，契約 
 
 - 規劃來源：`REPORT-D6-arch.md` §2.1（呼叫方清單 R1～R9、X1～X5）、§2.3（三層判定）、
   §3.1～§3.3（enforce 準備判定、V-0、白話版）、C-961、C-962。
-- 跨 repo 的現況依據：**MLP 11-24 回覆**（透過 PMO 轉）。
-- 相關工單：MyLinuxPool#1740（sidecar 簽章）、MyLinuxPool#1741（capability 探針）、
+- 跨 repo 的現況依據：**主機池 11-24 回覆**（透過 PMO 轉）。
+- 相關工單：外部工單 #1740（sidecar 簽章）、外部工單 #1741（capability 探針）、
   LLMGateway#292（名冊匯入）；上層是 #222。
 
 ## 0. 怎麼讀這份文件
@@ -33,8 +33,8 @@ repo 內的呼叫方由測試守著（`tests/test_caller_inventory.py`，契約 
 
 | # | 呼叫方 | 打什麼 | enforce 下的處置 | 誰改 | 誰簽回 | 日期 | 依據 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| X1 | 主機池 sidecar（自己用 urllib 送 HTTP） | list、resolve、cooldown | 簽章（sidecar signer） | 主機池 | 未 | 未 | 主機池 11-24 回覆：這是簽章對象，MyLinuxPool#1740 還沒完成 |
-| X2 | 主機池 capability 健康檢查 | 先 `healthz`，拿到 404 才退回 list | 改成只打 healthz | 主機池 | 未 | 未 | MyLinuxPool#1741 已 MERGED（11-24 05:31Z）；仍未由 主機池 簽回，故誰簽回與日期維持「未」；新服務一定有 healthz，不會退回 |
+| X1 | 主機池 sidecar（自己用 urllib 送 HTTP） | list、resolve、cooldown | 簽章（sidecar signer） | 主機池 | 未 | 未 | 主機池 11-24 回覆：這是簽章對象，外部工單 #1740 還沒完成 |
+| X2 | 主機池 capability 健康檢查 | 先 `healthz`，拿到 404 才退回 list | 改成只打 healthz | 主機池 | 未 | 未 | 外部工單 #1741 已 MERGED（11-24 05:31Z）；仍未由 主機池 簽回，故誰簽回與日期維持「未」；新服務一定有 healthz，不會退回 |
 | X3 | 本人的 Mac（curl 或 Python client，經 SSH 轉發） | 全部 | 用 Mac 的私鑰簽（P-D4） | 本人 | 未 | 未 | 本人還沒實測（主機池 11-24 回覆轉述）：ssh-agent 與「金鑰帶密語時不會卡住」都還沒測（P-D4） |
 | X4 | worker 內的 PM 與 agent 程序，經本機埠或 sidecar | 全部 | 由 X1 的 sidecar 路徑涵蓋 | 主機池 盤點 | 未 | 未 | 主機池 11-24 回覆：除 sidecar 外沒有固定呼叫方；是否有人用腳本直接打 4710，只能靠 warn 觀察期的 `reason=missing` 發現（§3 ③） |
 | X5 | 手機轉發、臨時 curl、Actions | 視情況 | 臨時查詢改用 `lgw` 或 `llmgwctl usage` | 本人與 主機池 | 未 | 未 | 主機池 11-24 回覆：手機在設計上到不了 4710、Actions 不呼叫；臨時 curl 改用會簽章的 `lgw` 或本機管理 principal 的 `llmgwctl usage` |
@@ -71,7 +71,7 @@ repo 內的呼叫方由測試守著（`tests/test_caller_inventory.py`，契約 
 | 2 | d 單-1 已合；d 單-2 已合，或本人書面接受不做 | 已完成 | d 單-1：PR #290（`7e90320`，`docs/mac-fallback.md` 的判斷指令改打 `/healthz`）；d 單-2：PR #291（`d966aae`，#288 的降級滿 1 小時告警 `auth-degraded`）。兩個 commit 都在 git log 上，本單重新查證 |
 | 3 | D5d 段二已合：C-612 在低負載下重跑，報告附原始取樣；資源三鍵已定值 | 已合（段二）；C-612 複測：未驗 | 段二：PR #307（`26fd98f`，11-25 merged），資源三鍵 `TasksMax=512`、`MemoryMax=1536M`、`LimitNOFILE=4096` 已定值（`deploy/units/llmgateway.service`）。C-612 低負載複測：依工單說法 11-24 完成，`docs/deploy.md` 8.17.1 引用 `PM-C612-samples.csv`（5860 個樣本）；本單在本機找不到該檔，完成日期與取樣內容未驗 |
 | 4 | P-D4 結果已記錄：Mac 與 worker 的 `ssh -V`、`-Y sign` 的 180 bytes、ssh-agent、有密語時不卡住 | 未 | 主機池 11-24 回覆：Mac 的 ssh-agent 與帶密語不卡住都還沒測 |
-| 5 | 跨 repo：主機池 的 sidecar signer 與 capability 探針已合到 主機池，聯合向量已通過，問題 4 的清單已簽回 | 未 | MyLinuxPool#1740（X1 sidecar 簽章）仍 OPEN；#1741（X2 capability 探針）已 MERGED，但 X1 未合，條件仍不成立（§2）；問題 4 的清單只回到「兩個呼叫方」 |
+| 5 | 跨 repo：主機池 的 sidecar signer 與 capability 探針已合到 主機池，聯合向量已通過，問題 4 的清單已簽回 | 未 | 外部工單 #1740（X1 sidecar 簽章）仍 OPEN；外部工單 #1741（X2 capability 探針）已 MERGED，但 X1 未合，條件仍不成立（§2）；問題 4 的清單只回到「兩個呼叫方」 |
 | 6 | `docs/deploy.md` 8.18 的 V-0 清單（V-0.1～V-0.7，含 V-0.6b）作為 V-0 的執行計畫 | 未 | V-0 已於 2026-11-26 依 8.18 清單執行（§5）；V-0 不停正式服務。V-0.5 斷言 2 有偏差（改量 `systemctl stop` 耗時），`docs/deploy.md` 8.18 尚未同步；要 PM 確認這個偏差與 8.18 的文字之後，這一列才算成立（原與 `REPORT-D6-arch.md` §3.2 一致的說法已不成立） |
 
 ## 5. V-0 前置（真機檢查，要本人單次授權）
