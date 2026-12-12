@@ -27,3 +27,21 @@ def test_unparseable_duration_uses_default_cooldown():
     result = classify("agy", "RESOURCE_EXHAUSTED: Resets in unknown.", now=now)
     assert result.resets_at is None
     assert compute_cooldown_until(result, now=now) == now + timedelta(hours=1)
+
+
+@pytest.mark.parametrize("duration", ["0d0h0m0s", "0h0m0s"])
+def test_zero_duration_uses_default_cooldown(duration):
+    now = datetime(2026, 12, 5, 10, tzinfo=timezone.utc)
+    result = classify("agy", f"RESOURCE_EXHAUSTED: Resets in {duration}.", now=now)
+    assert result.resets_at is None
+    assert compute_cooldown_until(result, now=now) == now + timedelta(hours=1)
+
+
+@pytest.mark.parametrize(
+    "duration", ["4000000d", "99999999h", "9" * 5000 + "d"],
+    ids=["large-days", "large-hours", "long-number"],
+)
+def test_oversized_duration_returns_no_reset(duration):
+    now = datetime(2026, 12, 5, 10, tzinfo=timezone.utc)
+    result = classify("agy", f"RESOURCE_EXHAUSTED: Resets in {duration}.", now=now)
+    assert result.resets_at is None

@@ -123,14 +123,17 @@ def _parse_resets_in(match: re.Match, now: datetime) -> datetime | None:
     if not m:
         return None
     days, h, mins, s = m.groups()
-    total = (
-        (int(days) * 86400 if days else 0)
-        + (int(h) * 3600 if h else 0)
-        + (int(mins) * 60 if mins else 0)
-        + (int(s) if s else 0)
-    )
-    if total:
-        return _to_utc(now + timedelta(seconds=total))
+    try:
+        total = (
+            (int(days) * 86400 if days else 0)
+            + (int(h) * 3600 if h else 0)
+            + (int(mins) * 60 if mins else 0)
+            + (int(s) if s else 0)
+        )
+        if total:
+            return _to_utc(now + timedelta(seconds=total))
+    except (OverflowError, ValueError):
+        return None
     return None
 
 
