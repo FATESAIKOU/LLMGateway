@@ -119,7 +119,7 @@ opencode 只回**片段**（上述 `OPENCODE_*` 四鍵）：Gateway MUST NOT 回
 - **THEN** `env` 沒有 `ANTHROPIC_MODEL`／`ANTHROPIC_SMALL_FAST_MODEL`，也沒有 `OPENCODE_*` 模型變數
 
 ### Requirement: 未知鍵與消費端規則
-`env` MUST 只含上述鍵（Gateway 在同一個 `env_schema` 內不得改鍵集）；sidecar 對未知鍵、overlay、`OPENCODE_CONFIG_CONTENT` 的組成、`permission`／`instructions` 的擁有、繼承環境不外漏等消費端義務，見 `archive/2026-10-24-agent-provider-model-interface/design.md` 決定 2 與決定 6，由 MyLinuxPool 的 sidecar 規格承接（本 spec 只定 Gateway 能實作與驗證的部分）。
+`env` MUST 只含上述鍵（Gateway 在同一個 `env_schema` 內不得改鍵集）；sidecar 對未知鍵、overlay、`OPENCODE_CONFIG_CONTENT` 的組成、`permission`／`instructions` 的擁有、繼承環境不外漏等消費端義務，見 `archive/2026-10-24-agent-provider-model-interface/design.md` 決定 2 與決定 6，由 主機池 的 sidecar 規格承接（本 spec 只定 Gateway 能實作與驗證的部分）。
 
 #### Scenario: 消費端的義務不在 Gateway 範圍
 - **WHEN** 檢視本 spec 的 `env` 規則

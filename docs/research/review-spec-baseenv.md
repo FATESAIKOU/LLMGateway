@@ -2,7 +2,7 @@ DeepSeek V4.1 Flash
 
 # 指定審查：sidecar allow-list base env 與 get／resolve 過渡規則
 
-審查對象：worktree `/Users/fatesaikou/testAI/LLMGateway-worktrees/spec-base-env`（HEAD `8777b1a`）的未提交 diff：`openspec/changes/agent-provider-model-interface/design.md`、`tasks.md`（6 insertions / 6 deletions）。只讀；未改檔、未連遠端、未讀憑證檔。
+審查對象：worktree `/Users/<user>/testAI/LLMGateway-worktrees/spec-base-env`（HEAD `8777b1a`）的未提交 diff：`openspec/changes/agent-provider-model-interface/design.md`、`tasks.md`（6 insertions / 6 deletions）。只讀；未改檔、未連遠端、未讀憑證檔。
 
 事實對照：MyLinuxPool `origin/master`（`19cbf99`）的 `modules/sidecar/src/sidecar/subproc.py`（`KEEP_ENV`、`KEEP_PREFIXES`、`child_env`），以及本 repo 的 `openspec/changes/agent-provider-model-interface/specs/subscription-registry/spec.md`、`lgwd/providers.py`、`docs/research/design-33-overview.md`。
 

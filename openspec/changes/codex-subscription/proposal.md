@@ -1,4 +1,4 @@
-對應工單：#187（設計單；只寫文件，實作拆成 tasks 的 PR P1～P6）。上層：MyPMO#31「AiCompany 期 1」與 MyPMO#4「啟動 LLMGateway」（依本 repo 的 AGENTS.md）。相關：#119（agy 的 worker 登入，同一套分發路線）、MyLinuxPool#797（sidecar 的 codex driver）。架構範圍：`.work/187-arch-scope.md`（不進 git；其結論已搬進 design）。
+對應工單：#187（設計單；只寫文件，實作拆成 tasks 的 PR P1～P6）。上層：上層計畫#31「AiCompany 期 1」與 上層計畫#4「啟動 LLMGateway」（依本 repo 的 AGENTS.md）。相關：#119（agy 的 worker 登入，同一套分發路線）、主機池#797（sidecar 的 codex driver）。架構範圍：`.work/187-arch-scope.md`（不進 git；其結論已搬進 design）。
 
 ## Why
 
@@ -21,7 +21,7 @@
 ## What Does Not Change
 
 - 不在本 change 改任何程式、測試、政策檔（`lgwd/`、`lgw/`、`tests/`、`policy/` 都不動）；`policy/default.json` 加這一筆是 P4，且要等本人定隱私等級。
-- Gateway 不保管、不分發、不轉手 `auth.json`；它不進 key 檔、不佔 `KEY_NAMES`。保管與分發歸 MyLinuxPool 的 capability。
+- Gateway 不保管、不分發、不轉手 `auth.json`；它不進 key 檔、不佔 `KEY_NAMES`。保管與分發歸 主機池 的 capability。
 - 不新增端點、不 bump `schema`／`env_schema`。
 - 不做 5 小時／每週用量的讀取（P6；Q7 已定試用期 U0，期滿再議）。
 - `model-rotation-survey` 的 spec 與 `docs/model-rotation.md` 屬 P5，不在本 change。

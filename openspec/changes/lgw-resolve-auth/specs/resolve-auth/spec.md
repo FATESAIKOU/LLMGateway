@@ -1,6 +1,6 @@
 ## Purpose
 
-以可撤銷的節點金鑰身分保護 LLMGateway 業務 HTTP 介面，限制未授權的訂閱憑證取得與狀態修改，並透過可觀測的分階段切換和獨立健康檢查保留現有通道。簽章方案依本人裁定（MyPMO PR #509）採 OpenSSH SSHSIG（`ssh-keygen -Y`）。
+以可撤銷的節點金鑰身分保護 LLMGateway 業務 HTTP 介面，限制未授權的訂閱憑證取得與狀態修改，並透過可觀測的分階段切換和獨立健康檢查保留現有通道。簽章方案依本人裁定（上層計畫 PR #509）採 OpenSSH SSHSIG（`ssh-keygen -Y`）。
 
 ## ADDED Requirements
 
@@ -24,7 +24,7 @@
 - **THEN** 回 401（與其他認證失敗相同），不執行業務或發放憑證
 
 #### Scenario: 別的 namespace 或別把鑰的簽章
-- **WHEN** 八行內容正確，但 SSHSIG 的 namespace 不是 `llmgateway`（例如 MLP sidecar 的 namespace），或簽章內含的公鑰是另一把已登記 key 而標頭寫這把 key ID
+- **WHEN** 八行內容正確，但 SSHSIG 的 namespace 不是 `llmgateway`（例如 主機池 sidecar 的 namespace），或簽章內含的公鑰是另一把已登記 key 而標頭寫這把 key ID
 - **THEN** enforce 回 401，不執行業務
 
 ### Requirement: 重放與故障
@@ -71,7 +71,7 @@
 - **THEN** 告警並標示驗證不可判定，服務照舊啟動並處理業務，不因認證故障回 503
 
 ### Requirement: 公鑰名冊與撤銷
-服務 SHALL 使用管理者維護的本地名冊，將唯一 key 對應 principal 和明列權限；MUST NOT 在執行期讀取 MLP node 名冊。服務以背景輪詢自行偵測名冊檔變更（不依賴請求流量），原子載入經驗證的較高世代；同世代且內容相同視為無變更，不經 signal 或 HTTP 管理端點。重啟載入 MUST 與執行中偵測用同一套判斷。撤銷 MUST 標為 revoked 並永久保留；任何世代移除或恢復已撤銷 key 時 MUST 整份拒絕。撤銷墓碑、世代水位與已驗證快照 MUST 存於與防重放庫分開的持久庫。世代重置 MUST 照驗墓碑，並在同一 transaction 內一起換掉世代水位與已驗證快照。enforce 無有效名冊也無已驗證快照時 MUST 拒絕啟動。兩個持久庫缺檔或庫識別不符 MUST 視為遺失；服務 MUST NOT 自行建空庫，只有明確的初始化或恢復指令可建庫；enforce 遇遺失 MUST 拒絕啟動。
+服務 SHALL 使用管理者維護的本地名冊，將唯一 key 對應 principal 和明列權限；MUST NOT 在執行期讀取 主機池 node 名冊。服務以背景輪詢自行偵測名冊檔變更（不依賴請求流量），原子載入經驗證的較高世代；同世代且內容相同視為無變更，不經 signal 或 HTTP 管理端點。重啟載入 MUST 與執行中偵測用同一套判斷。撤銷 MUST 標為 revoked 並永久保留；任何世代移除或恢復已撤銷 key 時 MUST 整份拒絕。撤銷墓碑、世代水位與已驗證快照 MUST 存於與防重放庫分開的持久庫。世代重置 MUST 照驗墓碑，並在同一 transaction 內一起換掉世代水位與已驗證快照。enforce 無有效名冊也無已驗證快照時 MUST 拒絕啟動。兩個持久庫缺檔或庫識別不符 MUST 視為遺失；服務 MUST NOT 自行建空庫，只有明確的初始化或恢復指令可建庫；enforce 遇遺失 MUST 拒絕啟動。
 
 #### Scenario: worker 更換金鑰
 - **WHEN** 管理員核驗新公鑰並載入允許重疊的新世代

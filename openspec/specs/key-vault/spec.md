@@ -53,7 +53,7 @@ key 的值 MUST NOT 出現在 repo、服務的資料庫或稽核紀錄、服務�
 - **THEN** 只有對 `ollama.com` 的 `/api/balance`
 
 ### Requirement: 不做應用層認證
-服務 SHALL NOT 要求應用層的憑證；能連到服務的就能 list、resolve、登錄冷卻。存取控制只靠 SSH：服務只綁 127.0.0.1，只能經會合點的 SSH 轉發連入（本人選定，`archive/2026-10-24-gateway-v0/design.md` 決定 5a）。發現外洩時，以更新加密檔並等一次拉取因應；客戶端不持有 key，不用改。客戶端裝置（例如手機）遺失時，先由 MyLinuxPool 撤掉那把 sshproxy 金鑰，再更新加密檔等一次拉取。
+服務 SHALL NOT 要求應用層的憑證；能連到服務的就能 list、resolve、登錄冷卻。存取控制只靠 SSH：服務只綁 127.0.0.1，只能經會合點的 SSH 轉發連入（本人選定，`archive/2026-10-24-gateway-v0/design.md` 決定 5a）。發現外洩時，以更新加密檔並等一次拉取因應；客戶端不持有 key，不用改。客戶端裝置（例如手機）遺失時，先由 主機池 撤掉那把 sshproxy 金鑰，再更新加密檔等一次拉取。
 
 #### Scenario: 經會合點連入
 - **WHEN** 持有會合點 SSH 金鑰的客戶端經轉發呼叫 list

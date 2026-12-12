@@ -1,7 +1,7 @@
 # connectivity Specification
 
 ## Purpose
-讓 LLMGateway 的服務與客戶端只依賴「一台連得到的 Linux 機器＋SSH」（會合點）就能連上，不依賴 MyLinuxPool 的 `pool-tunnel` 與其他 `NODE_*` 設定：服務端自己用 ssh reverse tunnel 把埠公開到會合點並維持健康，客戶端自備本機通道（sidecar 直接 curl 本機 port）。**唯一例外**：僅在斷線恢復（連不上或無可用位址）時，服務端隧道守護才可唯讀讀取 MyLinuxPool 的 `NODE_GATEWAY`（限位址相關欄位 `ip`、`port`、`host_key`、`generation`，並比對 `tunnel_user`），用來跟隨會合點輪換；連線健康時不碰它。
+讓 LLMGateway 的服務與客戶端只依賴「一台連得到的 Linux 機器＋SSH」（會合點）就能連上，不依賴 主機池 的 `pool-tunnel` 與其他 `NODE_*` 設定：服務端自己用 ssh reverse tunnel 把埠公開到會合點並維持健康，客戶端自備本機通道（sidecar 直接 curl 本機 port）。**唯一例外**：僅在斷線恢復（連不上或無可用位址）時，服務端隧道守護才可唯讀讀取 主機池 的 `NODE_GATEWAY`（限位址相關欄位 `ip`、`port`、`host_key`、`generation`，並比對 `tunnel_user`），用來跟隨會合點輪換；連線健康時不碰它。
 
 > v5（2026-10-12）：`客戶端連線程式`搬到下面的 REMOVED；新增`客戶端自備通道`。服務端隧道守護、探針、會合點三條不變。探針已於 #246 改為 `/healthz`（依版本內的能力旗標 `deploy/capabilities.json` 決定 old／new；old 先探 `/healthz`、404 才退回 `/v1/subscriptions`）。
 
@@ -70,14 +70,14 @@
 - **THEN** 驗證本機 API 埠回 HTTP 200 即通過，不觸發遠端探針
 
 ### Requirement: 客戶端自備通道
-sidecar SHALL 自己把會合點 API 埠的 HTTP 轉發放到本機 loopback 的某個 port，再用 `lgw.client`（base URL 由呼叫方給）打 list／usage／resolve／roles／登錄冷卻。本機 port 預設為 4710，建通道的一方可經設定改（worker 由 MyLinuxPool 的 capability script 建通道到這個 port；Mac 用 mlp 或 ssh -J 自己轉發；手機自行用 ssh -J 等方式轉發，LLMGateway 不提供程式）。無會合點時，客戶端亦可在本地直連服務。LLMGateway SHALL NOT 提供連線程式。轉發斷掉或本地服務不可達時客戶端 MUST 回報「無法確認」（`unreachable`），不讓呼叫方當掉。
+sidecar SHALL 自己把會合點 API 埠的 HTTP 轉發放到本機 loopback 的某個 port，再用 `lgw.client`（base URL 由呼叫方給）打 list／usage／resolve／roles／登錄冷卻。本機 port 預設為 4710，建通道的一方可經設定改（worker 由 主機池 的 capability script 建通道到這個 port；Mac 用 mlp 或 ssh -J 自己轉發；手機自行用 ssh -J 等方式轉發，LLMGateway 不提供程式）。無會合點時，客戶端亦可在本地直連服務。LLMGateway SHALL NOT 提供連線程式。轉發斷掉或本地服務不可達時客戶端 MUST 回報「無法確認」（`unreachable`），不讓呼叫方當掉。
 
 #### Scenario: 直接打本機
 - **WHEN** 本機已有到會合點 API 埠的轉發，或本地已直接啟動服務
 - **THEN** 客戶端直接對本機 port 做 list／usage／resolve／roles／登錄冷卻，不經任何連線程式
 
 #### Scenario: worker 本機 port 預設值
-- **WHEN** 通道由 MyLinuxPool 的 capability script 建立且沒有另行設定
+- **WHEN** 通道由 主機池 的 capability script 建立且沒有另行設定
 - **THEN** 本機 port 為 4710，sidecar 照此打 base URL
 
 #### Scenario: 通道斷了
@@ -85,7 +85,7 @@ sidecar SHALL 自己把會合點 API 埠的 HTTP 轉發放到本機 loopback 的
 - **THEN** 客戶端回報「無法確認」（`unreachable`），由呼叫方等一下再試
 
 ### Requirement: 會合點與遠端埠
-會合點 SHALL 由本機登入資訊與初始設定或連線失敗時唯讀抓取之 `NODE_GATEWAY`（正規化寫入本機 follow 檔）指定一台 SSH 主機與帳號。遠端埠 MUST 只綁會合點 loopback，避開 2220–2499 與 3000–3999；預設 API 埠 `4710`、管理 SSH 埠一律保留預設 `4711`（留空亦維持 `4711`）。服務端與客戶端 MUST NOT 依賴 MyLinuxPool 的 `pool-tunnel` 與其他 `NODE_*` 設定；唯一例外為服務端在連線失敗時唯讀讀取 `NODE_GATEWAY` 之位址相關欄位（`ip`、`port`、`host_key`、`generation`）與比對 `tunnel_user`。
+會合點 SHALL 由本機登入資訊與初始設定或連線失敗時唯讀抓取之 `NODE_GATEWAY`（正規化寫入本機 follow 檔）指定一台 SSH 主機與帳號。遠端埠 MUST 只綁會合點 loopback，避開 2220–2499 與 3000–3999；預設 API 埠 `4710`、管理 SSH 埠一律保留預設 `4711`（留空亦維持 `4711`）。服務端與客戶端 MUST NOT 依賴 主機池 的 `pool-tunnel` 與其他 `NODE_*` 設定；唯一例外為服務端在連線失敗時唯讀讀取 `NODE_GATEWAY` 之位址相關欄位（`ip`、`port`、`host_key`、`generation`）與比對 `tunnel_user`。
 
 #### Scenario: 換一個會合點
 - **WHEN** `NODE_GATEWAY` 更新為另一台 SSH 主機的位址、`port`、`host_key`（含一致之 `tunnel_user`）與遞增之 `generation`

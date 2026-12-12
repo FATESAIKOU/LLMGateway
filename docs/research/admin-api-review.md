@@ -268,17 +268,17 @@ esac
 本審查共提出 **0 條必修，7 條建議**：
 
 ### 【建議 S1】`make_api_server` 預設不支援 IPv6 `::1` 綁定
-- **位置**：[`lgwd/http.py:23, 199`](file:///Users/fatesaikou/testAI/LLMGateway/lgwd/http.py#L23-L199)
+- **位置**：[`lgwd/http.py:23, 199`](file:///Users/<user>/testAI/LLMGateway/lgwd/http.py#L23-L199)
 - **問題**：`_LOOPBACK` 常數包含 `"::1"`（行 23），且行 158 亦檢查 `server_address[0] not in _LOOPBACK`。然而 `ThreadingHTTPServer` 在 Python 標準庫中預設使用 `socket.AF_INET`（IPv4）。若維運端在 `LGWD_API_HOSTS` 配置 `::1`，服務在 `make_api_server` 啟動時會因底層 socket 無法解析/綁定 IPv6 位址而直接噴錯 `socket.gaierror` 或 `OSError: [Errno 97] Address family not supported by protocol`。
 - **改善建議**：若 v0 規劃支援 IPv6 loopback，應在 `make_api_server` 中依據傳入的 host 格式（如包含冒號）動態將 server 類別的 `address_family` 設為 `socket.AF_INET6`；若 v0 僅限定 IPv4，建議在 `_LOOPBACK` 與文件加註說明。
 
 ### 【建議 S2】監聽 `0.0.0.0` 時管理 API 全面被拒之 fail-closed 行為說明
-- **位置**：[`lgwd/http.py:158`](file:///Users/fatesaikou/testAI/LLMGateway/lgwd/http.py#L158), [`tests/test_admin_api.py:132-136`](file:///Users/fatesaikou/testAI/LLMGateway/tests/test_admin_api.py#L132-L136)
+- **位置**：[`lgwd/http.py:158`](file:///Users/<user>/testAI/LLMGateway/lgwd/http.py#L158), [`tests/test_admin_api.py:132-136`](file:///Users/<user>/testAI/LLMGateway/tests/test_admin_api.py#L132-L136)
 - **問題**：`self.server.server_address[0]` 檢查的是伺服器綁定之介面，而非客戶端來源位址 `self.client_address[0]`。當開發或測試者啟動 `lgwd --api-host 0.0.0.0` 時，`server_address[0]` 為 `"0.0.0.0"`，導致即使本機經由 `127.0.0.1` 呼叫管理 API 也會被判為 403 `forbidden_role`（此行為目前在 `test_admin_refused_when_not_bound_to_loopback` 測試鎖住）。
 - **改善建議**：雖然 fail-closed 是安全的，但若未來需要以單一伺服器同時服務容器 bridge 與本機 loopback，應同時或改為檢驗連線來源 `self.client_address[0] in _LOOPBACK`。現階段建議在 `deploy/` 或架構說明中載明：正式環境務必分別綁定 `127.0.0.1` 與 docker bridge 介面，勿直接綁 `0.0.0.0`。
 
 ### 【建議 S3】`remote-deploy.sh` 執行 installer 前缺少檔案與執行權限預檢
-- **位置**：[`deploy/remote-deploy.sh:24-25`](file:///Users/fatesaikou/testAI/LLMGateway/deploy/remote-deploy.sh#L24-L25)
+- **位置**：[`deploy/remote-deploy.sh:24-25`](file:///Users/<user>/testAI/LLMGateway/deploy/remote-deploy.sh#L24-L25)
 - **問題**：`exec "$installer" --tag "$tag" </dev/null` 在執行前未檢查 `$installer` 是否存在且具備執行權限（`test -x`）。若目前 repo 尚未建立 `deploy/install.sh`，觸發 `upgrade` 時會由 shell 印出底層 `exec: ... not found` 並返回 exit 127。
 - **改善建議**：在 `exec` 之前加上檢查：
   ```sh
@@ -290,21 +290,21 @@ esac
   確保錯誤訊息風格與前段保持一致（exit 2 且訊息格式統一）。
 
 ### 【建議 S4】`deploy-service.yml` 若 JUMP 或 TARGET 為空可能引發 sed 語法錯誤
-- **位置**：[`.github/workflows/deploy-service.yml:60-67`](file:///Users/fatesaikou/testAI/LLMGateway/.github/workflows/deploy-service.yml#L60-L67)
+- **位置**：[`.github/workflows/deploy-service.yml:60-67`](file:///Users/<user>/testAI/LLMGateway/.github/workflows/deploy-service.yml#L60-L67)
 - **問題**：行 67 使用 `sed -e "s|${jump_host}|[jump]|g; s|${target_host}|[target]|g"` 過濾 stderr。若 secret 未設置導致 `jump_host` 或 `target_host` 為空字串，sed 表達式會退化為 `s||[jump]|g`，引發 sed 報錯 `sed: -e expression #1, char 0: no previous regular expression`。
 - **改善建議**：在步驟開頭（行 57 附近）補上前置檢查，如 `test -n "$JUMP" && test -n "$TARGET"`，或在字串替換前驗證 host 非空。
 
 ### 【建議 S5】`admin_revoke` 重試時回傳 404 之呼叫端處理指引
-- **位置**：[`lgwd/leasing.py:204-205`](file:///Users/fatesaikou/testAI/LLMGateway/lgwd/leasing.py#L204-L205)
+- **位置**：[`lgwd/leasing.py:204-205`](file:///Users/<user>/testAI/LLMGateway/lgwd/leasing.py#L204-L205)
 - **問題**：`DELETE /v1/admin/clients/{name}` 在客戶端已撤銷時拋出 `not_found()`（404）。若 MyLinuxPool `delete-worker` 因網路逾時進行重試，第一次成功撤銷後，第二次呼叫將獲得 404。
 - **改善建議**：此行為完全符合 design 決定 6（「DELETE: 204；不存在回 404」）；建議在與 MyLinuxPool PM（MyLinuxPool#70）交接時明確註明：呼叫端遇到 404 應視為已撤銷完成（幂等成功），避免誤判為異常而引發告警。
 
 ### 【建議 S6】Mac 客戶端命名防呆防護
-- **位置**：[`lgwd/leasing.py:50, 184, 201`](file:///Users/fatesaikou/testAI/LLMGateway/lgwd/leasing.py#L50-L201), [`lgw/admin.py:68`](file:///Users/fatesaikou/testAI/LLMGateway/lgw/admin.py#L68)
+- **位置**：[`lgwd/leasing.py:50, 184, 201`](file:///Users/<user>/testAI/LLMGateway/lgwd/leasing.py#L50-L201), [`lgw/admin.py:68`](file:///Users/<user>/testAI/LLMGateway/lgw/admin.py#L68)
 - **問題**：`admin_issue` 與 `admin_revoke` 依賴 `worker-[A-Za-z0-9._-]{1,57}` 限制 issuer 的操作範圍。若管理員在執行 `lgw admin client add` 為 Mac 或手機發證時，不慎命名為 `worker-mac`，該憑證將落入 issuer 可發撤之範圍。
 - **改善建議**：在 `lgw admin client add` 或相關操作文件中標明：Mac / 手機憑證嚴禁使用 `worker-` 前綴；或於 `lgw admin client add` 加入防呆提醒。
 
 ### 【建議 S7】`deploy-service.yml` 之 stdout 輸出防護建議
-- **位置**：[`.github/workflows/deploy-service.yml:62-67`](file:///Users/fatesaikou/testAI/LLMGateway/.github/workflows/deploy-service.yml#L62-L67)
+- **位置**：[`.github/workflows/deploy-service.yml:62-67`](file:///Users/<user>/testAI/LLMGateway/.github/workflows/deploy-service.yml#L62-L67)
 - **問題**：行 67 僅對 stderr（`2>`）透過 sed 進行主機名稱遮罩，stdout 則直接串流至 GHA log。雖然目前 `remote-deploy.sh` 正常情況下不印出主機位址，但若後續 `install.sh` 輸出包含本機或遠端之內部 IP/位址，可能繞過 stderr 遮蔽而進入公開 log。
 - **改善建議**：在撰寫後續之 `deploy/install.sh` 時，應遵守相同的 log 規範，stdout 僅輸出進度提示，不輸出主機名稱與 IP 位址。

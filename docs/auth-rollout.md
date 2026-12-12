@@ -21,27 +21,27 @@ repo 內的呼叫方由測試守著（`tests/test_caller_inventory.py`，契約 
 | 項目 | 狀態 | 依據 |
 | --- | --- | --- |
 | ① repo 內呼叫方清冊（D6c） | 已完成（已合，PR #299） | `tests/test_caller_inventory.py`（C-961），PR #299（`fe5f60f`，11-24 merged） |
-| ② 跨 repo 簽回 | 未 | MLP 11-24 回覆：sidecar 還沒改好；capability 探針 #1741 已 11-24 合併，但還沒簽回（§2） |
+| ② 跨 repo 簽回 | 未 | 主機池 11-24 回覆：sidecar 還沒改好；capability 探針 #1741 已 11-24 合併，但還沒簽回（§2） |
 | ③ 正式主機 warn 觀察期 | 未 | 還沒開 warn；V-0 已於 2026-11-26 通過（附缺口 #331、#332，§5），warn 觀察期要再由本人決定（§3、§6） |
 | 結論 | 未 | ② 與 ③ 都還沒成立，現在不切 `enforce` |
 
 ## 2. 跨 repo 呼叫方清單與簽回
 
-MLP 11-24 回覆的重點：**MLP 只有兩個呼叫方**——sidecar（X1，簽章對象）與 capability
-探針（X2）；除此之外沒有固定的呼叫方。這一節的每一列都等 MLP 或本人簽回，簽回之前
+主機池 11-24 回覆的重點：**主機池 只有兩個呼叫方**——sidecar（X1，簽章對象）與 capability
+探針（X2）；除此之外沒有固定的呼叫方。這一節的每一列都等 主機池 或本人簽回，簽回之前
 狀態就是「未」。
 
 | # | 呼叫方 | 打什麼 | enforce 下的處置 | 誰改 | 誰簽回 | 日期 | 依據 |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| X1 | MLP sidecar（自己用 urllib 送 HTTP） | list、resolve、cooldown | 簽章（sidecar signer） | MLP | 未 | 未 | MLP 11-24 回覆：這是簽章對象，MyLinuxPool#1740 還沒完成 |
-| X2 | MLP capability 健康檢查 | 先 `healthz`，拿到 404 才退回 list | 改成只打 healthz | MLP | 未 | 未 | MyLinuxPool#1741 已 MERGED（11-24 05:31Z）；仍未由 MLP 簽回，故誰簽回與日期維持「未」；新服務一定有 healthz，不會退回 |
-| X3 | 本人的 Mac（curl 或 Python client，經 SSH 轉發） | 全部 | 用 Mac 的私鑰簽（P-D4） | 本人 | 未 | 未 | 本人還沒實測（MLP 11-24 回覆轉述）：ssh-agent 與「金鑰帶密語時不會卡住」都還沒測（P-D4） |
-| X4 | worker 內的 PM 與 agent 程序，經本機埠或 sidecar | 全部 | 由 X1 的 sidecar 路徑涵蓋 | MLP 盤點 | 未 | 未 | MLP 11-24 回覆：除 sidecar 外沒有固定呼叫方；是否有人用腳本直接打 4710，只能靠 warn 觀察期的 `reason=missing` 發現（§3 ③） |
-| X5 | 手機轉發、臨時 curl、Actions | 視情況 | 臨時查詢改用 `lgw` 或 `llmgwctl usage` | 本人與 MLP | 未 | 未 | MLP 11-24 回覆：手機在設計上到不了 4710、Actions 不呼叫；臨時 curl 改用會簽章的 `lgw` 或本機管理 principal 的 `llmgwctl usage` |
+| X1 | 主機池 sidecar（自己用 urllib 送 HTTP） | list、resolve、cooldown | 簽章（sidecar signer） | 主機池 | 未 | 未 | 主機池 11-24 回覆：這是簽章對象，MyLinuxPool#1740 還沒完成 |
+| X2 | 主機池 capability 健康檢查 | 先 `healthz`，拿到 404 才退回 list | 改成只打 healthz | 主機池 | 未 | 未 | MyLinuxPool#1741 已 MERGED（11-24 05:31Z）；仍未由 主機池 簽回，故誰簽回與日期維持「未」；新服務一定有 healthz，不會退回 |
+| X3 | 本人的 Mac（curl 或 Python client，經 SSH 轉發） | 全部 | 用 Mac 的私鑰簽（P-D4） | 本人 | 未 | 未 | 本人還沒實測（主機池 11-24 回覆轉述）：ssh-agent 與「金鑰帶密語時不會卡住」都還沒測（P-D4） |
+| X4 | worker 內的 PM 與 agent 程序，經本機埠或 sidecar | 全部 | 由 X1 的 sidecar 路徑涵蓋 | 主機池 盤點 | 未 | 未 | 主機池 11-24 回覆：除 sidecar 外沒有固定呼叫方；是否有人用腳本直接打 4710，只能靠 warn 觀察期的 `reason=missing` 發現（§3 ③） |
+| X5 | 手機轉發、臨時 curl、Actions | 視情況 | 臨時查詢改用 `lgw` 或 `llmgwctl usage` | 本人與 主機池 | 未 | 未 | 主機池 11-24 回覆：手機在設計上到不了 4710、Actions 不呼叫；臨時 curl 改用會簽章的 `lgw` 或本機管理 principal 的 `llmgwctl usage` |
 
-補充（MLP 11-24 回覆）：
+補充（主機池 11-24 回覆）：
 
-- **名冊的來源**：名冊由 LGW 的外圍腳本讀 MLP 的公鑰清單產生（LLMGateway#292，本人決定），
+- **名冊的來源**：名冊由 LGW 的外圍腳本讀 主機池 的公鑰清單產生（LLMGateway#292，本人決定），
   由 PMO 核可後 install。Gateway 只負責安裝與確認名冊，這條路徑不在 X1～X5 的清單裡。
 - **殘餘風險**：隧道用的金鑰是容器內同 uid 的私鑰檔，簽章只證明「這是這台 worker」，
   擋不住同一個 uid 的其他程序。這是已知的殘餘風險，不是簽回項目；切 `enforce` 不會
@@ -54,7 +54,7 @@ MLP 11-24 回覆的重點：**MLP 只有兩個呼叫方**——sidecar（X1，�
 | 層 | 怎麼證明 | 什麼時候 | 誰簽回 | 日期 | 依據 |
 | --- | --- | --- | --- | --- | --- |
 | ① repo 內 | 靜態掃描 `lgw`、`lgwctl`、`ops-scripts`、`deploy`、`docs`，每一處打 lgwd 的地方都必須在清冊裡並分類（簽章／healthz／只限 off 的本機／舊版）；新增一處沒分類的就紅 | D6c | 不適用（repo 內測試） | 2026-11-24 | `tests/test_caller_inventory.py` 的 `INVENTORY`（C-961），已完成（已合，PR #299）；變異 8 會轉紅 |
-| ② 跨 repo | MLP 書面回答「所有呼叫方、版本 pin、誰改」，並簽回 X1～X5 都改好；本人確認 X3、X5 | V-0 之前（跨 repo 前置） | MLP 與本人 | 未 | 未；MLP 11-24 回覆：sidecar 還沒改好，capability 探針 #1741 已合併，但還不是簽回（§2） |
+| ② 跨 repo | 主機池 書面回答「所有呼叫方、版本 pin、誰改」，並簽回 X1～X5 都改好；本人確認 X3、X5 | V-0 之前（跨 repo 前置） | 主機池 與本人 | 未 | 未；主機池 11-24 回覆：sidecar 還沒改好，capability 探針 #1741 已合併，但還不是簽回（§2） |
 | ③ 執行期 | 正式主機開 `warn` 觀察：所有已知 principal 都是 `outcome=pass`，而且至少一個完整工作日沒有 `reason=missing` 的 deny。lgwd 不記來源，看到「有人沒簽」就回到 ② 找人 | V-0 之後、`enforce` 之前 | 本人（看觀察期結果決定） | 未 | 未；還沒開 warn；觀察期定義見 §6 |
 
 ① 的邊界：靜態掃描抓不到把路由字樣拆開拼接（例如字串相加）或動態產生的路徑；這種情況由 ③ 的 `warn` 觀察期（`reason=missing`）兜底。
@@ -70,8 +70,8 @@ MLP 11-24 回覆的重點：**MLP 只有兩個呼叫方**——sidecar（X1，�
 | 1 | D6a、D6b、D6c 都已合，驗收報告每一格都有測試名稱，全套綠，skip 的原因只是共載或 Mac 專用 | 已合（D6a／b／c 三張）；驗收報告與全套綠：未驗 | D6a：PR #293（`c73ed97`，11-24 merged）；D6b：PR #301（`b9c7c46`，11-24 merged）；D6c：PR #299（`fe5f60f`，11-24 merged）。以上是 `gh pr view` 與 `git log` 查到的合併事實；驗收報告每一格與全套綠未在本單重新查證 |
 | 2 | d 單-1 已合；d 單-2 已合，或本人書面接受不做 | 已完成 | d 單-1：PR #290（`7e90320`，`docs/mac-fallback.md` 的判斷指令改打 `/healthz`）；d 單-2：PR #291（`d966aae`，#288 的降級滿 1 小時告警 `auth-degraded`）。兩個 commit 都在 git log 上，本單重新查證 |
 | 3 | D5d 段二已合：C-612 在低負載下重跑，報告附原始取樣；資源三鍵已定值 | 已合（段二）；C-612 複測：未驗 | 段二：PR #307（`26fd98f`，11-25 merged），資源三鍵 `TasksMax=512`、`MemoryMax=1536M`、`LimitNOFILE=4096` 已定值（`deploy/units/llmgateway.service`）。C-612 低負載複測：依工單說法 11-24 完成，`docs/deploy.md` 8.17.1 引用 `PM-C612-samples.csv`（5860 個樣本）；本單在本機找不到該檔，完成日期與取樣內容未驗 |
-| 4 | P-D4 結果已記錄：Mac 與 worker 的 `ssh -V`、`-Y sign` 的 180 bytes、ssh-agent、有密語時不卡住 | 未 | MLP 11-24 回覆：Mac 的 ssh-agent 與帶密語不卡住都還沒測 |
-| 5 | 跨 repo：MLP 的 sidecar signer 與 capability 探針已合到 MLP，聯合向量已通過，問題 4 的清單已簽回 | 未 | MyLinuxPool#1740（X1 sidecar 簽章）仍 OPEN；#1741（X2 capability 探針）已 MERGED，但 X1 未合，條件仍不成立（§2）；問題 4 的清單只回到「兩個呼叫方」 |
+| 4 | P-D4 結果已記錄：Mac 與 worker 的 `ssh -V`、`-Y sign` 的 180 bytes、ssh-agent、有密語時不卡住 | 未 | 主機池 11-24 回覆：Mac 的 ssh-agent 與帶密語不卡住都還沒測 |
+| 5 | 跨 repo：主機池 的 sidecar signer 與 capability 探針已合到 主機池，聯合向量已通過，問題 4 的清單已簽回 | 未 | MyLinuxPool#1740（X1 sidecar 簽章）仍 OPEN；#1741（X2 capability 探針）已 MERGED，但 X1 未合，條件仍不成立（§2）；問題 4 的清單只回到「兩個呼叫方」 |
 | 6 | `docs/deploy.md` 8.18 的 V-0 清單（V-0.1～V-0.7，含 V-0.6b）作為 V-0 的執行計畫 | 未 | V-0 已於 2026-11-26 依 8.18 清單執行（§5）；V-0 不停正式服務。V-0.5 斷言 2 有偏差（改量 `systemctl stop` 耗時），`docs/deploy.md` 8.18 尚未同步；要 PM 確認這個偏差與 8.18 的文字之後，這一列才算成立（原與 `REPORT-D6-arch.md` §3.2 一致的說法已不成立） |
 
 ## 5. V-0 前置（真機檢查，要本人單次授權）
@@ -94,7 +94,7 @@ V-0 是「可不可以在正式主機上做上線前的實機檢查」，不是�
 | V-0.6 | C-612 在正式主機重跑：用 `systemd-run --scope` 量 C-612 的 scope 組（A，含客戶端的上界），另量 llmgateway.service 的 cgroup 基線（B，服務 cgroup 基線），判準用 A＋B 的和、不放寬（步驟見 `docs/deploy.md` 8.18） | A＋B 判準 PASS；B 組未量到 claude 子行程（#331，not planned）（2026-11-26） | A（scope，含客戶端上界）`pids.peak` 94、`memory.peak` 81641472（取樣最大值 fd 74（非上界）、mem.current 79896576、pids 87；以上取樣值皆非上界）；B（正式 `lgw-v0.8.0` cgroup，自啟動累計 peak）前後皆 pids 16、memory 105402368（取樣最大值 mem 61849600、pids 12，非上界）；和：pids 110≤256、memory ≈187 MB≤768M、fd 74≤2048。**對判定的影響（2026-11-28 補審）**：pids 與 memory 的和用的是 kernel 的 `pids.peak`／`memory.peak`，不是取樣值，不受「非上界」影響；只有 fd 74 是取樣最大值，依 `docs/deploy.md` 8.18 的安全係數 2 換算為 148，仍 ≤ 2048，**判定結論不變（PASS）**。B 組未量到 claude 子行程——正式機沒有部署 Claude Code 用量抓取，該子行程不會起；以設計估算（claude 約 300 MB，合計約 490 MB ≤ 768M，推論）為準，不補量（#331 not planned） |
 | V-0.6b | 認證庫 IO 前提（#313）：C-612 的 10 分鐘版，TMPDIR 與認證庫同一檔案系統，記錄磁碟種類與 `/proc/pressure/io`，503 數為上界 | 通過（2026-11-26） | `Ran 1 test in 603.788s OK`；`elapsed=602.47 rate=104.19/s statuses={200: 62769} errors=[] wait_count=62789 p50=0.2127 p99=0.5873 max=0.7972`；`load_start=(0.264, 1.169, 0.800) load_end=(7.234, 6.708, 4.074) cores=4`；IO `full avg10` 最大 9.84；fs ext4、ROTA=0；TMPDIR 與認證庫同檔案系統 |
 | V-0.7 | `ProtectSystem=strict` 下的檔案存取：讀得到名冊、寫得了 `/var/lib/llmgateway/` | 寫入 PASS；名冊讀取＝開 warn 固定步驟（2）（#332 結案）（2026-11-26） | `ProtectSystem=strict`：寫入 OK、刪除 OK；`/etc/llmgateway/.should-fail: Read-only file system`；名冊 `/etc/llmgateway/auth-registry.json` 不存在，讀取項於 2026-11-26 未驗。#332 結案、不另立追蹤，改由「開 warn 的固定步驟」（§5 末）第 2 步在 sandbox 內驗 |
-| P-D4 | Mac 與 worker 的 `ssh -V`、`-Y sign` 的 180 bytes、ssh-agent、有密語時不卡住 | 未 | 未做；本人或 PMO；與 V-0 其他項無依賴；MLP 11-24 回覆說 ssh-agent 與帶密語還沒測 |
+| P-D4 | Mac 與 worker 的 `ssh -V`、`-Y sign` 的 180 bytes、ssh-agent、有密語時不卡住 | 未 | 未做；本人或 PMO；與 V-0 其他項無依賴；主機池 11-24 回覆說 ssh-agent 與帶密語還沒測 |
 
 V-0 已通過（附缺口 #331、#332，見上）。開 warn 前仍需 P-D4、X1、X2（§2、§4）與本人再次授權；
 之後才進觀察期。觀察期與切 `enforce` 都要再問本人（§6）。
@@ -105,7 +105,7 @@ V-0 已通過（附缺口 #331、#332，見上）。開 warn 前仍需 P-D4、X1
 1. **首次名冊（seed）與 init（離線，未開 warn）**：
    - (a) 建本機管理私鑰（`docs/deploy.md` 8.3，不覆蓋既有的）。手寫 seed 名冊：`generation 1`，只含 `local-admin` principal 與它的 `llmgwctl-local-admin` 公鑰（格式照 8.4）；候選檔放 root 家目錄（例如 `/root/auth-registry.json`），`root:llmgw` 0640，不得 group／world 可寫；`sudo llmgwctl auth-registry check <檔>` 離線驗過。
    - (b) 停服務、`sudo llmgwctl auth-store init --confirm`（8.2 步驟 1～2）。
-   - 名冊由 `lgw-registry-sync` 產生的 MLP 名冊（generation 2 起）不在這一步，見第 4 步。
+   - 名冊由 `lgw-registry-sync` 產生的 主機池 名冊（generation 2 起）不在這一步，見第 4 步。
 2. **開 warn 前的條件**：P-D4、X1／X2 與呼叫方清單簽回確認（§2、§4）；再取得本人再次單次授權。這一步沒完成前，不設 warn、不 install seed。
 3. **設 warn、install seed、sandbox 驗讀**：
    - 把 `LGWD_AUTH_MODE=warn` 寫進 `/etc/llmgateway/llmgateway.env`，restart。**seed 還沒 install 時，日誌第一行預期有 `auth event=degraded area=registry kind=registry store=-`**（沒有名冊檔的預期狀態，服務仍 serving）。這不是失敗，也**不是**「無 degraded」的判準。
@@ -117,16 +117,16 @@ V-0 已通過（附缺口 #331、#332，見上）。開 warn 前仍需 P-D4、X1
    ```
 
    `[ -r … ]` 失敗（exit 非 0）就停，不進第 4 步；成功時 `stat -c %s` 印出名冊大小（位元組）。
-4. **加入 MLP 名冊（8.20）**：
-   - 取清單（MLP#1739 的公鑰交付；確切方法由 MLP 提供，見 MLP `docs/RUNBOOK.md` §29「公鑰交付」）：在**有 MLP repo Variables: read 權限的環境**（Mac 或 provider，不在 worker 上）執行：
+4. **加入 主機池 名冊（8.20）**：
+   - 取清單（主機池#1739 的公鑰交付；確切方法由 主機池 提供，見 主機池 `docs/RUNBOOK.md` §29「公鑰交付」）：在**有 主機池 repo Variables: read 權限的環境**（Mac 或 provider，不在 worker 上）執行：
 
    ```
-   gh api 'repos/FATESAIKOU/MyLinuxPool/actions/variables?per_page=100' --paginate | <MLP 工作副本>/scripts/list-tunnel-keys.sh --json
+   gh api 'repos/<主機池組織>/<主機池儲存庫>/actions/variables?per_page=100' --paginate | <主機池 工作副本>/scripts/list-tunnel-keys.sh --json
    ```
 
    - 輸出是 JSON 陣列，每筆 `{"version":1,"name":…,"public_key":"ssh-ed25519 …","fingerprint":"SHA256:…","source":"worker|node","status":"ok|duplicate|invalid"}`；只含公鑰與 fingerprint（非機密）。結束碼 0＝列出（duplicate 只是警告）、1＝至少一筆 invalid、2＝用法錯。
    - **worker 的低權 token 是 403（設計）**，所以不能在 worker 上取清單；取到的檔再交到正式主機給 `plan --list`。
-   - `SIDECAR_SIGNERS`（MLP#1529 的 sidecar 認證名冊）是另一條，**不混進**這份清單。
+   - `SIDECAR_SIGNERS`（主機池#1529 的 sidecar 認證名冊）是另一條，**不混進**這份清單。
    - `sudo ops-scripts/lgw-registry-sync plan --list <清單檔> --out <新的候選檔> --allow-new <N>`。新 name 預設上限 2；依 #337 的規劃首次約 9 台，超過上限要本人人工確認後，才以 `--allow-new <本人確認的台數>` 放行。
    - 每一筆 add 與 replace 都做 fingerprint 帶外比對（worker 的 PM 或 sidecar 回報 `ssh-keygen -lf` 的輸出，與摘要逐字相同），再請 PMO 核可。
    - 核可後：`sudo llmgwctl auth-registry check --against-trust <候選檔>`，再 `sudo llmgwctl auth-registry install <候選檔>`，回 0 才算完成。
@@ -145,7 +145,7 @@ V-0 已通過（附缺口 #331、#332，見上）。開 warn 前仍需 P-D4、X1
 - **切 `enforce` 之前要再問本人一次**：開 `warn` 不等於同意 `enforce`；觀察期結束後
   由 PMO 把結果送本人，本人同意才切。這是本人決定。
 - **觀察期看到未簽呼叫怎麼辦**：lgwd 不記來源，只能確定「有人沒簽」。回到 §3 ②，
-  請 MLP 或本人盤點是誰（X4 就是這種情況），不要直接切 `enforce`。
+  請 主機池 或本人盤點是誰（X4 就是這種情況），不要直接切 `enforce`。
 - **降級要有人看到**：切過 `enforce` 又降回 `warn`／`off`，等於暫時恢復成不驗證；
   `check` 的 `auth-degraded`（#288）會在滿 1 小時時報 fail。
 - **回退等於恢復免認證**：要記錄風險，並在修好後切回；不能停在 `warn` 當成常態。
@@ -170,7 +170,7 @@ V-0 已通過（附缺口 #331、#332，見上）。開 warn 前仍需 P-D4、X1
 > 開 warn 之前，還要完成這幾件事，並再次單次授權：
 >
 > 1. 名冊安裝並在 sandbox 內驗讀取（§5 固定步驟 1–2）。
-> 2. MLP 的 sidecar 簽章（X1，#1740）改好，capability 探針（X2，#1741）已合併；雙方書面簽回呼叫方清單（§2）。
+> 2. 主機池 的 sidecar 簽章（X1，#1740）改好，capability 探針（X2，#1741）已合併；雙方書面簽回呼叫方清單（§2）。
 > 3. 您的 Mac 能正常產生簽章（包含用 ssh-agent，以及金鑰有密語時不會卡住）（P-D4）。
 > 4. 您再次單次授權開 warn。
 >

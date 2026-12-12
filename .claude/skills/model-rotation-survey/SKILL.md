@@ -17,7 +17,7 @@ disable-model-invocation: true
 - 不碰任何 key、token；不讀憑證檔。
 - 不拿 Claude 訂閱 token 去打 API（訂閱 token 只給原版 Claude Code 用）。
 - 這是 public repo：表與 PR 都不寫私人資訊（帳號、方案、額度數字、餘額、主機名、IP）。
-- 不抄 MyPMO 手冊（private）的內容。
+- 不抄上層計畫手冊（private）的內容。
 - 找不到的資料不要猜；標「查不到」。
 - frontmatter 沒有 `allowed-tools`：它只是免詢問、不是白名單，不能當邊界；邊界靠上面這幾條與 PMO 在互動中把關。
 

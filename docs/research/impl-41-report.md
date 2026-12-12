@@ -178,7 +178,7 @@ DeepSeek V4.1 Flash
 指令與結果：
 
 ```
-cd /Users/fatesaikou/testAI/LLMGateway-worktrees/impl-41
+cd /Users/<user>/testAI/LLMGateway-worktrees/impl-41
 python3 -m unittest discover -s tests
 Ran 646 tests
 OK (skipped=1)
@@ -217,7 +217,7 @@ DeepSeek V4.1 Flash
 全測試（修正後，最後跑一次）：
 
 ```
-cd /Users/fatesaikou/testAI/LLMGateway-worktrees/impl-41
+cd /Users/<user>/testAI/LLMGateway-worktrees/impl-41
 python3 -m unittest discover -s tests
 Ran 646 tests
 OK (skipped=1)

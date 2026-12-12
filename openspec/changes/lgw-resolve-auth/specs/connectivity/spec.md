@@ -26,14 +26,14 @@
 - **THEN** 驗證本機 API 埠回 HTTP 200 即通過，不觸發遠端探針
 
 ### Requirement: 客戶端自備通道
-sidecar SHALL 自己把會合點 API 埠的 HTTP 轉發放到本機 loopback 的某個 port，再用 `lgw.client` 或符合相同協定的 sidecar HTTP 客戶端（base URL 由呼叫方給）打 list／usage／resolve／roles／登錄冷卻。本機 port 預設為 4710，建通道的一方可經設定改（worker 由 MyLinuxPool 的 capability script 建通道到這個 port；Mac 用 mlp 或 ssh -J 自己轉發；手機自行用 ssh -J 等方式轉發，LLMGateway 不提供程式）。無會合點時，客戶端亦可在本地直連服務。enforce 時業務呼叫方 MUST 具備已登記身分並簽章。LLMGateway SHALL NOT 提供連線程式。轉發斷掉或本地服務不可達時客戶端 MUST 回報「無法確認」（`unreachable`），不讓呼叫方當掉。
+sidecar SHALL 自己把會合點 API 埠的 HTTP 轉發放到本機 loopback 的某個 port，再用 `lgw.client` 或符合相同協定的 sidecar HTTP 客戶端（base URL 由呼叫方給）打 list／usage／resolve／roles／登錄冷卻。本機 port 預設為 4710，建通道的一方可經設定改（worker 由 主機池 的 capability script 建通道到這個 port；Mac 用 mlp 或 ssh -J 自己轉發；手機自行用 ssh -J 等方式轉發，LLMGateway 不提供程式）。無會合點時，客戶端亦可在本地直連服務。enforce 時業務呼叫方 MUST 具備已登記身分並簽章。LLMGateway SHALL NOT 提供連線程式。轉發斷掉或本地服務不可達時客戶端 MUST 回報「無法確認」（`unreachable`），不讓呼叫方當掉。
 
 #### Scenario: 直接打本機
 - **WHEN** 本機已有到會合點 API 埠的轉發，或本地已直接啟動服務
 - **THEN** 客戶端直接對本機 port 做 list／usage／resolve／roles／登錄冷卻，不經任何連線程式
 
 #### Scenario: worker 本機 port 預設值
-- **WHEN** 通道由 MyLinuxPool 的 capability script 建立且沒有另行設定
+- **WHEN** 通道由 主機池 的 capability script 建立且沒有另行設定
 - **THEN** 本機 port 為 4710，sidecar 照此打 base URL
 
 #### Scenario: 通道斷了

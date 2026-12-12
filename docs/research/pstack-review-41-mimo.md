@@ -43,6 +43,6 @@ MiMo（opencode/mimo-v2.6-flash-free）
 - service 層 `subscription=""`→404、`model=""`→可能 403 的空值不一致已折進發現 2；HTTP 生產路徑符合 spec「空值視為沒給」。
 - `CredentialProvider.describe()` 是 origin/main 上就存在的死碼，本 change 未新增呼叫也未移除，不在審查範圍。
 - test_main:436 `test_出廠provider表組裝成功` 只呼叫 `validate_endpoints()` 不組裝 Gateway，但其自身註解已誠實標明「這裡只作正面的最小確認」，且正面路徑被其餘 28 個建 Gateway 的測試間接覆蓋，不列。
-- impl-41-report.md 含 `/Users/fatesaikou/...` 本機路徑：docs/research 下既有檔（review-33-r2.md、admin-api-review.md 等）同樣寫法，是既有慣例；無金鑰、無 MyBrain 私人內容。
+- impl-41-report.md 含 `/Users/<user>/...` 本機路徑：docs/research 下既有檔（review-33-r2.md、admin-api-review.md 等）同樣寫法，是既有慣例；無金鑰、無 MyBrain 私人內容。
 - 並行性：Store 單連線＋RLock、txn 為 BEGIN IMMEDIATE，resolve 的稽核與冷卻讀取同 txn 原子；KeyStore 每把只讀一次（get 內含 mtime reload）；min 的 tie-break（priority, name）確定性。皆已驗。
 - spec 的 `no_model`（400）先於 `no_candidate`（409）、`model_not_allowed`（403）先於 exclude 等 precedence 與 design 決定 3 的軸一致，逐條與 test_registry 的 ResolveTest 對照過。
