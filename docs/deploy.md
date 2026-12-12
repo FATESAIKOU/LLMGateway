@@ -1877,6 +1877,8 @@ sudo llmgwctl install --tag <tag>
 
 既有 checker UID 的完整 api／probe commit 可選帶 `probed_at`（UTC RFC 3339、`Z` 結尾），記錄探測開始時刻；允許提交時刻前 3600 秒至後 60 秒，超界及 manual／disabled／not_checked 帶此欄位均回 `invalid_request`。快照及統計的 `checked_at` 採此時間；不晚於既有快照時回 `stale_seq`（現有快照超前超過 60 秒除外）。若該管**整管**冷卻 audit（`model` 為 NULL）的 cooldown／cooldown_replace 時間不早於探測開始，保留冷卻並寫入 rate_limit；同秒保守計入；model 層冷卻事件不計（#436）。成功提交只清**整管**冷卻（`cooldowns`），`model_cooldowns` 不清、讓它自然到期（#436）。不帶此欄位的舊 checker 沿用提交時刻與 start_seq 判斷，清除範圍同樣只限整管。Zen 的 api／probe 提交使用相同規則與原有 UID 授權；manual 仍限 root。
 
+**探測確定額度滿也登記整管冷卻（#473）**：整管提交是 `available=false`、`reason=rate_limit` 且帶 `cooldown_until`（未來時刻）時，daemon 在同一交易內把該管寫進整管冷卻（`cooldowns`），audit 記一筆 `cooldown`（principal `llmgw-checker`、model NULL），語意與 `register_cooldown` 相同：取較晚的 until、不縮短既有冷卻，同一 until 不重複寫 audit。之後 role open（`resolve` 帶 `role=`）略過該管（`subscription_cooling`），改選下一格；agent 路徑的 `resolve` 仍只把冷卻放在回覆的 `meta` 裡當提示，不改選把。`auth`、`network`、`timeout`、`parse`、`upstream_error`、`unknown` 等其他失敗**不登記**，快照照寫。until 早於現在或超過 `until_max_ahead_seconds` 時不登記，快照照寫、提交照成功。成功探測照舊清整管冷卻（#436、#437 只看整管事件；本段登記的 audit 時間是提交時刻，下一輪更晚的成功探測不會被它擋住）。**誤封的持續時間**：探測誤報 rate_limit 時，該管被略過到 until 或下一次成功探測，以較早者為準。通常是下一次成功探測（15～30 分鐘）；探測停擺（checker 停擺、`probe_enabled=false`、探測一直 `auth`／`network` 而跳過提交）時會持續到 until，上限是政策的 `until_max_ahead_seconds`（出廠 8 天）。另：Zen 的探測在 rate_limit 時不帶 `cooldown_until`，所以**不會**被這條登記（Zen 額度是各模型獨立的，整管冷卻也不適合）。
+
 先升級 daemon 再升級 checker：舊 daemon 對新欄位回 `invalid_request`，新 checker 必須跳過而不能去掉欄位重送。回滾不需資料庫遷移，但舊讀取端會恢復 Zen 豁免行為。
 
 ### availability checker（背景檢查）
