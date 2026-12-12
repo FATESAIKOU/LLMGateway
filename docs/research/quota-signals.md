@@ -96,6 +96,7 @@
   - `⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 143h57m55s.`（https://github.com/google-antigravity/antigravity-cli/issues/789 ）
   - `⚠ Individual quota reached. Contact your administrator to enable overages. Resets in 167h54m10s`／`…126h51m11s`（https://github.com/google-antigravity/antigravity-cli/issues/46 ）
   - 底層另有 `RESOURCE_EXHAUSTED`（https://github.com/google-antigravity/antigravity-cli/issues/46 、https://github.com/google-antigravity/antigravity-cli/issues/594 ）
+- `Resets in` 解析緊湊的天、時、分、秒（依 `d`、`h`、`m`、`s` 順序，任一段可省略，例如 `5d0h0m0s` 或 `1h30m`）；不符合時不設定重置時間，由 cooldown 使用預設值。英文單位形式目前不支援。
 - **agy 額度訊息的官方字串定義，截至 2026-10-11 查無**（官方 docs 只有 `/usage` 與 headless 文件，未列 quota 錯誤訊息）。
 
 ### 3.2 `/usage` 的內容

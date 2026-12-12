@@ -114,17 +114,18 @@ def _parse_reset_in(match: re.Match, now: datetime) -> datetime | None:
     return None
 
 
-_RESETS_IN_COMPACT = re.compile(r"^\s*(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?=\.|$)")
+_RESETS_IN_COMPACT = re.compile(r"^\s*(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?(?=\.|$)")
 
 
 def _parse_resets_in(match: re.Match, now: datetime) -> datetime | None:
-    """Resets in 143h57m55s → now＋該長度；只接受完整緊湊 XhYmZs 格式；不符回 None。"""
+    """Resets in 143h57m55s → now＋該長度；接受順序為 d、h、m、s 的緊湊格式；不符回 None。"""
     m = _RESETS_IN_COMPACT.match(match.group(1))
     if not m:
         return None
-    h, mins, s = m.groups()
+    days, h, mins, s = m.groups()
     total = (
-        (int(h) * 3600 if h else 0)
+        (int(days) * 86400 if days else 0)
+        + (int(h) * 3600 if h else 0)
         + (int(mins) * 60 if mins else 0)
         + (int(s) if s else 0)
     )
