@@ -555,11 +555,11 @@ class AuthRolloutDocTests(unittest.TestCase):
         for tag in ("X1", "X2", "X3", "X4", "X5"):
             self.assertIn(tag, first_cells, "跨 repo 表缺少 " + tag + " 一列")
 
-    def test_c962_mlp_reply_is_recorded(self):
-        # MLP 11-24 的回覆就是 X1、X2 兩列與觀察期的依據。
-        self.assertIn("MLP 11-24 回覆", self.doc)
-        self.assertIn("MyLinuxPool#1740", self.doc)
-        self.assertIn("MyLinuxPool#1741", self.doc)
+    def test_c962_host_pool_reply_is_recorded(self):
+        # 主機池 11-24 的回覆就是 X1、X2 兩列與觀察期的依據。
+        self.assertIn("主機池 11-24 回覆", self.doc)
+        self.assertIn("外部工單 #1740", self.doc)
+        self.assertIn("外部工單 #1741", self.doc)
         self.assertIn("healthz", self.doc)
         self.assertIn("4710", self.doc)
 

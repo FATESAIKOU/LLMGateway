@@ -59,7 +59,7 @@ SECTION_HEADINGS = (
     "### 8.17.2 enforce 的磁碟與 IO 前提（#313）",
     "### 8.18 上線前清單",
     "### 8.19 定時檢查（timer）（r）",
-    "### 8.20 從 MLP 清單同步名冊（外圍腳本 `lgw-registry-sync`，#292）",
+    "### 8.20 從主機池清單同步名冊（外圍腳本 `lgw-registry-sync`，#292）",
     "### 8.21 check 失敗時通知 PMO（失敗通知 unit，#296）",
 )
 
@@ -1075,7 +1075,7 @@ class RolloutV0ResultTests(unittest.TestCase):
 
 
 class FirstRegistryOrderTests(unittest.TestCase):
-    """#337：首次名冊順序鎖在文件裡（seed → init → 授權 → warn＋install seed → MLP 名冊）。
+    """#337：首次名冊順序鎖在文件裡（seed → init → 授權 → warn＋install seed → 主機池名冊）。
 
     只鎖文件字樣與步驟先後，不跑真機。改了順序或拿掉關鍵字，這裡要紅。
     """
@@ -1085,7 +1085,7 @@ class FirstRegistryOrderTests(unittest.TestCase):
         self.steps = between(self.rollout, "**開 warn 的固定步驟**", "## 6. ")
         self.doc = read_doc()
         self.s82 = between(self.doc, "### 8.2 首次啟用", "### 8.3 ")
-        self.s820 = between(self.doc, "### 8.20 從 MLP 清單同步名冊", "### 8.21 ")
+        self.s820 = between(self.doc, "### 8.20 從主機池清單同步名冊", "### 8.21 ")
         self.first_use = self.s820[self.s820.index("#### 首次使用"):]
 
     def test_seed_is_generation_1_and_local_admin_only(self):
@@ -1095,9 +1095,9 @@ class FirstRegistryOrderTests(unittest.TestCase):
         self.assertIn("generation 1", self.s82)
         self.assertIn("generation 1", self.first_use)
 
-    def test_order_init_gates_warn_install_then_mlp(self):
+    def test_order_init_gates_warn_install_then_host_pool(self):
         # 順序：init 在前；授權（再次單次授權）在 warn 之前；install seed 在 warn 之後；
-        # MLP 的 --allow-new 在 install seed 之後。
+        # 主機池的 --allow-new 在 install seed 之後。
         pos = self.steps.index
         init = pos("auth-store init --confirm")
         gate = pos("再次單次授權")
@@ -1188,7 +1188,7 @@ class KeyIdVectorTests(unittest.TestCase):
 
     def setUp(self):
         self.doc = read_doc()
-        self.s820 = between(self.doc, "### 8.20 從 MLP 清單同步名冊", "### 8.21 ")
+        self.s820 = between(self.doc, "### 8.20 從主機池清單同步名冊", "### 8.21 ")
 
     def test_program_computes_the_documented_vector(self):
         raw = self.sync._parse_public_key(self.PUBLIC_KEY, self.NAME)
