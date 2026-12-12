@@ -64,6 +64,24 @@ def fetch_whole_sub_cooldown_events(cur, sub, probe_time):
     ).fetchall()
     return events
 
+def register_probe_cooldown(service, cur, subscription, until, now):
+    """#473：探測確定額度滿（rate_limit＋cooldown_until）時，在同一交易內登記整管冷卻。
+
+    語意與 RegistryService.register_cooldown 相同：取較晚的 until，不縮短既有冷卻；until 早於
+    現在或超過 until_max_ahead_seconds 就不登記（呼叫端照寫快照，不讓整筆提交失敗）；只在真的
+    延長時寫 audit，同一個 until 每輪重複提交不重複寫。audit 時間是提交時刻（now）。
+    """
+    moment = from_rfc3339(until)
+    if moment < now or moment > now + dt.timedelta(seconds=service._policy.until_max_ahead_seconds):
+        return
+    prev = service._store.cooldown_get(cur, subscription)
+    prev_until = from_rfc3339(prev['until']) if prev is not None else None
+    if prev_until is not None and prev_until >= moment:
+        return
+    service._store.cooldown_set(cur, subscription, to_rfc3339(moment))
+    cur.execute("INSERT INTO audit (ts,subscription,action,model,until,principal,cooldown_mode,prev_until,os_user) VALUES (?,?,'cooldown',NULL,?,'llmgw-checker','extend',?,'llmgw-checker')",
+                (to_rfc3339(now), subscription, to_rfc3339(moment), prev['until'] if prev_until is not None and prev_until > now else None))
+
 class RequestError(Exception):
     pass
 
@@ -196,6 +214,9 @@ class Writer:
                     cur.execute('INSERT INTO availability_probe_stats (subscription,checked_at,outcome,attempt_count,input_tokens,output_tokens,cost_usd) VALUES (?,?,?,?,?,?,?)', (sub,stamp,stats['outcome'],stats['attempt_count'],stats['input_tokens'],stats['output_tokens'],stats['cost_usd']))
             until = m.get('cooldown_until') if source != 'manual' and not special and not available else None
             cur.execute('INSERT INTO availability_snapshots VALUES (?,?,?,?,?,?) ON CONFLICT(subscription) DO UPDATE SET available=excluded.available,checked_at=excluded.checked_at,source=excluded.source,reason=excluded.reason,cooldown_until=excluded.cooldown_until', (sub,int(available),stamp,source,reason,until))
+            # #473：只有探測確定額度滿（rate_limit＋until）才登記整管冷卻，讓 resolve／role open 略過；auth、network 等不登記。
+            if source != 'manual' and not special and not available and reason == 'rate_limit' and until is not None:
+                register_probe_cooldown(self.service, cur, sub, until, now)
         # 回傳實際寫入的值（#435），讓 checker 記 log 時能分辨寫入結果；舊 checker 忽略多出的鍵。
         return {'ok': True, 'checked_at': stamp, 'cooldown_cleared': cleared, 'available': available, 'reason': reason}
 
