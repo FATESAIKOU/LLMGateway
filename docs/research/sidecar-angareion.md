@@ -85,7 +85,7 @@ sidecar 要「用」的動作，agora 這邊已經有實作與設計：
 - `from`／`to` 的表示法：「身分＋名字」；群組定址延到期 2。出處：同上、[#33](https://github.com/FATESAIKOU/MyAiStorage/issues/33)。
 - **#30 明列兩個必須設計的題目**：「身分怎麼表示；token 的範圍（只能讀寫信道 repo 的 issue）」。到調查日為止，公開資料沒有後續設計。出處：[#30](https://github.com/FATESAIKOU/MyAiStorage/issues/30)。
 - 周邊可以對照的既有身分概念（推論，僅供設計時參考）：
-  - MyAiStorage 的 header 規範裡，actor 寫法沿用 OKF 慣例（例如 `opencode/<模型>`、`claude-code/<模型>`、`human:fatesaikou`），見 [design.md 3.1](https://github.com/FATESAIKOU/MyAiStorage/blob/main/docs/design.md#L41)。
+  - MyAiStorage 的 header 規範裡，actor 寫法沿用 OKF 慣例（例如 `opencode/<模型>`、`claude-code/<模型>`、`human:<user>`），見 [design.md 3.1](https://github.com/FATESAIKOU/MyAiStorage/blob/main/docs/design.md#L41)。
   - agora 的 id 是 `<entity>:<不變 id>`（Agora 用 ULID），且四個實體（MyBrain／Agora／Foundry／Atelier）之間靠 header 互相指，不共用程式或儲存，見 [design.md 3](https://github.com/FATESAIKOU/MyAiStorage/blob/main/docs/design.md#L37)、[design.md 3.2](https://github.com/FATESAIKOU/MyAiStorage/blob/main/docs/design.md#L58)。Angareion 的「角色」是否要沿用這套 actor 語法，尚未定案。
   - 期 1 的 AI team 職務與 harness（Atelier）也在設計中：每個團隊一份 harness（know／do／judge／dont＋能力需求），由 sidecar 啟動 team 時載入，見 [MyAiStorage#32](https://github.com/FATESAIKOU/MyAiStorage/issues/32)、[MyAiStorage#17](https://github.com/FATESAIKOU/MyAiStorage/issues/17)。角色的粒度（repo × 職務 裡的「職務」怎麼對到 Atelier 的職務）公開資料未定。
 
