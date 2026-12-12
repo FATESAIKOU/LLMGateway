@@ -24,11 +24,11 @@ process 內節流 key 為 `(subscription, scope, model if scope == model else No
 
 在 `lgw/signals.py` 的 `Classification` 新增具預設值的 `scope`，由 `classify` 填入；保留既有建構方式與呼叫相容。`Signal` 是另一個型別，本 change 不修改 `Signal`，也不給 `Client.cooldown` 加 signal 參數（cooldown 登記 v1 不傳 signal）。#390 v1 與 #389（usage-query v3）無依存；#389 v3 輸出面日後可作為後續 change 的 `AvailabilitySource` 資料來源。
 
-## MyPMO#634
+## 上層計畫#634
 
 - 私有 repo 的 data：Gateway 缺省為 real 並與 role floor 取較嚴者；呼叫者仍須正確宣告。sidecar／Atelier 應依 repo 能見度帶 data，私有 repo 用 real。Gateway 額外檢查列後續，不在本 change 實作。
 - agy 隊員 harness 回「沒有未完成的工作」：轉 sidecar／harness 查證；換模型重開掉任務脈絡是待驗假設，應確認並保留任務簡報。
-- agy 輪換表的 model 已含後綴、effort 必為 null，載入時驗訂閱 allow；`-high` 來自 sidecar `<model>-<effort>` 轉換只是待驗假設。轉 sidecar 檢查使用 Gateway model 原樣，以及 MLP 的 `review_eligible_models` 與 rev 鏈對齊；Gateway 驗審查清單須先取得權威清單，列後續。
+- agy 輪換表的 model 已含後綴、effort 必為 null，載入時驗訂閱 allow；`-high` 來自 sidecar `<model>-<effort>` 轉換只是待驗假設。轉 sidecar 檢查使用 Gateway model 原樣，以及 主機池 的 `review_eligible_models` 與 rev 鏈對齊；Gateway 驗審查清單須先取得權威清單，列後續。
 
 ## 後續
 

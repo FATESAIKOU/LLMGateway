@@ -2,7 +2,7 @@
 
 **被審對象**：分支 `impl/migrate` 的三個 commit — `699421f`（分派接上與 `units.raw`）、`aeae5c7`（migrate.py 主體）、`76ac507`（測試）。範圍：`lgwctl/migrate.py`（1126 行，新）、`tests/test_lgwctl_migrate.py`（1079 行，新）、`lgwctl/cli.py` 的分派接線。
 
-**審查分支**：`review/migrate`（worktree `/Users/fatesaikou/testAI/LLMGateway-worktrees/review-migrate`，內容同被審分支）。
+**審查分支**：`review/migrate`（worktree `/Users/<user>/testAI/LLMGateway-worktrees/review-migrate`，內容同被審分支）。
 
 **審查模型**：Space Bunny Free（opencode / opencode）。
 

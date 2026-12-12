@@ -3,7 +3,7 @@ MiMo-V2.6-Flash Free
 # LLMGateway#39 實作報告：rollback-to-user 外層的誤導訊息
 
 分支 `fix/issue39-rollback-outer`（從 main 開）；只在 worktree
-`/Users/fatesaikou/testAI/LLMGateway-worktrees/fix-39` 讀寫，不 push、不碰 main。
+`/Users/<user>/testAI/LLMGateway-worktrees/fix-39` 讀寫，不 push、不碰 main。
 
 ## 問題
 

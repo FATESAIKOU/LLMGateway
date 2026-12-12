@@ -1060,7 +1060,7 @@ print_summary() {
     echo "======================================================================"
     echo "開機設定摘要 (Bootstrap Summary)"
     echo "======================================================================"
-    echo "1. 隧道公鑰 (給 MyLinuxPool TUNNEL_EXTRA_PUBKEYS):"
+    echo "1. 隧道公鑰 (給 主機池 TUNNEL_EXTRA_PUBKEYS):"
     local pub_state=0 pub_content=""
     llmgw_exists "$tunnel_pub" || pub_state=$?
     if [[ $pub_state -eq 0 ]]; then

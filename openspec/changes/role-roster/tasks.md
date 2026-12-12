@@ -1,6 +1,6 @@
 ## 1. 核准與資料前置
 
-- [ ] 1.1 本人決定 endpoint、公開讀者／授權模式及完整輪換欄位範圍，確認 route→op 固定映射是否符合不加特例，並核准設計；PMO 與 MLP 確認 harness 文法與 roles op 可讀全部資料。
+- [ ] 1.1 本人決定 endpoint、公開讀者／授權模式及完整輪換欄位範圍，確認 route→op 固定映射是否符合不加特例，並核准設計；PMO 與 主機池 確認 harness 文法與 roles op 可讀全部資料。
 - [ ] 1.2 PMO 建立 keys 庫首版，對照公開 fixture、`ROLES` 與 `SELECTABLE_ROLES` 執行實檔驗證並回報（C-1～C-3）。
 
 ## 2. PR 1：讀取與查詢（單獨合併安全）
@@ -12,6 +12,6 @@
 ## 3. PR 2：同步（依 PR 1；單獨合併安全）
 
 - [ ] 3.1 擴充 role-sync 和 timer，隔離兩檔、處理 status／SIGTERM／timeout、固定 warning 寫入 journal；測試 C-4～C-6 和 C-16。
-- [ ] 3.2 PMO 審核實際資料不含金鑰及私人資訊；跑解析、同步、併發、HTTP、認證和回滾回歸及 `openspec validate role-roster --strict`；通知 MLP 在其 repo 驗 C-12。
+- [ ] 3.2 PMO 審核實際資料不含金鑰及私人資訊；跑解析、同步、併發、HTTP、認證和回滾回歸及 `openspec validate role-roster --strict`；通知 主機池 在其 repo 驗 C-12。
 
 兩 PR 分別可回滾：PR 1 無名冊時僅新查詢 503，PR 2 使用獨立檔且不改輪換 status 語意；新 sidecar 必須等資料就緒才啟用。若專案選單 PR，仍按以上順序實作測試，合併後一次具備完整功能。

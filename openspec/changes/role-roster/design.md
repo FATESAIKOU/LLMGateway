@@ -1,17 +1,17 @@
 ## 背景與決定
 
-#417 與 MLP#2118 已協定資料另檔；採獨立檔避免舊版拒絕輪換表 schema 2，也避免其中一檔壞掉污染另一檔。以下 C-1～C-16 保留原編號；除已併入 C-8 的 C-11 及跨庫說明 C-12 外，均有可轉紅的實作驗收測試；C-3 的 keys 實檔由 PMO／私庫驗證，C-6 的舊版組合由整合驗證，兩者不在本 repo CI。
+#417 與 主機池#2118 已協定資料另檔；採獨立檔避免舊版拒絕輪換表 schema 2，也避免其中一檔壞掉污染另一檔。以下 C-1～C-16 保留原編號；除已併入 C-8 的 C-11 及跨庫說明 C-12 外，均有可轉紅的實作驗收測試；C-3 的 keys 實檔由 PMO／私庫驗證，C-6 的舊版組合由整合驗證，兩者不在本 repo CI。
 
 ## endpoint 方案比較
 
 | 面向 | A：併進既有 `/v1/roles` 家族 | B：獨立 `/v1/roster` 與 `/v1/rotation`（推薦） |
 | --- | --- | --- |
 | 舊 reader／語意 | 為既有單筆加欄可能使嚴格 schema reader 失敗；取消必填 agent 或讓 `/v1/roles` 回整表也改變原 400／404 與候選投影語意；另加路徑雖可避開，等於另設介面 | 原 `/v1/roles/{role}?agent=` 的 response、驗參、候選和 404 `not_found` 完全不變；舊 reader 不受新路由影響 |
-| MLP 固定碼 | 原角色查無 `not_found`；改碼破壞舊客戶，沿用則不能區分舊 Gateway 的 404，需要新語意分支 | 單筆 `/v1/roster/{role}` 查無以 `unknown_role` 區別舊 Gateway 的 `not_found`，維持既定契約 |
+| 主機池 固定碼 | 原角色查無 `not_found`；改碼破壞舊客戶，沿用則不能區分舊 Gateway 的 404，需要新語意分支 | 單筆 `/v1/roster/{role}` 查無以 `unknown_role` 區別舊 Gateway 的 `not_found`，維持既定契約 |
 | 改動及測試 | 看似共用路由，實際需處理 agent、資料等級、角色與查無 precedence，測新舊 reader 的混合契約 | 新增三個路由與序列化，重用現有載入／同步和授權；獨立測整表、單筆、舊端點回歸 |
 | 權限／狀態／特例 | 可重用 `roles` op 和既有快照，但若同一路徑依參數切換語意，產生特例分支與既有授權互動 | 三路由均映射既有 `roles` op，輪換表重用正在選模的快照，名冊只需資料快照；沒有新增權限、持久狀態、特定角色／客戶分支；仍需正常路由與單筆固定錯誤碼 |
 
-推薦 B：兩種資料與原先篩選過的候選有不同用途和生命週期，獨立端點能保留舊介面及 MLP 固定錯誤契約。這是草稿推薦，待本人決定；不是對外上線授權。
+推薦 B：兩種資料與原先篩選過的候選有不同用途和生命週期，獨立端點能保留舊介面及 主機池 固定錯誤契約。這是草稿推薦，待本人決定；不是對外上線授權。
 
 ## 公開範圍
 
@@ -24,7 +24,7 @@
 ### 資料與驗證
 
 - **C-1**：`role-roster.json` 為無 BOM 的嚴格 UTF-8 JSON（原始 bytes 先以 strict `decode("utf-8")` 解碼並拒絕 BOM，不能直接讓 JSON bytes 解碼自動偵測 UTF-16／32），頂層恰為 `{"schema":1,"roles":[...]}`，schema 必須是整數 1（布林不算）；roles 為非空陣列，每筆恰含 `name`、`single`、`default_harness`、`harness_required` 四鍵，兩個旗標必須為布林。上限 1 MiB 原始 bytes，有限讀取 1 MiB + 1；拒絕重複 JSON 物件鍵、重複角色名、非有限數、錯誤 UTF-8、缺鍵及未知鍵。測試分別注入各類錯誤、邊界、UTF-8 BOM、UTF-16／32 及超限檔，均拒絕而合法檔接受。
-- **C-2**：角色名為 1–64 個 ASCII 字元，文法 `[A-Za-z][A-Za-z0-9_-]*`，用 `re.fullmatch` 驗證，精確、區分大小寫，不 trim、轉大小寫或推導。`default_harness` 為 null 或 1–256 ASCII 字元之 id，限制為 `namespace:name`，後面可選接 `@version`（缺則解析為最新版），三段各以英數字開頭，其餘只允許英數、`.`、`_`、`-`，例如 `atelier:worker-team-arch`、`atelier:worker-team-pm@v11`；非法如缺 namespace 或 name、空 `@`（`a:b@`）、多個 `@`、空白；不驗其是否存在、不推導版本，也不把 harness_required 與 null 做互斥。測試大小寫、名稱尾端換行、非法字元、缺段、空白、超長與合法示例。此格式是 Gateway 最小邊界，非宣稱 Atelier 完整文法；交 PMO/MLP 確認。
+- **C-2**：角色名為 1–64 個 ASCII 字元，文法 `[A-Za-z][A-Za-z0-9_-]*`，用 `re.fullmatch` 驗證，精確、區分大小寫，不 trim、轉大小寫或推導。`default_harness` 為 null 或 1–256 ASCII 字元之 id，限制為 `namespace:name`，後面可選接 `@version`（缺則解析為最新版），三段各以英數字開頭，其餘只允許英數、`.`、`_`、`-`，例如 `atelier:worker-team-arch`、`atelier:worker-team-pm@v11`；非法如缺 namespace 或 name、空 `@`（`a:b@`）、多個 `@`、空白；不驗其是否存在、不推導版本，也不把 harness_required 與 null 做互斥。測試大小寫、名稱尾端換行、非法字元、缺段、空白、超長與合法示例。此格式是 Gateway 最小邊界，非宣稱 Atelier 完整文法；交 PMO/主機池 確認。
 - **C-3**：執行期驗證不要求名冊等於 `ROLES` 或 `SELECTABLE_ROLES`：前者仍管政策／授權，後者仍只管輪換表；執行期接受任何符合文法的角色名（不以 `ROLES` 為白名單），名冊可描述 PMO、PM；新增角色不會自動改政策或授權，過渡期 CI 要求與 `ROLES` 相等，新增角色須先改 `ROLES` 並經本人裁定。版本控制的公開測試 fixture 與 keys 首版使用同一份經 PMO 確認的角色集合；CI 測試 fixture 集合恰等於 `ROLES`、`SELECTABLE_ROLES` 是其子集。keys 庫也須以同一解析器及集合測試檢查實際檔，否則公開 fixture 無法偵測私有資料漂移。測試刪、加角色使集合檢查失敗；這是過渡期的協調閘門，不是執行期拒收與自動同步。
 
 ### 分發、載入和相容性
@@ -42,7 +42,7 @@
 - **C-9**：授權通過後先判快照：無有效快照一律 503 `{"error":"roles_unavailable"}`；有快照但查無角色才回 404 `{"error":"unknown_role"}`。使用既有 `ApiError(404, "unknown_role")` 於此業務查詢，未知路由、舊 roles/resolve 與其他 404 繼續 `not_found`，不改全域 helper。測試缺名冊＋未知角色、名冊有值＋未知角色、未知路徑及舊端點，核對 status 和完整 body。
 - **C-10**：路由採 `roster_list`、`roster_item`、`rotation` 三個獨立內部名稱；以單一固定常數 `_ROUTE_OP = {"roster_list":"roles", "roster_item":"roles", "rotation":"roles"}`，授權時用 `_ROUTE_OP.get(route[0], route[0])`，所有既有路由映射維持原 op。`_ROUTE_TEMPLATES` 對三名稱分別補 `/v1/roster`、`/v1/roster/{role}`、`/v1/rotation`；三路由傳給 authorize 的 role 與 agent 恆為 None，但呼叫既有 `authorize(..., "roles", agent=None, role=None)`；沒有 agent 可判 role-agent 矩陣，故只檢查 `ops` 含 `roles`，無新 op、無特殊放行或授權判斷分支。簽章仍綁實際原始請求 target，各自 route template 使用 `/v1/roster`、`/v1/roster/{role}`、`/v1/rotation`；先走既有 framing、驗章與模式 apply，再查名冊。enforce 無簽章照既有 401、缺 op 403、有 op 才查詢；warn 對無簽章或缺 op 記既有 would-deny 並繼續；off 不驗章。測試三模式、有效簽章有/無 op、缺簽章與不可用認證相依，檢查事件及固定 body；roles op 存在但 `permissions.roles` 限一角色的 principal 查其他角色及兩個整表均 200，沒有 roles op 的 principal 三端點均 403。不得把此路由的內部名稱直接當 op 傳給 authorize。
 - **C-11**：已併入 C-8；編號保留，不另立契約。
-- **C-12（跨庫契約說明）**：MLP sidecar 只在 HTTP 404 且 JSON `error` 精確等於 `unknown_role` 時回 unknown_role；其餘非 200（包括其他 404、401、403、429、5xx、非 JSON／缺碼）及連線失敗均 fail closed，其他 404 映射 503。Gateway 不做 sidecar 決定。MLP 須用 stub 測試，Gateway repo 僅驗自身回應，不宣稱跨庫已測。此條不是本 repo 可獨立轉紅的驗收測試。
+- **C-12（跨庫契約說明）**：主機池 sidecar 只在 HTTP 404 且 JSON `error` 精確等於 `unknown_role` 時回 unknown_role；其餘非 200（包括其他 404、401、403、429、5xx、非 JSON／缺碼）及連線失敗均 fail closed，其他 404 映射 503。Gateway 不做 sidecar 決定。主機池 須用 stub 測試，Gateway repo 僅驗自身回應，不宣稱跨庫已測。此條不是本 repo 可獨立轉紅的驗收測試。
 
 ### 本人限制與風險
 

@@ -1,6 +1,6 @@
 # 移除 openrouter、opencode-go 兩管（#443）
 
-上層：MyPMO#4（啟動 LLMGateway）、MyPMO#31（AiCompany 期 1）。
+上層：上層計畫#4（啟動 LLMGateway）、上層計畫#31（AiCompany 期 1）。
 
 ## Why
 

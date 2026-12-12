@@ -2,7 +2,7 @@ MiMo-V2.6-Pro
 
 # #33 設計修訂審查（第 2 輪，spot review）：provider＋model 介面
 
-審查對象：worktree `/Users/fatesaikou/testAI/LLMGateway-worktrees/review-33`（branch `review/design-33`）的
+審查對象：worktree `/Users/<user>/testAI/LLMGateway-worktrees/review-33`（branch `review/design-33`）的
 `openspec/changes/agent-provider-model-interface/`（proposal／design／tasks／specs/subscription-registry/spec.md）
 與 `docs/research/design-33-overview.md`，即 `1f9993d → 663162d` 的修訂。只讀文件與本 repo 程式；
 未改被審對象、未 push、未讀憑證檔、未連遠端機器。

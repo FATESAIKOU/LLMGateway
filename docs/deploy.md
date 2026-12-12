@@ -20,7 +20,7 @@
 - 隧道守護 `llmgateway-tunnel.service`（**可選**：沒有它 `lgwd` 照常運作，`llmgwctl start`／`stop`／`restart`／`check`／`upgrade` 都不依賴它）用自己的金鑰 `ssh -R` 到會合點，把兩個埠公開在**會合點的 127.0.0.1**：
   - `127.0.0.1:4710` → `lgwd` 的 API；
   - `127.0.0.1:4711` → 放服務那台的 sshd（管理用：手動升級、維護）。`4711` **一律保留**，不支援關閉（`REMOTE_SSH=off` 會被拒，結束碼 `78`）。
-- **連線健康時不碰 GitHub**：只有 ssh 連線斷掉、端對端探針連續失敗，或完全沒有可用位址時，才在同一個行程內唯讀抓取 MyLinuxPool 的 `NODE_GATEWAY`（會合點的新位址與主機金鑰），嚴格驗證後寫入本機並立刻重連；抓不到就沿用最後已知位址、以結束碼 `1` 讓 systemd 重開。這是 `connectivity` 規格「不依賴 MyLinuxPool」的**唯一例外**（只唯讀 `NODE_GATEWAY` 的位址欄位），細節與 token 見第 7 節。
+- **連線健康時不碰 GitHub**：只有 ssh 連線斷掉、端對端探針連續失敗，或完全沒有可用位址時，才在同一個行程內唯讀抓取 主機池 的 `NODE_GATEWAY`（會合點的新位址與主機金鑰），嚴格驗證後寫入本機並立刻重連；抓不到就沿用最後已知位址、以結束碼 `1` 讓 systemd 重開。這是 `connectivity` 規格「不依賴 主機池」的**唯一例外**（只唯讀 `NODE_GATEWAY` 的位址欄位），細節與 token 見第 7 節。
 - 客戶端（Mac、worker 的 sidecar、手機）**自備通道**：把會合點的 4710 轉發到自己機器的 loopback（本機埠預設 4710），再直接打 `http://127.0.0.1:<本機埠>`。LLMGateway 不提供連線程式（見第 4 節）。
 - key 的正本是 private repo `FATESAIKOU/LLMGateway-keys` 的 `keys.env.enc`（加密檔）。放服務那台以 `llmgw` 身分使用 `gh` 拉取、解密、驗證後原子換掉 `keys.env`；`lgwd` 發現檔案變更後自動重讀。使用前提：以 `llmgw` 身分登入過 `gh`。
 - 管理指令全面統一為 `llmgwctl`（封裝於 `/usr/local/bin/llmgwctl`，或在當版目錄執行 `python3 -m lgwctl`）。
@@ -35,7 +35,7 @@
 - 工具需求：`python3`（3.10 以上，僅使用標準函式庫）、`git`、`curl`、`ssh`、`ssh-keygen`、`openssl`，以及金鑰同步所需的 `gh`（GitHub CLI）。
 - 獨立服務帳號：`llmgw`（不能加入 `docker` 群組，確保隔離性）。
 - `gh` 登入：由本人親自以 `llmgw` 身分登入（`sudo -u llmgw -i` 後執行 `gh auth login`，使用瀏覽器登入，不放 token 檔）。這條只管 `LLMGateway-keys` 金鑰同步，**另有一個受控例外**，見下一條。
-- **`NODE_GATEWAY` 讀取用 token 檔（受控例外，#221；可選，只在要讓隧道跟隨 MLP 輪換時才放）**：一把 GitHub fine-grained PAT，只授權 `FATESAIKOU/MyLinuxPool` 的 `Variables: Read-only`（這是最小授權，但**仍可讀該 repo 全部 Actions variables**，含其他 `NODE_*` 的位址拓樸，不含 Secrets）；檔案 `/etc/llmgateway/mlp-gateway.token`（`root:root`、`0600`），以 systemd drop-in `LoadCredential` 交給隧道守護，不給 `llmgw` 直接讀。平穩期（連線一直健康）token 可能悄悄到期，直到下一次輪換才發現，需靠 `TOKEN_EXPIRES_AT` 與人工 `--fetch-check` 降低風險。完整規格、建立與換 token 流程見 7.2。
+- **`NODE_GATEWAY` 讀取用 token 檔（受控例外，#221；可選，只在要讓隧道跟隨 主機池 輪換時才放）**：一把 GitHub fine-grained PAT，只授權 `<主機池組織>/<主機池儲存庫>` 的 `Variables: Read-only`（這是最小授權，但**仍可讀該 repo 全部 Actions variables**，含其他 `NODE_*` 的位址拓樸，不含 Secrets）；檔案 `/etc/llmgateway/mlp-gateway.token`（`root:root`、`0600`），以 systemd drop-in `LoadCredential` 交給隧道守護，不給 `llmgw` 直接讀。平穩期（連線一直健康）token 可能悄悄到期，直到下一次輪換才發現，需靠 `TOKEN_EXPIRES_AT` 與人工 `--fetch-check` 降低風險。完整規格、建立與換 token 流程見 7.2。
 - 隧道金鑰：維持在 `~llmgw/.ssh/`（私鑰 `~llmgw/.ssh/id_llmgw_tunnel`、known_hosts 檔 `~llmgw/.ssh/known_hosts_rendezvous`）。私鑰絕不離開該台機器。跟隨輪換後，連線改用 `/var/lib/llmgateway/.tunnel_known_hosts`（程式依 `NODE_GATEWAY` 的 `host_key` 產生）；`known_hosts_rendezvous` 只在沒有有效位址檔時當最後已知位址用（P5 後已收起，見 7.6）。
 
 ### 1.2 檔案系統版面配置（Layout）
@@ -253,7 +253,7 @@ curl -s http://127.0.0.1:4710/v1/subscriptions  # 業務資料（不是探針）
 ```
 
 > [!NOTE]
-> **Mac 轉發指引現況（Q-MLP-E）**：MLP 目前**尚未**提供基於 `NODE_GATEWAY` 的 Mac 轉發指令，所以這裡仍是上面的手動寫法。隧道跟隨輪換只更新**服務端**；輪換後會合點位址與主機金鑰變了，Mac 這條通道的 `<跳板機>`／`<埠>` 與 `known_hosts_rendezvous` 要自己更新（或沿用 MLP 的 worker 通道）。MLP 提供指令後再改寫這一節。worker 的 sidecar 維持綁會合點的 `127.0.0.1:4710`，不用改。
+> **Mac 轉發指引現況（Q-主機池-E）**：主機池 目前**尚未**提供基於 `NODE_GATEWAY` 的 Mac 轉發指令，所以這裡仍是上面的手動寫法。隧道跟隨輪換只更新**服務端**；輪換後會合點位址與主機金鑰變了，Mac 這條通道的 `<跳板機>`／`<埠>` 與 `known_hosts_rendezvous` 要自己更新（或沿用 主機池 的 worker 通道）。主機池 提供指令後再改寫這一節。worker 的 sidecar 維持綁會合點的 `127.0.0.1:4710`，不用改。
 
 ### 4.2 Python 客戶端程式庫（`lgw.client`）
 
@@ -395,7 +395,7 @@ PY
 執行 `llmgwctl audit-summary --since <起> --until <迄>`，不加其他旗標，確認輸出含 `"c2": null`（不帶 --sidecar-events 時；時間格式見 §8.17.1b）。驗證失敗時使用 `llmgwctl rollback` 回滾，見 [§5.4](#54-手動版本回滾rollback)。
 
 > [!IMPORTANT]
-> **跨 repo 的升級順序：MyLinuxPool 的 sidecar 先上，Gateway 後上（或同一個維護窗一起上）。**
+> **跨 repo 的升級順序：主機池 的 sidecar 先上，Gateway 後上（或同一個維護窗一起上）。**
 > 舊 sidecar ＋ 新 Gateway 的代價：開啟時多一次啟動與一次 429；同一個 provider 有多把且都在冷卻時會來回換（每輪一次啟動加一次 429）。單一把 provider 的換把結果不變（`exclude` 之後沒有候選 → `409 no_candidate`）。新 sidecar ＋ 舊 Gateway 只是退回現行行為（舊 Gateway 仍會回 `409 cooling`），不會更糟。
 
 ### 5.4 手動版本回滾（`rollback`）
@@ -701,9 +701,9 @@ cat /var/lib/llmgateway/.keysync.status
 - 會合點上的 4710 或 4711 埠是否殘留舊連線佔用（`ExitOnForwardFailure=yes` 會讓新連線立刻失敗重試；舊埠釋放依設計估計需 60–120 秒）。
 - 設定變更的切換一律走 `llmgwctl tunnel-apply`（7.3），不要手動改了就重啟。
 
-## 7. 隧道跟隨 MLP 輪換與 `NODE_GATEWAY` 讀取（#221）
+## 7. 隧道跟隨 主機池 輪換與 `NODE_GATEWAY` 讀取（#221）
 
-本節是 LLMGateway 與 MyLinuxPool（MLP）脫鉤後的隧道運作與本人在 `<服務主機>` 要做的動作。標記「**未在真機驗證，P4 第一次執行時逐步確認**」的指令，代表只有真的 systemd／root／真機才跑得起來，沒在沙箱實跑過；第一次執行時請一步一步確認輸出，不要整段貼上。
+本節是 LLMGateway 與 主機池（主機池）脫鉤後的隧道運作與本人在 `<服務主機>` 要做的動作。標記「**未在真機驗證，P4 第一次執行時逐步確認**」的指令，代表只有真的 systemd／root／真機才跑得起來，沒在沙箱實跑過；第一次執行時請一步一步確認輸出，不要整段貼上。
 
 > [!IMPORTANT]
 > 本節的「切換」（7.3）與「觀察」（7.5）是**本人動作**，不是自動流程。上線前先確認有**不經隧道的進場方式**（雲端 Web Console、本機終端或區網 SSH）：`4711` 是唯一的遠端管理入口，切換時它會中斷。
@@ -727,7 +727,7 @@ cat /var/lib/llmgateway/.keysync.status
 | 輸入①（連線） | `IDENTITY`（必填） | 隧道私鑰路徑（`~llmgw/.ssh/id_llmgw_tunnel`） |
 | | `RENDEZVOUS`、`TUNNEL_USER` | 本機 SSH 使用者＝`RENDEZVOUS` 的 `user@` 或 `TUNNEL_USER`，至少一個；兩個都設必須相同。`NODE_GATEWAY.tunnel_user` 只拿來比對，不會覆蓋本機帳號 |
 | | `RENDEZVOUS`、`KNOWN_HOSTS` | 初始位址（`[user@]host:port`）與其 known_hosts：沒有有效 `FOLLOW_FILE` 時用的最後已知位址基準 |
-| 輸入②（位址來源） | `GATEWAY_SOURCE_REPO` | `FATESAIKOU/MyLinuxPool` |
+| 輸入②（位址來源） | `GATEWAY_SOURCE_REPO` | `<主機池組織>/<主機池儲存庫>` |
 | | `GATEWAY_SOURCE_PATH` | `actions/variables/NODE_GATEWAY` |
 | | `GATEWAY_GITHUB_KEY_FILE` | token 檔路徑（`/etc/llmgateway/mlp-gateway.token`）。即使用 drop-in `LoadCredential` 也要填，三個鍵缺一就不啟用 |
 | | `FOLLOW_FILE`（選填） | 預設 `/var/lib/llmgateway/gateway.json`（`0600`）。**必須位於 `/var/lib/llmgateway` 之下**，否則要在 drop-in 補 `ReadWritePaths`（見 7.2） |
@@ -784,7 +784,7 @@ cat /var/lib/llmgateway/.keysync.status
 **受控例外**：§1.1 的「`gh` 登入不放 token 檔」仍只適用於 `LLMGateway-keys` 金鑰同步。要讓隧道跟隨輪換，需要另放**一把** GitHub fine-grained PAT 檔，規格如下，其他一律不變：
 
 - **建立**（GitHub → Settings → Developer settings → Fine-grained tokens）：
-  - Repository access 選 **Only select repositories**，只勾 `FATESAIKOU/MyLinuxPool`（**不要**勾 `LLMGateway-keys` 或任何其他 repo）。
+  - Repository access 選 **Only select repositories**，只勾 `<主機池組織>/<主機池儲存庫>`（**不要**勾 `LLMGateway-keys` 或任何其他 repo）。
   - Repository permissions 只給 **`Variables: Read-only`**（`Metadata: Read-only` 是 GitHub 自動附帶）；不給 `Contents`、`Actions`、`Secrets` 或任何 Write。
   - **記下到期日**，之後填進 `TOKEN_EXPIRES_AT`。
   - **已知限度（本人已接受的風險）**：這是 fine-grained PAT 能給的最小授權，但它**仍可讀取該 repo 全部 Actions variables**（含其他 `NODE_*` 的位址拓樸，不含 Secrets），無法限縮到只有 `NODE_GATEWAY`。
@@ -893,7 +893,7 @@ sudo llmgwctl tunnel-apply --retry-revert     # 只在 revert-failed 可用；�
    暫存檔要加的鍵（其餘原樣保留，**特別是既有靜態 `RENDEZVOUS`、`KNOWN_HOSTS` 與 `REMOTE_SSH=4711`，切換期間保留；P5 清掉靜態鍵之後不再保留，見 7.4、7.6**；`TUNNEL_USER` 或 `RENDEZVOUS` 的 `user@` 要有本機 SSH 帳號）：
 
    ```
-   GATEWAY_SOURCE_REPO=FATESAIKOU/MyLinuxPool
+   GATEWAY_SOURCE_REPO='<主機池組織>/<主機池儲存庫>'
    GATEWAY_SOURCE_PATH=actions/variables/NODE_GATEWAY
    GATEWAY_GITHUB_KEY_FILE=/etc/llmgateway/mlp-gateway.token
    TOKEN_EXPIRES_AT=<token 到期日，例 2027-06-30>
@@ -941,7 +941,7 @@ sudo llmgwctl tunnel-apply --retry-revert     # 只在 revert-failed 可用；�
 
 ### 7.5 第一次真實輪換觀察與退回 SOP
 
-`rotate-gateway` 的 `dry_run` 不動 `NODE_GATEWAY`，端對端只能在**真的輪換**時觀察。下一次 MLP 實際輪換時，由本人（或 MLP PMO）在 `<服務主機>` 看：
+`rotate-gateway` 的 `dry_run` 不動 `NODE_GATEWAY`，端對端只能在**真的輪換**時觀察。下一次 主機池 實際輪換時，由本人（或 主機池 PMO）在 `<服務主機>` 看：
 
 ```bash
 journalctl -u llmgateway-tunnel --since '<輪換時間>' | grep -E 'probe_fail|restart|fetch_|gateway_|tunnel_up|follow_|hostkey_missing|unverified_retry'
@@ -953,11 +953,11 @@ llmgwctl status
 
 | 看到的事件／狀態 | 意思 | 處置 |
 |---|---|---|
-| `gateway_updated` 後反覆 `tunnel_up`→斷線→`unverified_retry`（退避期間內則是 `fetch_skipped`），每約 10 秒一輪 | 新代已套用但連不通 | **先查 `NODE_GATEWAY` 的 `host_key` 是否殘留上一代（舊機）金鑰**（依設計階段對 MLP 輪換腳本的查證：`host_key` 為空時它會保留舊值）；請 MLP 修正後會再抓到更新的 `generation` |
+| `gateway_updated` 後反覆 `tunnel_up`→斷線→`unverified_retry`（退避期間內則是 `fetch_skipped`），每約 10 秒一輪 | 新代已套用但連不通 | **先查 `NODE_GATEWAY` 的 `host_key` 是否殘留上一代（舊機）金鑰**（依設計階段對 主機池 輪換腳本的查證：`host_key` 為空時它會保留舊值）；請 主機池 修正後會再抓到更新的 `generation` |
 | `fetch_auth_failed`、`tunnel-fetch auth_failed` | token 失效、被撤銷或權限不對 | 7.2「換 token」流程；換好後 `sudo llmgwctl follow-reset --fetch-state` |
 | `fetch_rate_limited` | GitHub 限流或 `Retry-After` | 等；守護自己依退避重試（`60s`～`900s`） |
-| `follow_regressed`（`tunnel-follow regressed`） | 抓到或本機檔的 `generation` 低於已驗證水位（MLP 回退） | 先**人工確認 `NODE_GATEWAY`** 是否為合法的回退；確認後修好 `NODE_GATEWAY`，`sudo llmgwctl follow-reset`（清 `.tunnel_generation`、`.tunnel_fetch_backoff`、`.tunnel_fetch_state`）並 `sudo systemctl restart llmgateway-tunnel` |
-| `follow_invalid`／`hostkey_missing`／`fetch_invalid` | 同代欄位被改、`host_key` 缺漏或格式不合、欄位驗證不過（含 `tunnel_user` 與本機不符） | 人工確認 `NODE_GATEWAY`，請 MLP 修正；守護保留最後已知位址持續重試，不會連到未通過驗證的位址 |
+| `follow_regressed`（`tunnel-follow regressed`） | 抓到或本機檔的 `generation` 低於已驗證水位（主機池 回退） | 先**人工確認 `NODE_GATEWAY`** 是否為合法的回退；確認後修好 `NODE_GATEWAY`，`sudo llmgwctl follow-reset`（清 `.tunnel_generation`、`.tunnel_fetch_backoff`、`.tunnel_fetch_state`）並 `sudo systemctl restart llmgateway-tunnel` |
+| `follow_invalid`／`hostkey_missing`／`fetch_invalid` | 同代欄位被改、`host_key` 缺漏或格式不合、欄位驗證不過（含 `tunnel_user` 與本機不符） | 人工確認 `NODE_GATEWAY`，請 主機池 修正；守護保留最後已知位址持續重試，不會連到未通過驗證的位址 |
 | `credential_unreadable` | token 檔缺、沒權限，或 drop-in `LoadCredential` 沒生效 | 7.2；`sudo systemctl daemon-reload` 後 `systemctl show llmgateway-tunnel -p LoadCredential` |
 
 **退回（應急止血）**：若自動跟隨失敗又等不及。**P5 之後沒有靜態後備位址**，退回是按根因恢復，不是換回靜態位址：
@@ -965,10 +965,10 @@ llmgwctl status
 1. 先照上表修好根因（`NODE_GATEWAY`、token）。
 2. 按根因恢復：
    - token 失效、被撤銷或權限不對：7.2「換 token」流程；照 7.2 的流程做完（含用 `tunnel-apply` 保險重啟隧道），再 `sudo llmgwctl follow-reset --fetch-state`。
-   - `NODE_GATEWAY` 殘留舊代金鑰、格式不合：請 MLP 修正；新的一代抓到即可，**不需要** `follow-reset`。
-   - `follow_regressed`（MLP 回退）：先人工確認是否為合法回退，確認並修好來源後才 `sudo llmgwctl follow-reset`（不帶 `--fetch-state` 會清已驗證水位，降低回退檢查），再重啟隧道。
+   - `NODE_GATEWAY` 殘留舊代金鑰、格式不合：請 主機池 修正；新的一代抓到即可，**不需要** `follow-reset`。
+   - `follow_regressed`（主機池 回退）：先人工確認是否為合法回退，確認並修好來源後才 `sudo llmgwctl follow-reset`（不帶 `--fetch-state` 會清已驗證水位，降低回退檢查），再重啟隧道。
    - 修好後守護會從 GitHub 重抓。`gateway.json` 缺失或損毀時也會自動取回（需 GitHub 可讀、token 有效、水位相容）；這些條件成立時不必手動改檔。
-   - 仍恢復不了（抓取持續失敗，或水位檔損毀、回退不通過）：由 MLP PMO 提供目前位址與主機金鑰，由 PM 寫成新的 `tunnel.env.new` 並走 `tunnel-apply --new-env`（見 7.6 的保險程序；不要手動只改單一檔）：此時要在 `tunnel.env.new` **暫時加回** `RENDEZVOUS=[user@]host:port` 與 `KNOWN_HOSTS=<檔案路徑>`（檔案內容為 MLP PMO 提供的主機金鑰，必要時由 `known_hosts_rendezvous.retired-*` 取回或重寫；`TUNNEL_USER` 與 `RENDEZVOUS` 的 user 必須相同），否則 `tunnel-apply` 的探針沒有位址可用、必定失敗並自動還原；恢復後再依 7.6 移除。**若 `gateway.json` 格式與水位都合法但位址已過時（例如輪換後 token 又失效、一直抓不到新位址），守護與探針會優先用它而忽略靜態鍵**：要先把它移開（`sudo mv /var/lib/llmgateway/gateway.json /var/lib/llmgateway/gateway.json.bad`），再跑 `tunnel-apply`；注意 `tunnel-apply` 的備份是套用當下才做，保險自動還原時**不會**把這個已移開的檔放回來。這是目前唯一人工注入位址的手段。
+   - 仍恢復不了（抓取持續失敗，或水位檔損毀、回退不通過）：由 主機池 PMO 提供目前位址與主機金鑰，由 PM 寫成新的 `tunnel.env.new` 並走 `tunnel-apply --new-env`（見 7.6 的保險程序；不要手動只改單一檔）：此時要在 `tunnel.env.new` **暫時加回** `RENDEZVOUS=[user@]host:port` 與 `KNOWN_HOSTS=<檔案路徑>`（檔案內容為 主機池 PMO 提供的主機金鑰，必要時由 `known_hosts_rendezvous.retired-*` 取回或重寫；`TUNNEL_USER` 與 `RENDEZVOUS` 的 user 必須相同），否則 `tunnel-apply` 的探針沒有位址可用、必定失敗並自動還原；恢復後再依 7.6 移除。**若 `gateway.json` 格式與水位都合法但位址已過時（例如輪換後 token 又失效、一直抓不到新位址），守護與探針會優先用它而忽略靜態鍵**：要先把它移開（`sudo mv /var/lib/llmgateway/gateway.json /var/lib/llmgateway/gateway.json.bad`），再跑 `tunnel-apply`；注意 `tunnel-apply` 的備份是套用當下才做，保險自動還原時**不會**把這個已移開的檔放回來。這是目前唯一人工注入位址的手段。
    - 舊做法（**僅適用 P5 之前、靜態鍵仍在且靜態值仍正確的期間**；此步驟未在真機驗證）：把 `FOLLOW_FILE` 改名移開（`sudo mv /var/lib/llmgateway/gateway.json /var/lib/llmgateway/gateway.json.bad`）再重啟，守護才會退回靜態 `RENDEZVOUS`／`KNOWN_HOSTS`。P5 之後這個做法不再退回靜態位址，守護只會去 GitHub 重抓。
 3. 真的要退回舊版：`sudo llmgwctl rollback` 只切版本、安裝該版 unit 並重啟 `llmgateway.service`，不改 `tunnel.env`、不重啟隧道。**回到 `lgw-v0.8.0` 之前的版本在 P5 之後不可行**（舊隧道腳本需要靜態 `RENDEZVOUS`／`KNOWN_HOSTS`；隧道下次重啟會以設定缺漏結束碼 78 失敗，見 7.4、7.6）；回到 `lgw-v0.8.0`（含）之後的版本不受影響。
 
@@ -980,7 +980,7 @@ llmgwctl status
 2. 以 `grep -c` 確認舊兩行真的刪了（預期 0），`TUNNEL_USER` 恰一行；再以 `--fetch-check`（`LGW_TUNNEL_ENV` 指向暫存檔）驗 token。`--fetch-check` 通過**不證明**舊鍵已刪，所以要靠 `grep` 驗。
 3. `sudo llmgwctl tunnel-apply --new-env /etc/llmgateway/tunnel.env.new`：保險下套用，步驟與驗收同 7.3 第 3、4 步；**`tunnel-apply --confirm` 之前不算完成**。
 4. 確認後：`rm /etc/llmgateway/tunnel.env.new`（套用後留著，可能被誤當有效暫存檔重套）；`~llmgw/.ssh/known_hosts_rendezvous` 用 `mv` 收成 `.retired-<時間>`，不用 `rm`（等再過一輪輪換確認沒事後才可真的刪）。守護連線用的是 `/var/lib/llmgateway/.tunnel_known_hosts`，收起舊檔不影響。**不要刪私鑰 `id_llmgw_tunnel`。**
-5. 通知 MLP PMO：「輪換後人工照貼新位址與 `known_hosts_rendezvous`」那一塊作廢（MLP#1511 相關部分由 MLP PMO 決定是否關閉）。**`rotate-gateway` 仍須保留 `TUNNEL_EXTRA_PUBKEYS` 與完整寫入 `NODE_GATEWAY`（含新機 `host_key`）的契約，不可拆。**
+5. 通知 主機池 PMO：「輪換後人工照貼新位址與 `known_hosts_rendezvous`」那一塊作廢（主機池#1511 相關部分由 主機池 PMO 決定是否關閉）。**`rotate-gateway` 仍須保留 `TUNNEL_EXTRA_PUBKEYS` 與完整寫入 `NODE_GATEWAY`（含新機 `host_key`）的契約，不可拆。**
 
 **P5 之後的後果**：
 
@@ -1057,7 +1057,7 @@ sudo llmgwctl check
 ```
 `warn` 下 `auth-local` 會報 `todo`、`check` 結束碼為 2，屬正常；切到 `enforce` 之後才會全綠。
 
-首次啟用的名冊若是 **seed 名冊**（`generation 1`、只含 `local-admin` principal），步驟 3 的候選檔就是它；seed 要等 warn 開了之後才 install（off 模式不載入名冊；warn 與 enforce 都會載入），開 warn 的順序與授權見 `docs/auth-rollout.md` §5 第 1～3 步。之後加入 MLP 的 worker 名冊，改走 8.20 的首次使用。
+首次啟用的名冊若是 **seed 名冊**（`generation 1`、只含 `local-admin` principal），步驟 3 的候選檔就是它；seed 要等 warn 開了之後才 install（off 模式不載入名冊；warn 與 enforce 都會載入），開 warn 的順序與授權見 `docs/auth-rollout.md` §5 第 1～3 步。之後加入 主機池 的 worker 名冊，改走 8.20 的首次使用。
 
 `auth-store init` 建庫時把鎖檔與兩個庫設成 `llmgw` 擁有、0600；lgwd 在 warn／enforce 啟動時以 `llmgw` 身分開鎖檔（`O_RDWR|O_CREAT`，0600）並取獨佔 `flock`，所以 init 之後 lgwd 拿得到鎖。lgwd **在任何模式都不建庫**：任一庫缺檔或識別不一致，enforce 拒絕啟動、warn 告警並以驗證不可判定照舊處理。
 
@@ -1699,15 +1699,15 @@ sudo systemctl start llmgateway-check.timer
 
 **root：** 要（寫候選檔與審計、跑 `check --against-trust`）。**lgwd 停止：** 不用。
 
-外圍腳本 `ops-scripts/lgw-registry-sync` 把 MLP#1739 的公鑰清單轉成 LGW 名冊候選檔；**v1 只做 plan**，不自己 install。清單由執行的人用自己環境裡的唯讀 `gh` 取得（腳本不碰 token、不讀 `/run` 的憑證檔）：
+外圍腳本 `ops-scripts/lgw-registry-sync` 把 主機池#1739 的公鑰清單轉成 LGW 名冊候選檔；**v1 只做 plan**，不自己 install。清單由執行的人用自己環境裡的唯讀 `gh` 取得（腳本不碰 token、不讀 `/run` 的憑證檔）：
 
 ```bash
-gh api <MLP 取清單的路徑> > /root/mlp-keys.json
+gh api <主機池 取清單的路徑> > /root/mlp-keys.json
 sudo ops-scripts/lgw-registry-sync plan --list /root/mlp-keys.json \
     --out /root/auth-registry.candidate.json
 ```
 
-輸入是 MLP#1739 的 JSON 陣列；`version` 必須是 1、`name` 不是 `?` 且符合 `[A-Za-z0-9][A-Za-z0-9._-]{0,46}`、`status` 是 `ok`／`invalid`／`duplicate`。`status=ok` 的那一筆會重算 fingerprint，不符就整份停。`duplicate`、`?`、同一把公鑰出現在兩個 name、或同一個 name 出現兩次：整份停，不產生候選檔。`status=invalid` 的那一台不新增、不撤銷、不換鑰，摘要列 `skip <name> (invalid)`。
+輸入是 主機池#1739 的 JSON 陣列；`version` 必須是 1、`name` 不是 `?` 且符合 `[A-Za-z0-9][A-Za-z0-9._-]{0,46}`、`status` 是 `ok`／`invalid`／`duplicate`。`status=ok` 的那一筆會重算 fingerprint，不符就整份停。`duplicate`、`?`、同一把公鑰出現在兩個 name、或同一個 name 出現兩次：整份停，不產生候選檔。`status=invalid` 的那一台不新增、不撤銷、不換鑰，摘要列 `skip <name> (invalid)`。
 
 轉換規則（只動 `mlp-` 開頭的 principal 與 key）：
 
@@ -1741,13 +1741,13 @@ sudo llmgwctl auth-registry install <候選檔>
 
 - **基準要先載入**：`plan` 會先確認 `auth-registry status` 的 `loaded_hash` 等於現行檔案雜湊、`loaded_generation` 等於名冊的 generation；seed 沒 install、或 lgwd 沒在 warn 下載入，plan 會以 `registry_not_loaded` 停（不產生候選檔）。
 - **新 name 數量**：首次幾乎全部是新 name。預設上限 2，依 #337 的規劃首次約 9 台，要本人確認台數後才以 `--allow-new <確認的台數>` 放行；不要為了省事寫一個大數字。
-- **取清單**（MLP#1739，確切方法由 MLP 提供）：在有 MLP repo Variables: read 權限的環境（Mac 或 provider）執行下面指令，**不能在 worker 上跑**（worker 低權 token 是 403，設計如此）：
+- **取清單**（主機池#1739，確切方法由 主機池 提供）：在有 主機池 repo Variables: read 權限的環境（Mac 或 provider）執行下面指令，**不能在 worker 上跑**（worker 低權 token 是 403，設計如此）：
 
   ```
-  gh api 'repos/FATESAIKOU/MyLinuxPool/actions/variables?per_page=100' --paginate | <MLP 工作副本>/scripts/list-tunnel-keys.sh --json
+  gh api 'repos/<主機池組織>/<主機池儲存庫>/actions/variables?per_page=100' --paginate | <主機池 工作副本>/scripts/list-tunnel-keys.sh --json
   ```
 
-  輸出是 JSON 陣列（`version`、`name`、`public_key`、`fingerprint`、`source`、`status`）；`duplicate`、`invalid` 不要匯入（`duplicate` 會讓 sync 整份停，`invalid` 只會被 skip）。`worker` 重建會換隧道鑰，同 name 換鑰由「換 key ID、舊的標 revoked」處理；worker 被刪除時 MLP 不通知 LGW，撤銷要靠明確 `--revoke <name>`（MLP 的 `--since` 輸出 `removed` 可協助找）。`SIDECAR_SIGNERS`（MLP#1529）是另一條，不混進來。
+  輸出是 JSON 陣列（`version`、`name`、`public_key`、`fingerprint`、`source`、`status`）；`duplicate`、`invalid` 不要匯入（`duplicate` 會讓 sync 整份停，`invalid` 只會被 skip）。`worker` 重建會換隧道鑰，同 name 換鑰由「換 key ID、舊的標 revoked」處理；worker 被刪除時 主機池 不通知 LGW，撤銷要靠明確 `--revoke <name>`（主機池 的 `--since` 輸出 `removed` 可協助找）。`SIDECAR_SIGNERS`（主機池#1529）是另一條，不混進來。
 - **key ID 規則（sidecar 簽章必須逐字相同，#337 補充 2）**：principal＝`mlp-<name>`；key ID＝`mlp-<name>-<fp12>`。`<name>` 是清單的 `name` 原樣（不改大小寫、不加減前綴）；`fp12` 是公鑰 SSH blob 的 SHA-256 前 12 個**小寫** hex。等價算法：清單的 `fingerprint`（`SHA256:<b64>`）去掉 `SHA256:` 前綴、補上 `=` 到 4 的倍數、base64 解碼，取 hex 前 12 個。名冊的 key ID 合法字元是 `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`（≤64）；`mlp-`（4）＋ name（≤47）＋ `-`（1）＋ 12 剛好 64。sidecar 必須在簽章當下由**自己現在的公鑰**算 key ID，不得寫死；換鑰＝換 key ID，舊的標 `revoked`。
 
   測試向量（`tests/test_deploy_doc_auth.py` 用 `ops-scripts/lgw-registry-sync` 的 `_parse_public_key`、`_fp12` 實算，向量一變測試就紅）：
