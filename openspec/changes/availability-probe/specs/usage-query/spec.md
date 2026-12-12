@@ -79,3 +79,6 @@ socket MUST 允許既有 llmgw-checker uid 提交 opencode-zen 的 api／probe c
 #### Scenario: 探測憑證缺失不提交
 - **WHEN** probe-cli-keys.env 缺 CLAUDE_CODE_OAUTH_TOKEN，claude 探測回 no_cred
 - **THEN** 不提交該管結果，原快照過期後依批 1 冷卻推算
+
+### Requirement: 探測限流的整管冷卻
+非 manual、非特殊提交的失敗結果為 `rate_limit` 時，daemon SHALL 在同一交易登記整管冷卻；有重置時刻沿用該時刻的既有驗證，無重置時刻則使用提交時刻加政策 `probe_rate_limit_default_cooldown_seconds`（缺省 1800 秒，正整數且不超過 `until_max_ahead_seconds`）。快照保留原始空值；冷卻只取較晚時刻、寫入時 audit 使用提交時刻，重放不得延長或重複寫 audit。下一輪成功探測依既有規則清除整管冷卻。

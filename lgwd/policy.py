@@ -98,6 +98,7 @@ class RolePolicy:
 class Policy:
     subscriptions: dict[str, SubscriptionPolicy]
     until_max_ahead_seconds: int
+    probe_rate_limit_default_cooldown_seconds: int = 1800
     usage: dict[str, UsageSetting] = field(default_factory=dict)
     roles: dict[str, RolePolicy] = field(default_factory=dict)
 
@@ -354,11 +355,15 @@ def load_policy(path: str) -> Policy:
     max_ahead = data.get("until_max_ahead_seconds")
     if not _positive_int(max_ahead):
         raise PolicyError("policy.until_max_ahead_seconds must be a positive integer")
+    probe_default = data.get("probe_rate_limit_default_cooldown_seconds", 1800)
+    if not _positive_int(probe_default) or probe_default > max_ahead:
+        raise PolicyError("policy.probe_rate_limit_default_cooldown_seconds must be a positive integer no greater than until_max_ahead_seconds")
     usage = _parse_usage(data.get("usage"), parsed_subs) if "usage" in data else {}
     roles = _parse_roles(data.get("roles"), parsed_subs) if "roles" in data else {}
     return Policy(
         subscriptions=parsed_subs,
         until_max_ahead_seconds=max_ahead,
+        probe_rate_limit_default_cooldown_seconds=probe_default,
         usage=usage,
         roles=roles,
     )
