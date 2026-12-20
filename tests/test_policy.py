@@ -106,7 +106,7 @@ class LoadDefaultPolicyTests(unittest.TestCase):
             "claude-company": "claude-sonnet-5-5",
             "opencode-zen": "mimo-v2.6-flash-free",
             "ollama-cloud": "deepseek-v4.1-flash",
-            "antigravity-gemini": "gemini-4-hydrogen-low",
+            "antigravity-gemini": "gemini-helium-low",
             "antigravity-claude-oss": "claude-sonnet-5-5-medium",
             # #187 P4：default 為官方推薦、非退役的 gpt-6.1-sol
             "chatgpt-personal": "gpt-6.1-sol",
@@ -142,7 +142,7 @@ class LoadDefaultPolicyTests(unittest.TestCase):
         self.assertTrue(_covered(zen, "spark-2-free"))  # 其他 *-free 的 id
         self.assertFalse(_covered(zen, "muse-spark-1.3"))  # 付費的 id
 
-    def test_antigravity兩管出廠20個字面模型id(self):
+    def test_antigravity兩管出廠24個字面模型id(self):
         # #347 §5.1（修訂 3f）：antigravity 拆兩管，依 `agy models` 分組。
         # #386（2026-12-04 本人裁定）：3.8 Flash 三格、Argon 三格與 gpt-oss-120b-medium
         # 已從 agy 消失，Gemini 管 20→14、claude 管 7→6，兩份清單合起來 20 個、不重疊。
@@ -153,6 +153,8 @@ class LoadDefaultPolicyTests(unittest.TestCase):
             "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high",
             "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high",
             "gemini-4-hydrogen-xhigh",
+            "gemini-helium-low", "gemini-helium-medium", "gemini-helium-high",
+            "gemini-helium-xhigh",
             "gemini-pro-orchestrator", "gemini-pro-orchestrator-neon",
             "gemini-pro-orchestrator-argon",
         )
@@ -164,9 +166,9 @@ class LoadDefaultPolicyTests(unittest.TestCase):
         oss = policy.subscriptions["antigravity-claude-oss"]
         self.assertEqual(gemini.models_allow, gemini_expected)
         self.assertEqual(oss.models_allow, oss_expected)
-        self.assertEqual(len(gemini_expected) + len(oss_expected), 20)
+        self.assertEqual(len(gemini_expected) + len(oss_expected), 24)
         self.assertFalse(set(gemini_expected) & set(oss_expected))
-        self.assertEqual(gemini.models_default, "gemini-4-hydrogen-low")
+        self.assertEqual(gemini.models_default, "gemini-helium-low")
         self.assertEqual(oss.models_default, "claude-sonnet-5-5-medium")
         for sub, expected in ((gemini, gemini_expected), (oss, oss_expected)):
             self.assertEqual(sub.agents, ("agy",))

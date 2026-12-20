@@ -20,12 +20,12 @@ def test_appendix_and_sha():
 
 # ---- #386（2026-12-04 本人裁定）：3.8 Flash／Argon／gpt-oss 退出、Neon low 進 review ----
 
-def test_386_rev鏈含neon_low且排在hydrogen_low之後():
+def test_386_rev鏈含neon_low且排在helium_low之後():
     table = parse(RAW, POLICY)
     models = [s.model for s in table.roles['rev']]
     assert 'gemini-4-neon-low' in models
     assert models.count('gemini-4-neon-low') == 1
-    assert models.index('gemini-4-hydrogen-low') < models.index('gemini-4-neon-low')
+    assert models.index('gemini-helium-low') < models.index('gemini-4-neon-low')
     neon = next(s for s in table.roles['rev'] if s.model == 'gemini-4-neon-low')
     assert (neon.agent, neon.subscription, neon.tier, neon.family) == (
         'agy', 'antigravity-gemini', 'normal', 'google')
@@ -92,8 +92,8 @@ def test_469_整張表parse通過且muse_ember被zen的allow涵蓋():
 
 # 線上對齊閘門（#428）：repo 預設表是無同步表時的 fallback，內容須與線上 keys 庫的 role-rotation.json 一致。
 # 下面釘 roles 的正規化 sha256（含 effort、順序、flags）；改表時必須與線上一起改、並同步更新這個值。
-# 與線上 keys 庫同步改；PMO 以本檔 roles 內容更新線上（#464：追加 claude-company 格；#469：impl 第 4 格 flint-40b-free 換 muse-ember-1.1-free）。
-ONLINE_ROLES_SHA256 = '7d415b26e19f8580ba8c8ceb78494d78adf069ee3736b9801b9920ab2773a555'
+# 與線上 keys 庫同步改；PMO 以本檔 roles 內容更新線上（#464：追加 claude-company 格；#469：impl 第 4 格 flint-40b-free 換 muse-ember-1.1-free；#493：helium 取代 hydrogen）。
+ONLINE_ROLES_SHA256 = 'a11a5b8dd6b8d15cfe0a11188ffa7af5ea2db17903979fb3d798a4c8a7f2d164'
 
 
 def test_428_repo預設表roles與線上對齊快照一致():
@@ -102,6 +102,20 @@ def test_428_repo預設表roles與線上對齊快照一致():
     canon = json.dumps(roles, sort_keys=True, separators=(',', ':'), ensure_ascii=False)
     assert hashlib.sha256(canon.encode()).hexdigest() == ONLINE_ROLES_SHA256, (
         'repo 預設輪換表與線上對齊快照不同：改表請連同線上 keys 庫一起改，並更新 ONLINE_ROLES_SHA256')
+
+
+def test_493_rotation預設表agy_gemini格含helium不含hydrogen():
+    """#493：helium 同格同檔位取代 hydrogen；impl/qa/rev 含 helium-low、arch 含 helium-medium，皆不含 hydrogen。"""
+    table = parse(RAW, POLICY)
+    for role in ('impl', 'qa', 'rev', 'arch'):
+        models = [s.model for s in table.roles[role] if s.subscription == 'antigravity-gemini']
+        assert 'gemini-4-hydrogen-low' not in models
+        assert 'gemini-4-hydrogen-medium' not in models
+    for role in ('impl', 'qa', 'rev'):
+        models = [s.model for s in table.roles[role] if s.subscription == 'antigravity-gemini']
+        assert 'gemini-helium-low' in models
+    arch_models = [s.model for s in table.roles['arch'] if s.subscription == 'antigravity-gemini']
+    assert 'gemini-helium-medium' in arch_models
 
 
 def test_425_所有鏈不含openrouter格():

@@ -1,6 +1,6 @@
 ---
 name: model-rotation-survey
-description: 調查 Zen 免費、Ollama Cloud、Claude、ChatGPT／codex 的可用模型，更新 docs/model-rotation.md 並開 PR；`apply` 模式依 PR 上本人的 comment 修改。只准手動觸發。
+description: 調查 Zen 免費、Ollama Cloud、Claude、ChatGPT／codex、agy 的可用模型，更新 docs/model-rotation.md 並開 PR；`apply` 模式依 PR 上本人的 comment 修改。只准手動觸發。
 disable-model-invocation: true
 ---
 
@@ -69,6 +69,7 @@ disable-model-invocation: true
 | Ollama Cloud | `GET https://ollama.com/api/tags`，模型名以回傳為準（app／CLI 用 `<名>:cloud`） | 免 key | 回非 2xx 則整家標「查不到」 |
 | ChatGPT／codex | 官方訂閱登入模型說明 `https://learn.chatgpt.com/docs/models`；額度／冷卻說明 `https://learn.chatgpt.com/docs/pricing`；AA 分數來源同下列能力欄 | 免 key；不讀登入檔、不呼叫訂閱 API | 可用 id 查不到即標「查不到」；退役者不列為可用 |
 | Claude | 官方公開清單 `https://platform.claude.com/docs/en/models/overview` | 免 key；不用訂閱 token 打 API | 不列 |
+| agy | 本機執行 `agy models`（Mac 與 worker 皆可跑）取原樣輸出；AA 分數依各模型頁面（含各 effort 檔） | 只執行 `agy models`（CLI 內部用登入，不讀 `~/.gemini/antigravity-cli/`、不跑 `/login`／`/logout`） | 本機無 `agy` 指令或執行失敗則標「查不到」 |
 
 - Ollama Cloud 免 key：`/api/tags` 不帶 key 即可讀，不必經 resolve。日後若改要 key，依上列「抓不到」處理，不把 key 帶進 Claude Code。
 - 抓取只用公開 URL，不帶任何 key。
