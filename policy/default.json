@@ -43,11 +43,15 @@
           "gemini-4-hydrogen-medium",
           "gemini-4-hydrogen-high",
           "gemini-4-hydrogen-xhigh",
+          "gemini-helium-low",
+          "gemini-helium-medium",
+          "gemini-helium-high",
+          "gemini-helium-xhigh",
           "gemini-pro-orchestrator",
           "gemini-pro-orchestrator-neon",
           "gemini-pro-orchestrator-argon"
         ],
-        "default": "gemini-4-hydrogen-low"
+        "default": "gemini-helium-low"
       }
     },
     "antigravity-claude-oss": {

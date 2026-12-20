@@ -106,7 +106,7 @@ class LoadDefaultPolicyTests(unittest.TestCase):
             "claude-company": "claude-sonnet-5-5",
             "opencode-zen": "mimo-v2.6-flash-free",
             "ollama-cloud": "deepseek-v4.1-flash",
-            "antigravity-gemini": "gemini-4-hydrogen-low",
+            "antigravity-gemini": "gemini-helium-low",
             "antigravity-claude-oss": "claude-sonnet-5-5-medium",
             # #187 P4：default 為官方推薦、非退役的 gpt-6.1-sol
             "chatgpt-personal": "gpt-6.1-sol",
@@ -153,6 +153,8 @@ class LoadDefaultPolicyTests(unittest.TestCase):
             "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high",
             "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high",
             "gemini-4-hydrogen-xhigh",
+            "gemini-helium-low", "gemini-helium-medium", "gemini-helium-high",
+            "gemini-helium-xhigh",
             "gemini-pro-orchestrator", "gemini-pro-orchestrator-neon",
             "gemini-pro-orchestrator-argon",
         )
@@ -164,9 +166,9 @@ class LoadDefaultPolicyTests(unittest.TestCase):
         oss = policy.subscriptions["antigravity-claude-oss"]
         self.assertEqual(gemini.models_allow, gemini_expected)
         self.assertEqual(oss.models_allow, oss_expected)
-        self.assertEqual(len(gemini_expected) + len(oss_expected), 20)
+        self.assertEqual(len(gemini_expected) + len(oss_expected), 24)
         self.assertFalse(set(gemini_expected) & set(oss_expected))
-        self.assertEqual(gemini.models_default, "gemini-4-hydrogen-low")
+        self.assertEqual(gemini.models_default, "gemini-helium-low")
         self.assertEqual(oss.models_default, "claude-sonnet-5-5-medium")
         for sub, expected in ((gemini, gemini_expected), (oss, oss_expected)):
             self.assertEqual(sub.agents, ("agy",))

@@ -477,7 +477,7 @@ def test_legacy_policy_results_and_no_cooldown_gate(service):
     assert r['meta']['cooldown']['until'] == '2026-10-11T01:00:00Z'
     r = service.resolve('agy','google')
     assert r['meta']['subscription'] == 'antigravity-gemini'
-    assert r['meta']['model'] == 'gemini-4-hydrogen-low'
+    assert r['meta']['model'] == 'gemini-helium-low'
     assert service.resolve('codex','openai',data='real')['meta']['subscription'] == 'chatgpt-personal'
     assert service.role_candidates('arch','codex')['role'] == 'arch'
     assert service.role_candidates('PMO','claude-code')['role'] == 'PMO'

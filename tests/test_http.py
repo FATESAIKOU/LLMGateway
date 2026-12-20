@@ -1157,6 +1157,8 @@ class FactoryAntigravityHttpTest(ServerCase):
         "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high",
         "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high",
         "gemini-4-hydrogen-xhigh",
+        "gemini-helium-low", "gemini-helium-medium", "gemini-helium-high",
+        "gemini-helium-xhigh",
         "gemini-pro-orchestrator", "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator-argon",
     )
     OSS_MODELS = (
@@ -1210,7 +1212,7 @@ class FactoryAntigravityHttpTest(ServerCase):
         self.assertEqual(status, 200)
         data = self.json_of(payload)
         self.assertEqual(data["meta"]["subscription"], "antigravity-gemini")
-        self.assertEqual(data["meta"]["model"], "gemini-4-hydrogen-low")
+        self.assertEqual(data["meta"]["model"], "gemini-helium-low")
         self.assertEqual(data["env"], {})
 
     def test_model不在清單回403(self):
@@ -1229,7 +1231,7 @@ class FactoryAntigravityHttpTest(ServerCase):
         self.assertEqual(status, 200)
         items = {i["id"]: i for i in self.json_of(payload)["subscriptions"]}
         for sub, default, allow in (
-                ("antigravity-gemini", "gemini-4-hydrogen-low", self.GEMINI_MODELS),
+                ("antigravity-gemini", "gemini-helium-low", self.GEMINI_MODELS),
                 ("antigravity-claude-oss", "claude-sonnet-5-5-medium", self.OSS_MODELS)):
             with self.subTest(subscription=sub):
                 item = items[sub]

@@ -210,7 +210,7 @@ class JsonSchemaTest(RegistryCase):
             "claude-company": "claude-sonnet-5-5",  # #464
             "opencode-zen": "mimo-v2.6-flash-free",
             "ollama-cloud": "deepseek-v4.1-flash",
-            "antigravity-gemini": "gemini-4-hydrogen-low",
+            "antigravity-gemini": "gemini-helium-low",
             "antigravity-claude-oss": "claude-sonnet-5-5-medium",
             # #187 P4：Codex 的個人訂閱（default 走官方推薦、非退役的 gpt-6.1-sol）
             "chatgpt-personal": "gpt-6.1-sol",
@@ -502,6 +502,8 @@ class FactoryAntigravityTest(RegistryCase):
         "gemini-4-carbon-low", "gemini-4-carbon-medium", "gemini-4-carbon-high",
         "gemini-4-hydrogen-low", "gemini-4-hydrogen-medium", "gemini-4-hydrogen-high",
         "gemini-4-hydrogen-xhigh",
+        "gemini-helium-low", "gemini-helium-medium", "gemini-helium-high",
+        "gemini-helium-xhigh",
         "gemini-pro-orchestrator", "gemini-pro-orchestrator-neon", "gemini-pro-orchestrator-argon",
     )
     OSS_MODELS = (
@@ -529,7 +531,7 @@ class FactoryAntigravityTest(RegistryCase):
     def test_resolve不帶model回政策預設(self):
         payload = self.resolve("agy", "google")
         self.assertEqual(payload["meta"]["subscription"], "antigravity-gemini")
-        self.assertEqual(payload["meta"]["model"], "gemini-4-hydrogen-low")
+        self.assertEqual(payload["meta"]["model"], "gemini-helium-low")
         self.assertEqual(payload["env"], {})
 
     def test_舊路徑agy缺model釘住gemini管(self):
@@ -540,7 +542,7 @@ class FactoryAntigravityTest(RegistryCase):
         self.assertEqual(priorities, {"antigravity-gemini": 35, "antigravity-claude-oss": 36})
         payload = self.resolve("agy", "google")
         self.assertEqual(payload["meta"]["subscription"], "antigravity-gemini")
-        self.assertEqual(payload["meta"]["model"], "gemini-4-hydrogen-low")
+        self.assertEqual(payload["meta"]["model"], "gemini-helium-low")
         self.assertEqual(payload["env"], {})
 
     def test_model不在清單回403(self):
@@ -555,7 +557,7 @@ class FactoryAntigravityTest(RegistryCase):
     def test_list的available與usage(self):
         items = _by_id(self.list_items())
         for sub, default, allow in (
-                ("antigravity-gemini", "gemini-4-hydrogen-low", self.GEMINI_MODELS),
+                ("antigravity-gemini", "gemini-helium-low", self.GEMINI_MODELS),
                 ("antigravity-claude-oss", "claude-sonnet-5-5-medium", self.OSS_MODELS)):
             with self.subTest(subscription=sub):
                 item = items[sub]
@@ -3028,10 +3030,14 @@ _PRE_PR1_SNAPSHOT = {'list': [{'agents': ['opencode'],
                                 'gemini-4-hydrogen-medium',
                                 'gemini-4-hydrogen-high',
                                 'gemini-4-hydrogen-xhigh',
+                                'gemini-helium-low',
+                                'gemini-helium-medium',
+                                'gemini-helium-high',
+                                'gemini-helium-xhigh',
                                 'gemini-pro-orchestrator',
                                 'gemini-pro-orchestrator-neon',
                                 'gemini-pro-orchestrator-argon'],
-                      'default': 'gemini-4-hydrogen-low'},
+                      'default': 'gemini-helium-low'},
            'priority': 35,
            'provider': 'google',
            'schema': 1},
