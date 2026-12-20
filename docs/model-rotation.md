@@ -174,6 +174,34 @@ claude-sonnet-5-5-medium	Claude Sonnet 5.5 (Medium)
 claude-sonnet-5-5-high	Claude Sonnet 5.5 (High)
 ```
 
+**現況（2026-12-20）**：本機 worker 執行 `agy models`（讀取日期 2026-12-20）原樣輸出共 23 個 id。與 2026-12-04 清單比對：新增 `gemini-helium-{low,medium,high,xhigh}` 4 個 id，減少 `gemini-pro-orchestrator-argon` 1 個 id，其餘相同：
+
+```
+gemini-4-neon-high            Gemini Neon (High)
+gemini-4-neon-xhigh           Gemini Neon (XHigh)
+gemini-4-neon-medium          Gemini Neon (Medium)
+gemini-4-neon-low             Gemini Neon (Low)
+gemini-4-carbon-medium        Gemini Carbon (Medium)
+gemini-4-carbon-high          Gemini Carbon (High)
+gemini-4-carbon-low           Gemini Carbon (Low)
+gemini-helium-high            Gemini Helium (High)
+gemini-helium-xhigh           Gemini Helium (XHigh)
+gemini-helium-medium          Gemini Helium (Medium)
+gemini-helium-low             Gemini Helium (Low)
+gemini-4-hydrogen-high        Gemini Hydrogen (High)
+gemini-4-hydrogen-xhigh       Gemini Hydrogen (XHigh)
+gemini-4-hydrogen-medium      Gemini Hydrogen (Medium)
+gemini-4-hydrogen-low         Gemini Hydrogen (Low)
+gemini-pro-orchestrator-neon  Orchestrator (Neon)
+gemini-pro-orchestrator       Orchestrator (Carbon)
+claude-opus-5-5-low           Claude Opus 5.5 (Low)
+claude-opus-5-5-medium        Claude Opus 5.5 (Medium)
+claude-opus-5-5-high          Claude Opus 5.5 (High)
+claude-sonnet-5-5-low         Claude Sonnet 5.5 (Low)
+claude-sonnet-5-5-medium      Claude Sonnet 5.5 (Medium)
+claude-sonnet-5-5-high        Claude Sonnet 5.5 (High)
+```
+
 **2026-12-04 #386 輪換鏈（本人裁定）**：`policy/role-rotation.default.json` 的 rev 鏈在 `gemini-4-hydrogen-medium`（41）之後加入 `gemini-4-neon-low`（44，落在 review 區間 33–46）；arch 鏈維持 `gemini-4-hydrogen-high`；impl／qa 鏈原本的 agy 格（`gemini-3.8-flash-medium`）已移除，Neon 的 medium／high／xhigh 不進鏈。`policy/default.json` 的 Gemini 管 `models.default` 由 `gemini-3.8-flash-low` 改為 `gemini-4-hydrogen-low`（allow 內 effort 最低的一格）。
 
 **2026-12-04 #388 輪換鏈（本人裁定）**：`policy/role-rotation.default.json` 的 impl／qa 鏈刪掉 3 格已退出的免費模型（`glm-5.3-flash-free`、`tidepool-alpha-free`、`recursive/flint-v1.0:free`），並在原 `flint-v1.0` 的位置改放 `recursive/flint-v1.1:free`（屬性與分數沿用 v1.0，不另加分數欄）；rev／arch 鏈不動。`policy/default.json` 的 allow 不用改：zen 的 `*-free` 與 openrouter 的 `*:free` 已涵蓋新模型。
@@ -206,6 +234,31 @@ claude-sonnet-5-5-high	Claude Sonnet 5.5 (High)
 | `claude-opus-5-5` | low | 35 | https://artificialanalysis.ai/models/claude-opus-5-5；2026-11-14 | 官方數字 |
 | `claude-opus-5-5` | medium | 48 | https://artificialanalysis.ai/models/claude-opus-5-5；2026-11-14 | 官方數字 |
 | `claude-opus-5-5` | high | 52 | https://artificialanalysis.ai/models/claude-opus-5-5；2026-11-14 | 官方數字 |
+
+#### AA Intelligence Index v5.1 重讀（2026-12-20 讀取）
+
+AA 已將 Intelligence Index 由 v5.0.1／v5.0.2 升級為 **v5.1**（納入 9 項評測：AA-Briefcase v1.1、AutomationBench-AA v1.5、Terminal-Bench 4.1、FrontierCode-AA 2.0、AA-Omniscience v1.1、GDP.pdf v1.1、HLE-Diamond、FrontierPhysics 等），因此同模型分數與上表（v5.0.1／v5.0.2）不同。下表保留上表歷史分數不覆蓋，另列 v5.1 實測值（各 effort 檔之每任務成本於靜態 HTML 未見逐檔數值，標「查不到」）：
+
+| 模型 | effort | AA v5.1 分數（原值） | 每任務成本 | 來源 URL＋日期 | 備註 |
+|---|---|---|---|---|---|
+| `gemini-helium` | low | 25（25.11） | 查不到 | https://artificialanalysis.ai/models/gemini-helium；2026-12-20 | 達 impl／qa 下限 25 |
+| `gemini-helium` | medium | 40（39.92） | 查不到 | https://artificialanalysis.ai/models/gemini-helium；2026-12-20 | 落在 impl／qa（25–40）上限與 rev（33–46）區間 |
+| `gemini-helium` | high | 50（49.81） | 查不到 | https://artificialanalysis.ai/models/gemini-helium；2026-12-20 | 落在 arch（42–51）區間 |
+| `gemini-helium` | xhigh | 55（54.76） | 查不到 | https://artificialanalysis.ai/models/gemini-helium；2026-12-20 | 高於 arch 上限 51 |
+| `gemini-4-hydrogen` | low | 22（22.03） | 查不到 | https://artificialanalysis.ai/models/gemini-4-hydrogen；2026-12-20 | **低於 impl／rev 下限 25**（v5.0.1 原為 27） |
+| `gemini-4-hydrogen` | medium | 36（35.98） | 查不到 | https://artificialanalysis.ai/models/gemini-4-hydrogen；2026-12-20 | 落在 impl／qa（25–40）與 rev（33–46）區間（v5.0.1 原為 41） |
+| `gemini-4-hydrogen` | high | 47（46.77） | 查不到 | https://artificialanalysis.ai/models/gemini-4-hydrogen；2026-12-20 | 落在 arch（42–51）區間（v5.0.1 原為 51） |
+| `gemini-4-hydrogen` | xhigh | 50（49.93） | 查不到 | https://artificialanalysis.ai/models/gemini-4-hydrogen；2026-12-20 | 落在 arch（42–51）區間（v5.0.1 原為 54） |
+| `gemini-4-neon` | low | 39（38.80） | 查不到 | https://artificialanalysis.ai/models/gemini-4-neon；2026-12-20 | 落在 rev（33–46）區間（v5.0.1 原為 44） |
+| `gemini-4-neon` | medium | 51（50.51） | 查不到 | https://artificialanalysis.ai/models/gemini-4-neon；2026-12-20 | 落在 arch（42–51）區間（v5.0.1 原為 55） |
+| `gemini-4-neon` | high | 57（56.83） | 查不到 | https://artificialanalysis.ai/models/gemini-4-neon；2026-12-20 | 高於 arch 上限 51（v5.0.1 原為 60） |
+| `gemini-4-neon` | xhigh | 59（59.10） | 查不到 | https://artificialanalysis.ai/models/gemini-4-neon；2026-12-20 | 高於 arch 上限 51（v5.0.1 原為 61／v5.0.2 原為 62） |
+
+#### 提案（2026-12-20，待本人裁定）
+
+1. **impl／qa**：現有 `gemini-4-hydrogen-low` 在 AA v5.1 降至 **22**，已低於 impl／qa 下限 **25**。建議以 `gemini-helium-low`（v5.1 **25**）替換 `gemini-4-hydrogen-low`，並在 `policy/default.json` 的 `antigravity-gemini.models.allow` 加入 `gemini-helium-low`（並可視需求將 `models.default` 改為 `gemini-helium-low`）。
+2. **rev**：現有 `gemini-4-hydrogen-medium`（v5.1 **36**）與 `gemini-4-neon-low`（v5.1 **39**）皆仍在 rev 區間（33–46）內；`gemini-helium-medium`（v5.1 **40**）亦落在 rev 區間且略高於前兩者，建議先將 `gemini-helium-medium` 加入 allow 並實測可用性與速度後，再決定是否補進或替換 rev 格。
+3. **arch**：現有 `gemini-4-hydrogen-high`（v5.1 **47**）仍在 arch 區間（42–51）；`gemini-helium-high`（v5.1 **50**）亦在區間內，暫不急於替換，可維持現狀或待實測後評估。
 
 註：外部文件 上層計畫 handbook/model-rotation.md（v4.3.2 尺度，不在本 repo）曾標記 hydrogen medium「≈45（推估）」、argon medium「≈44（推估）」，AA 目前官方值為 41／48。另 Claude 系列在 AA 另有較高檔位（`claude-sonnet-5-5` Xhigh 50、Max 55；`claude-opus-5-5` Xhigh 57、Max 59），Antigravity 政策未列此 effort。
 
