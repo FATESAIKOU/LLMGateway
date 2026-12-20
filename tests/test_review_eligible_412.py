@@ -17,7 +17,7 @@ REVIEW_ELIGIBLE_MODELS = (
     'agy/gemini-4-hydrogen-low',
     'agy/gemini-4-hydrogen-medium',
     'agy/gemini-4-neon-low',
-    # 待 MyPMO 白名單合併後兩邊一致
+    # MyPMO 白名單已含 helium 各檔（MyPMO PR #813，2026-12-20 合併）；hydrogen-low／medium 過渡期仍合格
     'agy/gemini-helium-low',
     'agy/gemini-helium-medium',
     'anthropic/claude-haiku-5-5',
@@ -34,7 +34,7 @@ REVIEW_ELIGIBLE_MODELS = (
     'google/gemini-4-hydrogen',
     'google/gemini-4-hydrogen-low',
     'google/gemini-4-hydrogen-medium',
-    # 待 MyPMO 白名單合併後兩邊一致
+    # MyPMO 白名單已含 helium 各檔（MyPMO PR #813，2026-12-20 合併）；hydrogen-low／medium 過渡期仍合格
     'google/gemini-helium',
     'google/gemini-helium-low',
     'google/gemini-helium-medium',
@@ -52,7 +52,7 @@ EXPECTED_ELIGIBLE_SNAPSHOT = frozenset({
     'agy/gemini-4-hydrogen-low',
     'agy/gemini-4-hydrogen-medium',
     'agy/gemini-4-neon-low',
-    # 待 MyPMO 白名單合併後兩邊一致
+    # MyPMO 白名單已含 helium 各檔（MyPMO PR #813，2026-12-20 合併）；hydrogen-low／medium 過渡期仍合格
     'agy/gemini-helium-low',
     'agy/gemini-helium-medium',
     'anthropic/claude-haiku-5-5',
@@ -69,7 +69,7 @@ EXPECTED_ELIGIBLE_SNAPSHOT = frozenset({
     'google/gemini-4-hydrogen',
     'google/gemini-4-hydrogen-low',
     'google/gemini-4-hydrogen-medium',
-    # 待 MyPMO 白名單合併後兩邊一致
+    # MyPMO 白名單已含 helium 各檔（MyPMO PR #813，2026-12-20 合併）；hydrogen-low／medium 過渡期仍合格
     'google/gemini-helium',
     'google/gemini-helium-low',
     'google/gemini-helium-medium',

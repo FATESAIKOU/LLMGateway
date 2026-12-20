@@ -563,7 +563,7 @@ list 的每一筆多 `usage` 與 `available_again_at`，resolve 的 `meta` 多�
       "gemini-pro-orchestrator-neon",
       "gemini-pro-orchestrator-argon"
     ],
-    "default": "gemini-4-hydrogen-low"
+    "default": "gemini-helium-low"
   }
 }
 ```

@@ -142,7 +142,7 @@ class LoadDefaultPolicyTests(unittest.TestCase):
         self.assertTrue(_covered(zen, "spark-2-free"))  # 其他 *-free 的 id
         self.assertFalse(_covered(zen, "muse-spark-1.3"))  # 付費的 id
 
-    def test_antigravity兩管出廠20個字面模型id(self):
+    def test_antigravity兩管出廠24個字面模型id(self):
         # #347 §5.1（修訂 3f）：antigravity 拆兩管，依 `agy models` 分組。
         # #386（2026-12-04 本人裁定）：3.8 Flash 三格、Argon 三格與 gpt-oss-120b-medium
         # 已從 agy 消失，Gemini 管 20→14、claude 管 7→6，兩份清單合起來 20 個、不重疊。

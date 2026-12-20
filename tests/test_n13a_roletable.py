@@ -20,7 +20,7 @@ def test_appendix_and_sha():
 
 # ---- #386（2026-12-04 本人裁定）：3.8 Flash／Argon／gpt-oss 退出、Neon low 進 review ----
 
-def test_386_rev鏈含neon_low且排在hydrogen_low之後():
+def test_386_rev鏈含neon_low且排在helium_low之後():
     table = parse(RAW, POLICY)
     models = [s.model for s in table.roles['rev']]
     assert 'gemini-4-neon-low' in models

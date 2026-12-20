@@ -536,7 +536,7 @@ class FactoryAntigravityTest(RegistryCase):
 
     def test_舊路徑agy缺model釘住gemini管(self):
         # PM 裁定：claude-oss priority 36、gemini 35；舊路徑 resolve?agent=agy&provider=google
-        # 不帶 model 必須落到 gemini 管的預設（#386 起 gemini-4-hydrogen-low；不因兩管並存而換管）
+        # 不帶 model 必須落到 gemini 管的預設（#493 起 gemini-helium-low；不因兩管並存而換管）
         priorities = {s.name: s.priority for s in load_policy(POLICY_PATH).subscriptions.values()
                       if s.name.startswith("antigravity")}
         self.assertEqual(priorities, {"antigravity-gemini": 35, "antigravity-claude-oss": 36})

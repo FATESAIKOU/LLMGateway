@@ -50,7 +50,7 @@
 
 ## 表
 
-標「主觀」的是 AI 判斷，非實測。terminal、coding 兩欄：AA 的 Terminal-Bench／Coding Index 公開頁面本輪抓不到（對應 evaluations 頁 404 或只列 3 筆），一律「查不到」。「官方數字」的 Intelligence Index 取自 AA 榜單（頁面被截斷，榜上未見的標「主觀」）。排除：Zen 的 `jev-1.13`、`jev-1.14`（輸入收費）不列；Zen 價格表列 Free 但 id 未出現在 `/inference/v1/models` 的 `tidepool-alpha-free` 不列。本輪（2026-12-18）：Zen 的 `seaglass-alpha-free` 已不在價格表與 `/inference/v1/models`，移除；Ollama 新增 `deepseek-v4.1-flash:1214`（AA 同名 DeepSeek V4.1 Flash 1214 Max 41，列入）與 `clef-2:35b-a3b`（AA 榜單未見，榜上沒有的綜合分須 AI 判斷，本輪不代判，未列）；ChatGPT 新增 `gpt-6.3-astra`（官方推薦，AA Max 64，列入）；`gpt-6.2-astra` 與 Ollama 的 `deepseek-v4.1-flash`、`deepseek-v4.1-flash:1017`、Zen 的 `deepseek-v4.1-flash-free` 本輪 AA 榜單未見，沿用上輪值並改標主觀、待確認；`tidepool-alpha-free` 仍不列（價格表 Free，但未出現在 `/inference/v1/models`）。上一輪（2026-12-12）Ollama 的 `minimax-m2.7`、`mistral-large-3:675b` 已不在 `/api/tags`，移除；Zen 的 `flint-40b-free` 已不在清單，改列 `flint-v1.1-free`，並新增 `muse-ember-1.1-free`、`subq-savant-1.4-free`。ChatGPT／codex 的 `gpt-6.1-sol`、`gpt-6-astra` 本輪 AA 榜單未見，分數沿用上輪 AA 模型頁並標「主觀」，待 PMO 確認；`gpt-6-sol`（官方頁只列為替換建議、不在推薦列）、`gpt-5.5`（已退役）不列。
+標「主觀」的是 AI 判斷，非實測。綜合／抽象欄為 AA v5.0.x 尺（2026-12-18 讀取），未換算 v5.1；v5.1 重讀見 §②。terminal、coding 兩欄：AA 的 Terminal-Bench／Coding Index 公開頁面本輪抓不到（對應 evaluations 頁 404 或只列 3 筆），一律「查不到」。「官方數字」的 Intelligence Index 取自 AA 榜單（頁面被截斷，榜上未見的標「主觀」）。排除：Zen 的 `jev-1.13`、`jev-1.14`（輸入收費）不列；Zen 價格表列 Free 但 id 未出現在 `/inference/v1/models` 的 `tidepool-alpha-free` 不列。本輪（2026-12-18）：Zen 的 `seaglass-alpha-free` 已不在價格表與 `/inference/v1/models`，移除；Ollama 新增 `deepseek-v4.1-flash:1214`（AA 同名 DeepSeek V4.1 Flash 1214 Max 41，列入）與 `clef-2:35b-a3b`（AA 榜單未見，榜上沒有的綜合分須 AI 判斷，本輪不代判，未列）；ChatGPT 新增 `gpt-6.3-astra`（官方推薦，AA Max 64，列入）；`gpt-6.2-astra` 與 Ollama 的 `deepseek-v4.1-flash`、`deepseek-v4.1-flash:1017`、Zen 的 `deepseek-v4.1-flash-free` 本輪 AA 榜單未見，沿用上輪值並改標主觀、待確認；`tidepool-alpha-free` 仍不列（價格表 Free，但未出現在 `/inference/v1/models`）。上一輪（2026-12-12）Ollama 的 `minimax-m2.7`、`mistral-large-3:675b` 已不在 `/api/tags`，移除；Zen 的 `flint-40b-free` 已不在清單，改列 `flint-v1.1-free`，並新增 `muse-ember-1.1-free`、`subq-savant-1.4-free`。ChatGPT／codex 的 `gpt-6.1-sol`、`gpt-6-astra` 本輪 AA 榜單未見，分數沿用上輪 AA 模型頁並標「主觀」，待 PMO 確認；`gpt-6-sol`（官方頁只列為替換建議、不在推薦列）、`gpt-5.5`（已退役）不列。
 
 | 模型名 | 比例 | terminal | coding | 抽象架構設計 | 綜合 | 提供商 | 可用的 agent | 計入週用量節流 | 來源與讀取日期 |
 |---|---|---|---|---|---|---|---|---|---|
@@ -174,7 +174,36 @@ claude-sonnet-5-5-medium	Claude Sonnet 5.5 (Medium)
 claude-sonnet-5-5-high	Claude Sonnet 5.5 (High)
 ```
 
-**現況（2026-12-20）**：本機 worker 執行 `agy models`（讀取日期 2026-12-20）原樣輸出共 23 個 id。與 2026-12-04 清單比對，差異如下，其餘同 12-04：
+**現況（2026-12-20）**：本機 worker 執行 `agy models`（讀取日期 2026-12-20）原樣輸出共 23 個 id：
+
+```text
+Fetching available models...
+gemini-4-neon-high	Gemini Neon (High)
+gemini-4-neon-xhigh	Gemini Neon (XHigh)
+gemini-4-neon-medium	Gemini Neon (Medium)
+gemini-4-neon-low	Gemini Neon (Low)
+gemini-4-carbon-medium	Gemini Carbon (Medium)
+gemini-4-carbon-high	Gemini Carbon (High)
+gemini-4-carbon-low	Gemini Carbon (Low)
+gemini-helium-high	Gemini Helium (High)
+gemini-helium-xhigh	Gemini Helium (XHigh)
+gemini-helium-medium	Gemini Helium (Medium)
+gemini-helium-low	Gemini Helium (Low)
+gemini-4-hydrogen-high	Gemini Hydrogen (High)
+gemini-4-hydrogen-xhigh	Gemini Hydrogen (XHigh)
+gemini-4-hydrogen-medium	Gemini Hydrogen (Medium)
+gemini-4-hydrogen-low	Gemini Hydrogen (Low)
+gemini-pro-orchestrator-neon	Orchestrator (Neon)
+gemini-pro-orchestrator	Orchestrator (Carbon)
+claude-opus-5-5-low	Claude Opus 5.5 (Low)
+claude-opus-5-5-medium	Claude Opus 5.5 (Medium)
+claude-opus-5-5-high	Claude Opus 5.5 (High)
+claude-sonnet-5-5-low	Claude Sonnet 5.5 (Low)
+claude-sonnet-5-5-medium	Claude Sonnet 5.5 (Medium)
+claude-sonnet-5-5-high	Claude Sonnet 5.5 (High)
+```
+
+與 2026-12-04 清單比對，差異如下，其餘同 12-04：
 
 - 新增：`gemini-helium-low`、`gemini-helium-medium`、`gemini-helium-high`、`gemini-helium-xhigh`（4 個 id）
 - 減少：`gemini-pro-orchestrator-argon`（1 個 id）
@@ -242,7 +271,7 @@ AA 已將 Intelligence Index 由 v5.0.1／v5.0.2 升級為 **v5.1**（納入 9 �
    - **rev**：`gemini-4-hydrogen-low` → `gemini-helium-low`（`gemini-4-neon-low` 維持不動）
    - **arch**：`gemini-4-hydrogen-medium` → `gemini-helium-medium`
 
-註：外部文件 上層計畫 handbook/model-rotation.md（v4.3.2 尺度，不在本 repo）曾標記 hydrogen medium「≈45（推估）」、argon medium「≈44（推估）」，AA 目前官方值為 41／48。另 Claude 系列在 AA 另有較高檔位（`claude-sonnet-5-5` Xhigh 50、Max 55；`claude-opus-5-5` Xhigh 57、Max 59），Antigravity 政策未列此 effort。
+註：外部文件 上層計畫 handbook/model-rotation.md（v4.3.2 尺度，不在本 repo）曾標記 hydrogen medium「≈45（推估）」、argon medium「≈44（推估）」，AA 目前官方值為 41／48（v5.0.1）。另 Claude 系列在 AA 另有較高檔位（`claude-sonnet-5-5` Xhigh 50、Max 55；`claude-opus-5-5` Xhigh 57、Max 59），Antigravity 政策未列此 effort。
 
 agy 可見但不放行（#217，2026-11-20）：下列在 agy 的模型清單裡看得到（orchestrator 兩個是 agy 1.5.13 在 PMO 帳號的清單，帳號／版本條件見下），但**不在** `policy/default.json` 的 allow，resolve 會 403，不進輪換。**2026-12-04 補記**：`gpt-oss-120b-medium` 已不在 `agy models`（見本節開頭現況）；`gemini-4-neon` 的 medium／high／xhigh 自 2026-11-28 起已在 allow 內，下面第一條保留為 #217 當時的判斷紀錄。
 
