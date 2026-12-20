@@ -23,6 +23,62 @@
 
 #417 唯讀查詢：`GET /v1/rotation` 回 `resolve?role=` 實際使用的完整輪換表快照（與 resolve 同一份，不依 agent、data 或候選篩選；每格明列 agent、subscription、model、effort、tier、family、short_only、unscored）。`GET /v1/roster` 與 `GET /v1/roster/{role}` 回角色名冊屬性（單席、預設 harness id、是否必須明寫），不含模型。三者沿用既有 `roles` 操作授權，業務回應帶 `Cache-Control: no-store`。
 
+## v5.1 角色區間（方案 B）
+
+v5.1 尺（本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 AA 官方換算）；原 v5.0.x 區間 25–40／33–46／42–51 保留為歷史。
+
+| 角色 | v5.1 區間（方案 B） | 原 v5.0.x 區間（歷史） |
+|---|---:|---:|
+| impl | 21–36 | 25–40 |
+| qa | 21–36 | 25–40 |
+| rev | 29–42 | 33–46 |
+| arch | 38–47 | 42–51 |
+
+- **換算方法**：採 7 個同模型同 effort 錨點（Haiku medium 25→22、Sonnet low 26→23、Hydrogen low 27→22、Sonnet medium 31→28、Terra medium 38→34、Hydrogen medium 41→36、Neon low 44→39），Δ 平均 −4，下界取 `floor`、上界取 `ceil`。
+- **限制**：樣本只有 7 點、高分段外推不穩、非 AA 官方換算。
+
+### 現行輪換鏈在 B 下的逐格對照
+
+表頭說明：現行輪換鏈逐格表的「舊界／A／B」欄是拿 **v5.1 新值**去比三組區間，不是拿舊值比舊界（下表只列 B）。**出界不等於違反政策、是否換鏈由本人另排。**
+
+| 角色 | 訂閱／模型／effort | v5.1 新值 | B 區間內／出界 |
+|---|---|---|---|
+| impl | `opencode-zen` / `deepseek-v4.1-flash-free` / high | 查不到 | 查不到 |
+| impl | `opencode-zen` / `mimo-v2.6-flash-free` / 未指定 | 查不到 | 查不到 |
+| impl | `opencode-zen` / `hy4-flash-free` / 未指定 | 查不到 | 查不到 |
+| impl | `opencode-zen` / `muse-ember-1.1-free` / 未指定 | 查不到 | 查不到 |
+| impl | `opencode-zen` / `nemotron-3.5-super-vl-free` / 未指定 | 查不到 | 查不到 |
+| impl | `opencode-zen` / `nemotron-3.5-lightning-free` / 未指定 | 查不到 | 查不到 |
+| impl | `chatgpt-personal` / `gpt-6.1-terra` / medium | 34 | 區間內 |
+| impl | `antigravity-gemini` / `gemini-helium-low` / 未指定 | 25 | 區間內 |
+| impl | `antigravity-claude-oss` / `claude-sonnet-5-5-low` / 未指定 | 23 | 區間內 |
+| impl | `ollama-cloud` / `deepseek-v4.1-flash` / high | 查不到 | 查不到 |
+| impl | `claude-personal` / `claude-haiku-5-5` / medium | 22 | 區間內 |
+| impl | `claude-company` / `claude-haiku-5-5` / medium | 22 | 區間內 |
+| qa | `opencode-zen` / `deepseek-v4.1-flash-free` / high | 查不到 | 查不到 |
+| qa | `chatgpt-personal` / `gpt-6.1-terra` / medium | 34 | 區間內 |
+| qa | `antigravity-gemini` / `gemini-helium-low` / 未指定 | 25 | 區間內 |
+| qa | `antigravity-claude-oss` / `claude-sonnet-5-5-low` / 未指定 | 23 | 區間內 |
+| qa | `ollama-cloud` / `deepseek-v4.1-flash` / high | 查不到 | 查不到 |
+| qa | `claude-personal` / `claude-haiku-5-5` / medium | 22 | 區間內 |
+| qa | `claude-company` / `claude-haiku-5-5` / medium | 22 | 區間內 |
+| rev | `opencode-zen` / `deepseek-v4.1-flash-free` / high | 查不到 | 查不到 |
+| rev | `chatgpt-personal` / `gpt-6.1-terra` / medium | 34 | 區間內 |
+| rev | `antigravity-gemini` / `gemini-helium-low` / 未指定 | 25 | 出界 |
+| rev | `antigravity-gemini` / `gemini-4-neon-low` / 未指定 | 39 | 區間內 |
+| rev | `antigravity-claude-oss` / `claude-sonnet-5-5-low` / 未指定 | 23 | 出界 |
+| rev | `ollama-cloud` / `deepseek-v4.1-flash` / high | 查不到 | 查不到 |
+| rev | `claude-personal` / `claude-haiku-5-5` / medium | 22 | 出界 |
+| rev | `claude-company` / `claude-haiku-5-5` / medium | 22 | 出界 |
+| rev | `claude-personal` / `claude-sonnet-5-5` / medium | 28 | 出界 |
+| rev | `claude-company` / `claude-sonnet-5-5` / medium | 28 | 出界 |
+| arch | `chatgpt-personal` / `gpt-6.1-terra` / medium | 34 | 出界 |
+| arch | `antigravity-gemini` / `gemini-helium-medium` / 未指定 | 40 | 區間內 |
+| arch | `antigravity-claude-oss` / `claude-sonnet-5-5-medium` / 未指定 | 28 | 出界 |
+| arch | `ollama-cloud` / `deepseek-v4.1-flash` / max | 查不到 | 查不到 |
+| arch | `claude-personal` / `claude-sonnet-5-5` / medium | 28 | 出界 |
+| arch | `claude-company` / `claude-sonnet-5-5` / medium | 28 | 出界 |
+
 ## 第二個 Claude 訂閱：claude-company（#464）
 
 - 政策（`policy/default.json`）：`claude-company` 與 `claude-personal` 同型（只給原版 Claude Code、`privacy` real、`models.allow` `*`），`priority` 41（personal 為 40）；`availability_enabled` 為 false，不列入可用性探測，但 list／resolve 看得到。
@@ -243,7 +299,7 @@ claude-sonnet-5-5-high	Claude Sonnet 5.5 (High)
 
 #### AA Intelligence Index v5.1 重讀（2026-12-20 讀取）
 
-AA 已將 Intelligence Index 由 v5.0.1／v5.0.2 升級為 **v5.1**（納入 9 項評測：AA-Briefcase v1.1、AutomationBench-AA v1.5、Terminal-Bench 4.1、FrontierCode-AA 2.0、AA-Omniscience v1.1、GDP.pdf v1.1、HLE-Diamond、FrontierPhysics 等），因此同模型分數與上表（v5.0.1／v5.0.2）不同。下表為 **v5.1 尺度**；各角色區間（impl／qa 25–40、rev 33–46、arch 42–51）是以 v5.0.x 尺度訂的，尚未換算，不可與 v5.1 分數直接比較。下表保留上表歷史分數不覆蓋，另列 v5.1 實測值（各 effort 檔之每任務成本於靜態 HTML 未見逐檔數值，標「查不到」）：
+AA 已將 Intelligence Index 由 v5.0.1／v5.0.2 升級為 **v5.1**（納入 9 項評測：AA-Briefcase v1.1、AutomationBench-AA v1.5、Terminal-Bench 4.1、FrontierCode-AA 2.0、AA-Omniscience v1.1、GDP.pdf v1.1、HLE-Diamond、FrontierPhysics 等），因此同模型分數與上表（v5.0.1／v5.0.2）不同。下表為 **v5.1 尺度**；各角色區間已換算為 **v5.1 尺**（impl／qa 21–36、rev 29–42、arch 38–47；本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 AA 官方換算；原 v5.0.x 區間 25–40／33–46／42–51 保留為歷史）。下表保留上表歷史分數不覆蓋，另列 v5.1 實測值（各 effort 檔之每任務成本於靜態 HTML 未見逐檔數值，標「查不到」）：
 
 | 模型 | effort | AA v5.1 分數（原值） | 每任務成本 | 來源 URL＋日期 | 備註 |
 |---|---|---|---|---|---|
@@ -275,9 +331,9 @@ AA 已將 Intelligence Index 由 v5.0.1／v5.0.2 升級為 **v5.1**（納入 9 �
 
 agy 可見但不放行（#217，2026-11-20）：下列在 agy 的模型清單裡看得到（orchestrator 兩個是 agy 1.5.13 在 PMO 帳號的清單，帳號／版本條件見下），但**不在** `policy/default.json` 的 allow，resolve 會 403，不進輪換。**2026-12-04 補記**：`gpt-oss-120b-medium` 已不在 `agy models`（見本節開頭現況）；`gemini-4-neon` 的 medium／high／xhigh 自 2026-11-28 起已在 allow 內，下面第一條保留為 #217 當時的判斷紀錄。
 
-- `gemini-4-neon` medium（55）、high（60）、xhigh（61）：分數高於期七三個區間（impl／qa 25–40、review 33–46、架構師 42–51；上層計畫#383 的輪換表定義，本 repo 只寫聯集 25–51）；只放行 low（44，落在 review 與架構師區間）。既有 allow 的 `gemini-4-hydrogen-xhigh`（54）、`claude-opus-5-5-high`（52）早於期七，這次沒有調整；本判準只用在新增。
+- `gemini-4-neon` medium（55）、high（60）、xhigh（61）：分數高於期七三個區間（impl／qa 25–40、review 33–46、架構師 42–51，原 v5.0.x 尺；上層計畫#383 的輪換表定義，本 repo 只寫聯集 25–51）；只放行 low（44，落在 review 與架構師區間）。既有 allow 的 `gemini-4-hydrogen-xhigh`（54）、`claude-opus-5-5-high`（52）早於期七，這次沒有調整；本判準只用在新增。
 - `gemini-pro-orchestrator-neon`（Orchestrator (Neon)）、`gemini-pro-orchestrator-g1-pro`（Orchestrator (Argon)）：AA 無分數（`gemini-pro-orchestrator-neon` 的 AA 頁面 404、榜上沒有）；是組合管線而非單一模型，用量可能重複計算。官方 `agy changelog`（1.5.10 條）寫：Orchestrator 以 Carbon 或 Argon 規劃、交給 Gemini 4 Hydrogen (High) 執行，且只在 Gemini Enterprise／ADC 登入出現；官方 blog〈Gemini 4 Neon in Google Antigravity〉（2026-11-18，https://antigravity.google/blog/gemini-4-neon-in-google-antigravity ）寫 Orchestrator 現在支援 Neon 當 planner、Hydrogen 當 executor（官方 changelog 1.5.10 條只寫過 Carbon／Argon 規劃）。所以「組合管線」成立，結論仍是不放（AA 無分數、非單一模型、用量可能重複計算、不能指定 effort）。
-- `gpt-oss-120b-medium`：AA 上 `gpt-oss-120b` 為 High 4（沒有 medium 檔，2026-11-20 讀取），遠低於期七區間（下限 25），且不在輪換。**已退出**（2026-12-04 起不在 `agy models`，也不再列於 allow）。
+- `gpt-oss-120b-medium`：AA 上 `gpt-oss-120b` 為 High 4（沒有 medium 檔，2026-11-20 讀取），遠低於期七區間（下限 25，原 v5.0.x 尺），且不在輪換。**已退出**（2026-12-04 起不在 `agy models`，也不再列於 allow）。
 
 ### ③ 免費（v5.0.1，官方）
 
