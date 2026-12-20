@@ -93,7 +93,7 @@ def test_469_整張表parse通過且muse_ember被zen的allow涵蓋():
 # 線上對齊閘門（#428）：repo 預設表是無同步表時的 fallback，內容須與線上 keys 庫的 role-rotation.json 一致。
 # 下面釘 roles 的正規化 sha256（含 effort、順序、flags）；改表時必須與線上一起改、並同步更新這個值。
 # 與線上 keys 庫同步改；PMO 以本檔 roles 內容更新線上（#464：追加 claude-company 格；#469：impl 第 4 格 flint-40b-free 換 muse-ember-1.1-free；#493：helium 取代 hydrogen）。
-ONLINE_ROLES_SHA256 = 'a11a5b8dd6b8d15cfe0a11188ffa7af5ea2db17903979fb3d798a4c8a7f2d164'
+ONLINE_ROLES_SHA256 = '8c40a2fc4ec86cfd639558eeedba0ef469316aabb6afac186e511337aca9c128'
 
 
 def test_428_repo預設表roles與線上對齊快照一致():

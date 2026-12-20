@@ -72,12 +72,12 @@ v5.1 尺（本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 A
 | rev | `claude-company` / `claude-haiku-5-5` / medium | 22 | 出界 |
 | rev | `claude-personal` / `claude-sonnet-5-5` / medium | 28 | 出界 |
 | rev | `claude-company` / `claude-sonnet-5-5` / medium | 28 | 出界 |
-| arch | `chatgpt-personal` / `gpt-6.1-terra` / medium | 34 | 出界 |
+| arch | `chatgpt-personal` / `gpt-6.1-terra` / high | 38 | 區間內 |
 | arch | `antigravity-gemini` / `gemini-helium-medium` / 未指定 | 40 | 區間內 |
-| arch | `antigravity-claude-oss` / `claude-sonnet-5-5-medium` / 未指定 | 28 | 出界 |
+| arch | `antigravity-claude-oss` / `claude-sonnet-5-5-high` / 未指定 | 38 | 區間內 |
 | arch | `ollama-cloud` / `deepseek-v4.1-flash` / max | 查不到 | 查不到 |
-| arch | `claude-personal` / `claude-sonnet-5-5` / medium | 28 | 出界 |
-| arch | `claude-company` / `claude-sonnet-5-5` / medium | 28 | 出界 |
+| arch | `claude-personal` / `claude-sonnet-5-5` / high | 38 | 區間內 |
+| arch | `claude-company` / `claude-sonnet-5-5` / high | 38 | 區間內 |
 
 ## 第二個 Claude 訂閱：claude-company（#464）
 
@@ -406,3 +406,5 @@ agy 可見但不放行（#217，2026-11-20）：下列在 agy 的模型清單裡
 目的：在試用期滿（約 2026-12-07）前比較「Codex 能否取代 Ollama Cloud」。建議每次執行在該工單的工作報告記錄 `provider`、`agent`、完整 `model`、實際 `effort`（未指定時記「預設（未指定）」；指定後仍無法確認才填「查不到」，不從模型名猜）、客戶端版本、任務類型、起訖時間、測試／驗收結果、人工修正次數、重試次數、額度中斷與恢復等待時間。敏感的用量記錄只存私有工作紀錄，公開報告僅放去識別化結果。effort 由誰決定另有 主機池 工單，本單不定，通用的 effort 介面待 tui／herdr 與 agy／codex 都上線後統一做；在那之前一律記「預設（未指定）」；Gateway 不把 effort 編入 model id。
 
 建議挑相同基準版本、相同輸入、相同工具及驗收條件的實作與 QA 任務，Codex 與 Ollama Cloud 配對比較，分開統計不同 model＋effort；交錯執行順序、涵蓋多種難度並重複試跑，避免一次成功或最高 effort 榜分代表日常表現。先約定通過率、人工修正時間與交付時間的接受門檻，再記錄樣本數、失敗原因及額度中斷；證據不足就延後取代結論。AA 最高 effort 分數只作選模參考，不代替此驗收。
+
+**2026-12-20 #496／#497 輪換鏈（本人裁定，MyPMO#818）**：arch 鏈 4 格調進 v5.1 區間 38–47（`gpt-6.1-terra` medium→high 34→38；agy `claude-sonnet-5-5-medium`→`-high` 28→38；claude-personal／company `claude-sonnet-5-5` medium→high 28→38，v5.1 分數取自 #496 報告）；rev 鏈 6 格出界格維持不調（B 維持），rev 鏈的每個管（zen、chatgpt、antigravity-gemini、antigravity-claude-oss、ollama-cloud、claude-personal、claude-company）仍有格、沒有空出；之後挑格優先選區間內最便宜的。
