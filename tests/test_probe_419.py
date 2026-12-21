@@ -132,9 +132,22 @@ def test_no_login_commands_in_probe_path():
     paths = list((root / 'lgwd/checker').rglob('*.py')) + [root / 'ops-scripts/lgw-probe', root / 'ops-scripts/lgw-probe-cli']
     for path in paths:
         tree = ast.parse(path.read_text())
-        assert not any(isinstance(node, ast.Constant) and isinstance(node.value, str)
-                       and any(word in node.value.lower() for word in ('login', 'logout', 'claude-onboarding'))
-                       for node in ast.walk(tree)), path
+        # #505：lgw-probe-cli 的 skip unknown 類別關鍵字表是唯一允許出現 login 字樣的地方
+        # （只是比對用的字串，不執行任何登入子命令）；例外只限這張寫死的表，內容逐項釘死。
+        allowed = set()
+        if path.name == 'lgw-probe-cli':
+            table = [node for node in tree.body if isinstance(node, ast.Assign) and [
+                target.id for target in node.targets if isinstance(target, ast.Name)] == ['UNKNOWN_CLASS_KEYWORDS']]
+            assert len(table) == 1, path
+            assert [(entry.elts[0].value, entry.elts[1].value) for entry in table[0].value.elts] == [
+                ('refresh', 'refresh'), ('reused', 'reused'), ('sign in', 'signin'),
+                ('expired', 'expired'), ('login', 'login'), ('timeout', 'timeout')], path
+            allowed = {node for node in ast.walk(table[0].value) if isinstance(node, ast.Constant)}
+        bad = [node.value for node in ast.walk(tree)
+               if isinstance(node, ast.Constant) and isinstance(node.value, str)
+               and any(word in node.value.lower() for word in ('login', 'logout', 'claude-onboarding'))
+               and node not in allowed]
+        assert not bad, (path, bad)
 
 def test_checker_zen_and_handoff_submission(tmp_path, monkeypatch):
     import json

@@ -69,6 +69,16 @@ AUTH_RE = re.compile(
 OK_RE = re.compile(r'\bOK\b')
 # docker 自己的失敗：daemon／映像拉取（125）、無法執行（126）、找不到入口（127）
 DOCKER_ERROR_CODES = (125, 126, 127)
+# skip unknown 的類別日誌（#505）：寫死的少數關鍵字，比對 stdout＋stderr 合併文字（不分大小寫），
+# 取第一個命中的類別名；只印類別名，不印原文（樣式來源是推定，第二步才依真實樣本補 AUTH_RE）。
+UNKNOWN_CLASS_KEYWORDS = (
+    ('refresh', 'refresh'),
+    ('reused', 'reused'),
+    ('sign in', 'signin'),
+    ('expired', 'expired'),
+    ('login', 'login'),
+    ('timeout', 'timeout'),
+)
 
 
 def parse_skip(value):
@@ -96,6 +106,15 @@ def classify_result(subscription, returncode, stdout, stderr):
     if not (stdout or '').strip() and AUTH_RE.search(text):
         return 'auth'
     return None
+
+
+def unknown_class(stdout, stderr):
+    """skip unknown 的類別名：合併文字比對固定關鍵字，回第一個命中者；不命中回 ``other``。
+
+    只回固定的類別名，不回原文、不截原文（#505）。
+    """
+    text = ((stdout or '') + '\n' + (stderr or '')).lower()
+    return next((name for needle, name in UNKNOWN_CLASS_KEYWORDS if needle in text), 'other')
 
 
 @dataclass(frozen=True)
@@ -248,7 +267,9 @@ def run_round(cfg, *, timeout=CONTAINER_TIMEOUT):
             continue
         reason = classify_result(sub, code, out, err)
         if reason is None:
-            _say(sub, 'skip', 'unknown')
+            empty = 'true' if not (out or '').strip() else 'false'
+            _say(sub, 'skip', 'unknown', f'exit={code}', f'stdout_empty={empty}',
+                 f'class={unknown_class(out, err)}')
             continue
         available = reason == 'ok'
         rows.append('\t'.join((sub, 'yes' if available else 'no', '-', reason, '-', probed_at)))
