@@ -1928,6 +1928,26 @@ Ollama 缺 key 時仍提交 `auth` 且不帶 `probed_at`；這是相容期有意
 CLI 管的額度狀態不由 checker 直接探測，而是由 provider 使用者的 `llmgateway-probe-cli.service` 在拋棄式容器裡跑原版 CLI，把結果寫進交接檔 `/run/llmgateway-probe/cli.tsv`，checker 再讀取並提交（見上節「交接檔」與 design C-5、C-9）。
 
 - **架構**：`ops-scripts/lgw-probe-cli`（無狀態 Python）依序跑四個 `docker run --rm` 容器：codex（chatgpt-personal）、agy 兩次（antigravity-gemini、antigravity-claude-oss，各帶自己的模型）、claude（claude-personal）。每個容器有硬性 60 秒逾時，逾時會殺掉 docker 行程群並 `docker kill` 該容器。每個登入一把 flock（`/run/llmgateway-probe/{codex,agy,claude}.lock`，兩個 agy 共用一把），拿不到就不跑、不重試。
+- **只停單一管（#507）**：`LGW_PROBE_SKIP` 是逗號分隔的訂閱名（`chatgpt-personal`、`antigravity-gemini`、`antigravity-claude-oss`、`claude-personal`），命中的管**不起容器、不寫列**，只印固定碼 `<訂閱> skip disabled`；其餘管照跑（agy 兩管各自判斷，但共用一把 flock 的行為不變）。名稱去前後空白、**大小寫要精確**，不做模糊比對；沒設或空字串＝行為完全不變；不認得的名稱忽略、不使整輪失敗、也不會被印出來（log 只有固定碼，不含這個環境變數的值）。要停某一管，在 drop-in 加一行再 `daemon-reload`：
+
+  ```bash
+  sudoedit /etc/systemd/system/llmgateway-probe-cli.service.d/host.conf
+  ```
+
+  在 `[Service]` 段加一行（`#` 是註解，不要留著）：
+
+  ```ini
+  Environment=LGW_PROBE_SKIP=claude-personal
+  ```
+
+  存檔後：
+
+  ```bash
+  sudo systemctl daemon-reload
+  sudo systemctl start llmgateway-probe-cli.service   # 可選：立即跑一輪，journal 會看到 claude-personal skip disabled
+  ```
+
+  恢復＝把那一行刪掉（或留成 `Environment=LGW_PROBE_SKIP=`）再 `sudo systemctl daemon-reload`。
 - **提交時機（#454）**：`llmgateway-probe-cli.service` 在 `ExecStart` 成功結束後（含 `no_rows` 時重送舊檔），會以 `ExecStartPost=-+/usr/bin/systemctl start --no-block llmgateway-availability.service` 立即觸發一整輪 checker，不再等下一輪 30 分鐘（主機重開後第一輪探測也會立即觸發）。這會連帶也探測 API 管（`ollama-cloud`、`opencode-zen`），所以 API 管的探測次數約為原來的兩倍（平均約每 15 分鐘一次）；API 管每次都是新的探測，各寫一份新快照（無害）。同一份探測結果被重複提交時由 `stale_seq` 擋下（主要是 CLI 列的同一份交接檔；API 管每次都是新探測，實務上不會觸發），日誌上會看到 INFO `checker_commit_failed … reason=stale_seq`，屬預期。預期對已在執行中的 unit 再 `start` 會等同一個 job；實機未驗，升級後以 journal 的 `checker_handoff_read` 次數判斷。
 - **登入目錄只讀**：codex 目錄、agy token 與 onboarding 檔一律以 `:ro` 掛入；claude 不掛登入目錄，只用 `--env-file /etc/llmgateway/probe-cli-keys.env`（值不進命令列）。程式不呼叫任何登入或登出類子命令。
 - **判定**：exit 0 且 stdout 含 `OK` → `yes ok`；非 0 且 stderr 經 `lgw.signals.classify` 判為額度用盡 → `no rate_limit`，判為認證失敗 → `no auth`；其餘（含逾時、docker 不存在、容器起不來）**不寫該列**，checker 視為探測本身失敗、不提交，既有快照由冷卻推算接手。

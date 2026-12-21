@@ -452,3 +452,127 @@ def test_malformed_checker_json_entry_does_not_submit_that_subscription(tmp_path
                                                      'antigravity-claude-oss': None})
     assert not ({'claude-personal', 'chatgpt-personal', 'antigravity-claude-oss'} & committed)  # 含 JSON null
     assert 'antigravity-gemini' in committed
+
+
+# --- #507：LGW_PROBE_SKIP 只停單一管 ---
+
+ALL_SUBS = ['chatgpt-personal', 'antigravity-gemini', 'antigravity-claude-oss', 'claude-personal']
+
+
+def _with_skip(cfg, value):
+    return cli.Config(**{**cfg.__dict__, 'skip': cli.parse_skip(value)})
+
+
+def _row_subs(rows):
+    return [row.split('\t')[0] for row in rows]
+
+
+def test_skip_value_is_comma_separated_and_trimmed():
+    assert cli.parse_skip(None) == frozenset()
+    assert cli.parse_skip('') == frozenset()
+    assert cli.parse_skip(' , ,, ') == frozenset()
+    assert cli.parse_skip(' chatgpt-personal , claude-personal ,') == frozenset(
+        {'chatgpt-personal', 'claude-personal'})
+    # 大小寫不同不算命中（精確比對，不做模糊）
+    assert cli.parse_skip('ChatGPT-Personal') == frozenset({'ChatGPT-Personal'})
+
+
+def test_skip_is_read_from_env_only(tmp_path, monkeypatch):
+    cfg = cli.Config.from_env({'LGW_PROBE_SKIP': ' claude-personal , antigravity-gemini ',
+                               'HOME': str(tmp_path)})
+    assert cfg.skip == frozenset({'claude-personal', 'antigravity-gemini'})
+    assert cli.Config.from_env({'HOME': str(tmp_path)}).skip == frozenset()
+    assert cli.Config.from_env({'HOME': str(tmp_path), 'LGW_PROBE_SKIP': ''}).skip == frozenset()
+
+
+def test_skipped_subscription_runs_no_container_and_writes_no_row(tmp_path, monkeypatch, capsys):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    env.cfg = _with_skip(env.cfg, ' claude-personal , chatgpt-personal ')
+    rows = env.rows()
+    assert _row_subs(rows) == ['antigravity-gemini', 'antigravity-claude-oss']
+    assert env.run_for('codex') == [] and env.run_for('claude') == []
+    assert len(env.runs()) == 2
+    err = capsys.readouterr().err
+    assert 'lgw-probe-cli claude-personal skip disabled' in err
+    assert 'lgw-probe-cli chatgpt-personal skip disabled' in err
+
+
+def test_skip_unset_or_empty_keeps_current_behaviour(tmp_path, monkeypatch, capsys):
+    for index, value in enumerate((None, '', '   ', ' , ')):
+        (tmp_path / f'case{index}').mkdir()
+        env = Env(tmp_path / f'case{index}', monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+        if value is not None:
+            env.cfg = _with_skip(env.cfg, value)
+        rows = env.rows()
+        assert _row_subs(rows) == ALL_SUBS, value
+        assert len(env.runs()) == 4, value
+        assert 'skip disabled' not in capsys.readouterr().err, value
+
+
+def test_unknown_skip_names_are_ignored_and_round_still_succeeds(tmp_path, monkeypatch, capsys):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    env.cfg = _with_skip(env.cfg, ' nosuch-sub , CHATGPT-PERSONAL ')
+    rows = env.rows()
+    assert _row_subs(rows) == ALL_SUBS
+    assert len(env.runs()) == 4
+    err = capsys.readouterr().err
+    assert 'nosuch-sub' not in err and 'CHATGPT-PERSONAL' not in err and 'skip disabled' not in err
+
+
+def test_skip_log_prints_only_the_fixed_code(tmp_path, monkeypatch, capsys):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    env.cfg = _with_skip(env.cfg, 'claude-personal, CANARY_SKIP_507')
+    rows = env.rows()
+    captured = capsys.readouterr()
+    assert captured.out == ''
+    assert 'CANARY_SKIP_507' not in captured.err
+    assert 'lgw-probe-cli claude-personal skip disabled' in captured.err
+    assert _row_subs(rows) == ['chatgpt-personal', 'antigravity-gemini', 'antigravity-claude-oss']
+
+
+def test_agy_pipes_are_skipped_individually(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    env.cfg = _with_skip(env.cfg, 'antigravity-gemini')
+    rows = env.rows()
+    assert _row_subs(rows) == ['chatgpt-personal', 'antigravity-claude-oss', 'claude-personal']
+    agy_runs = env.run_for('agy')
+    assert len(agy_runs) == 1
+    argv = agy_runs[0]
+    assert argv[argv.index('--model') + 1] == cli.AGY_MODEL['antigravity-claude-oss']
+
+
+def test_skipped_agy_pipe_still_shares_the_one_flock(tmp_path, monkeypatch, capsys):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    env.cfg = _with_skip(env.cfg, 'antigravity-gemini')
+    held = os.open(env.run_dir / 'agy.lock', os.O_CREAT | os.O_RDWR, 0o600)
+    fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    try:
+        rows = env.rows()
+    finally:
+        os.close(held)
+    assert env.run_for('agy') == []
+    assert 'antigravity-claude-oss' not in _row_subs(rows)
+    err = capsys.readouterr().err
+    assert 'lgw-probe-cli antigravity-gemini skip disabled' in err
+    assert 'lgw-probe-cli antigravity-claude-oss skip lock_busy' in err
+
+
+def test_main_applies_skip_env_to_handoff(tmp_path, monkeypatch):
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    envvars = {
+        'LGW_PROBE_DOCKER': str(env.docker),
+        'LGW_PROBE_IMAGE': 'fake-image',
+        'LGW_PROBE_USER': f'{os.getuid()}:{os.getgid()}',
+        'LGW_PROBE_CODEX_DIR': str(env.codex),
+        'LGW_PROBE_AGY_TOKEN_FILE': str(env.token),
+        'LGW_PROBE_AGY_ONBOARD_DIR': str(env.onboard),
+        'LGW_PROBE_CLAUDE_ENV_FILE': str(env.claude_env),
+        'LGW_PROBE_RUN_DIR': str(env.run_dir),
+        'LGW_PROBE_HANDOFF_GROUP': env.cfg.handoff_group,
+        'LGW_PROBE_SKIP': 'claude-personal',
+    }
+    assert cli.main([], env=envvars) == 0
+    written = (env.run_dir / 'cli.tsv').read_text().splitlines()
+    assert _row_subs(written) == ['chatgpt-personal', 'antigravity-gemini', 'antigravity-claude-oss']
+    # 新環境變數不引入 CLI 參數：main 對 args 仍回 usage_error 2
+    assert cli.main(['--skip', 'claude-personal'], env=envvars) == 2
