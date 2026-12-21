@@ -37,12 +37,12 @@
       {"agent": "claude-code", "subscription": "claude-company", "model": "claude-sonnet-5-5", "effort": "medium", "tier": "normal", "family": "claude-sonnet"}
     ],
     "arch": [
-      {"agent": "codex", "subscription": "chatgpt-personal", "model": "gpt-6.1-terra", "effort": "medium", "tier": "normal", "family": "openai"},
+      {"agent": "codex", "subscription": "chatgpt-personal", "model": "gpt-6.1-terra", "effort": "high", "tier": "normal", "family": "openai"},
       {"agent": "agy", "subscription": "antigravity-gemini", "model": "gemini-helium-medium", "effort": null, "tier": "normal", "family": "google"},
-      {"agent": "agy", "subscription": "antigravity-claude-oss", "model": "claude-sonnet-5-5-medium", "effort": null, "tier": "normal", "family": "claude-sonnet"},
+      {"agent": "agy", "subscription": "antigravity-claude-oss", "model": "claude-sonnet-5-5-high", "effort": null, "tier": "normal", "family": "claude-sonnet"},
       {"agent": "opencode", "subscription": "ollama-cloud", "model": "deepseek-v4.1-flash", "effort": "max", "tier": "low", "family": "deepseek"},
-      {"agent": "claude-code", "subscription": "claude-personal", "model": "claude-sonnet-5-5", "effort": "medium", "tier": "normal", "family": "claude-sonnet"},
-      {"agent": "claude-code", "subscription": "claude-company", "model": "claude-sonnet-5-5", "effort": "medium", "tier": "normal", "family": "claude-sonnet"}
+      {"agent": "claude-code", "subscription": "claude-personal", "model": "claude-sonnet-5-5", "effort": "high", "tier": "normal", "family": "claude-sonnet"},
+      {"agent": "claude-code", "subscription": "claude-company", "model": "claude-sonnet-5-5", "effort": "high", "tier": "normal", "family": "claude-sonnet"}
     ]
   }
 }
