@@ -7,6 +7,9 @@
 
 無狀態：不寫登入目錄、不記狀態、不呼叫任何登入或登出相關子命令；登入目錄與 token 一律以 ``:ro`` 掛入。
 stdout 不輸出結果內容；stderr 只印固定碼，不印容器輸出。
+
+``LGW_PROBE_SKIP``（#507）是逗號分隔的訂閱名，命中的管不起容器、不寫列，只印固定碼
+``<sub> skip disabled``；未設或空字串＝行為不變。
 """
 import datetime as dt
 import fcntl
@@ -27,6 +30,7 @@ PROMPT = 'reply with the single word OK'
 CONTAINER_TIMEOUT = 60  # 每個容器硬性逾時（秒）；逾時會殺掉 docker 行程並 docker kill 該容器
 OUTPUT_LIMIT = 65536
 HANDOFF_NAME = 'cli.tsv'
+SKIP_ENV = 'LGW_PROBE_SKIP'
 
 # 12-07 實機驗證通過（BRIEF-419-prb-addendum）。
 # agy 的入口未在實機紀錄中寫明，暫以 `agy` 作為 --entrypoint（待實機確認）。
@@ -67,6 +71,14 @@ OK_RE = re.compile(r'\bOK\b')
 DOCKER_ERROR_CODES = (125, 126, 127)
 
 
+def parse_skip(value):
+    """把 ``LGW_PROBE_SKIP`` 解析成訂閱名集合：逗號分隔、去前後空白、空項略過。
+
+    名稱大小寫要精確（不做模糊比對）；不在 jobs 裡的名稱由 run_round 自然忽略。
+    """
+    return frozenset(name for name in (part.strip() for part in (value or '').split(',')) if name)
+
+
 def classify_result(subscription, returncode, stdout, stderr):
     """判定一個容器的結果。回傳 ``ok``／``rate_limit``／``auth``；None 表示 unknown（不寫該列）。
 
@@ -97,6 +109,7 @@ class Config:
     claude_env_file: str
     run_dir: str
     handoff_group: str
+    skip: frozenset = frozenset()
 
     @classmethod
     def from_env(cls, env):
@@ -111,6 +124,7 @@ class Config:
             claude_env_file=env.get('LGW_PROBE_CLAUDE_ENV_FILE', '/etc/llmgateway/probe-cli-keys.env'),
             run_dir=env.get('LGW_PROBE_RUN_DIR', '/run/llmgateway-probe'),
             handoff_group=env.get('LGW_PROBE_HANDOFF_GROUP', 'llmgw-checker'),
+            skip=parse_skip(env.get(SKIP_ENV)),
         )
 
 
@@ -212,6 +226,9 @@ def run_round(cfg, *, timeout=CONTAINER_TIMEOUT):
     """依序跑每個 CLI 容器，回傳成功判定的六欄列（不含 unknown）。"""
     rows = []
     for sub, lock_key, make in build_jobs(cfg):
+        if sub in cfg.skip:
+            _say(sub, 'skip', 'disabled')
+            continue
         try:
             fd = _try_lock(cfg.run_dir, lock_key)
         except OSError:
