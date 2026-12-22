@@ -41,6 +41,8 @@ v5.1 尺（本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 A
 
 表頭說明：現行輪換鏈逐格表的「舊界／A／B」欄是拿 **v5.1 新值**去比三組區間，不是拿舊值比舊界（下表只列 B）。**出界不等於違反政策、是否換鏈由本人另排。**
 
+2026-12-22（#511）起 rev／arch 兩鏈的 claude-code 格（`claude-personal`、`claude-company`）改用 `claude-sonnet-5-6`（本人決定，經 PMO）；**5.6 的分數待 AA 榜單／官方數字，量到再補**，下表這四格的「v5.1 新值」與「B 區間內／出界」因此標「查不到」與「未判」。
+
 | 角色 | 訂閱／模型／effort | v5.1 新值 | B 區間內／出界 |
 |---|---|---|---|
 | impl | `opencode-zen` / `deepseek-v4.1-flash-free` / high | 查不到 | 查不到 |
@@ -70,14 +72,16 @@ v5.1 尺（本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 A
 | rev | `ollama-cloud` / `deepseek-v4.1-flash` / high | 查不到 | 查不到 |
 | rev | `claude-personal` / `claude-haiku-5-5` / medium | 22 | 出界 |
 | rev | `claude-company` / `claude-haiku-5-5` / medium | 22 | 出界 |
-| rev | `claude-personal` / `claude-sonnet-5-5` / medium | 28 | 出界 |
-| rev | `claude-company` / `claude-sonnet-5-5` / medium | 28 | 出界 |
+| rev | `claude-personal` / `claude-sonnet-5-6` / medium | 查不到（5.6 未量） | 未判 |
+| rev | `claude-company` / `claude-sonnet-5-6` / medium | 查不到（5.6 未量） | 未判 |
 | arch | `chatgpt-personal` / `gpt-6.1-terra` / high | 38 | 區間內 |
 | arch | `antigravity-gemini` / `gemini-helium-medium` / 未指定 | 40 | 區間內 |
 | arch | `antigravity-claude-oss` / `claude-sonnet-5-5-high` / 未指定 | 38 | 區間內 |
 | arch | `ollama-cloud` / `deepseek-v4.1-flash` / max | 查不到 | 查不到 |
-| arch | `claude-personal` / `claude-sonnet-5-5` / high | 38 | 區間內 |
-| arch | `claude-company` / `claude-sonnet-5-5` / high | 38 | 區間內 |
+| arch | `claude-personal` / `claude-sonnet-5-6` / high | 查不到（5.6 未量） | 未判 |
+| arch | `claude-company` / `claude-sonnet-5-6` / high | 查不到（5.6 未量） | 未判 |
+
+**5.6 分數在量到之前，上表這四格不能宣稱合規**：區間（arch 38–47 等）要拿實測分數才判得出來，本表不代填、不沿用 5.5 的 28／38。
 
 ## 第二個 Claude 訂閱：claude-company（#464）
 
@@ -97,6 +101,7 @@ v5.1 尺（本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 A
   - `推估`：依資料推算，不是官方數字。
   - `共用`：額度是整個帳號共用，無法分到單一模型。
   - `查不到`：沒有公開資料；不填猜測值。
+  - `未判`：該格的分數未量，無法判斷是否出界。
   - `主觀`：AI 判斷，不是實測。
 - 另有兩個固定值：`待確認`（Zen 的 `:free` 與 pricing 兩者不一致，無法判斷是否免費）、`依訂閱`（Ollama Cloud、Claude、ChatGPT／codex 的額度隨訂閱方案而變，不寫額度）。
 - Ollama Cloud 的「計入週用量節流」現行方案一律 `否（每月用量額度，官方數字）`：現行方案以每月用量額度計（Pro／Max／Team 每月含固定美元額度，Pay as you go 按用量付費），另有並行請求上限（Pay as you go／Pro 3、Max／Team 10），官方說切換到新方案後「the session and weekly limits of the old plans no longer apply」（https://ollama.com/pricing，2026-11-07）；官方未逐字寫「新方案無週上限」，「否」是由上述原文推得。帳號若仍是舊方案（以 `/api/balance` 實際回應為準），`GET /api/balance` 的 `included` 仍會回 `session`／`weekly`（https://docs.ollama.com/api/balance，2026-11-07）。
@@ -117,6 +122,8 @@ v5.1 尺（本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 A
 | `gpt-6.2-sol` | 依訂閱 | 查不到 | 查不到 | 57（官方數字），max | 57（官方數字），max | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；抽象／綜合 https://artificialanalysis.ai/leaderboards/models；terminal／coding 查不到（本輪未取）；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json（以 policy/default.json 的 agents 為準；全格讀取日期 2026-12-18） |
 | `gpt-6-astra` | 依訂閱 | 查不到 | 查不到 | 57（主觀） | 57（主觀） | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；抽象／綜合 https://artificialanalysis.ai/leaderboards/models（本輪榜單未見；沿用上輪 AA 模型頁 max=57，待確認）；terminal／coding 查不到（本輪未取）；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json（以 policy/default.json 的 agents 為準；全格讀取日期 2026-12-18） |
 | `claude-sonnet-5-5` | 依訂閱 | 查不到 | 查不到 | 55（官方數字） | 55（官方數字） | Claude | claude-code | 是（週） | 清單 https://platform.claude.com/docs/en/models/overview；分數 https://artificialanalysis.ai/leaderboards/models（取該模型最高 effort 檔）；2026-12-18 |
+| `claude-opus-5-6` | 依訂閱 | 查不到 | 查不到 | 查不到 | 查不到 | Claude | claude-code | 是（週） | 單價與 `claude-opus-5-5` 相同（本人 2026-12-22 決定，經 PMO）；分數一律查不到（5.6 未量，AA 榜單／官方數字量到再補）；清單 https://platform.claude.com/docs/en/models/overview；2026-12-22（本列不參與排序：綜合分未量） |
+| `claude-sonnet-5-6` | 依訂閱 | 查不到 | 查不到 | 查不到 | 查不到 | Claude | claude-code | 是（週） | 單價與 `claude-sonnet-5-5` 相同（本人 2026-12-22 決定，經 PMO）；分數一律查不到（5.6 未量，AA 榜單／官方數字量到再補）；清單 https://platform.claude.com/docs/en/models/overview；2026-12-22（本列不參與排序：綜合分未量） |
 | `gpt-6.1-sol` | 依訂閱 | 查不到 | 查不到 | 55（主觀） | 55（主觀） | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；抽象／綜合 https://artificialanalysis.ai/leaderboards/models（本輪榜單未見；沿用上輪 AA 模型頁 max=55，待確認）；terminal／coding 查不到（本輪未取）；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json（以 policy/default.json 的 agents 為準；全格讀取日期 2026-12-18） |
 | `gpt-6.1-terra` | 依訂閱 | 查不到 | 查不到 | 51（官方數字），max | 51（官方數字），max | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；抽象／綜合 https://artificialanalysis.ai/leaderboards/models；terminal／coding 查不到（本輪未取）；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json（以 policy/default.json 的 agents 為準；全格讀取日期 2026-12-18） |
 | `kimi-k3.1-pro` | 依訂閱 | 查不到 | 查不到 | 47（官方數字） | 47（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
