@@ -1949,7 +1949,10 @@ CLI 管的額度狀態不由 checker 直接探測，而是由 provider 使用者
 
   恢復＝把那一行刪掉（或留成 `Environment=LGW_PROBE_SKIP=`）再 `sudo systemctl daemon-reload`。
 - **提交時機（#454）**：`llmgateway-probe-cli.service` 在 `ExecStart` 成功結束後（含 `no_rows` 時重送舊檔），會以 `ExecStartPost=-+/usr/bin/systemctl start --no-block llmgateway-availability.service` 立即觸發一整輪 checker，不再等下一輪 30 分鐘（主機重開後第一輪探測也會立即觸發）。這會連帶也探測 API 管（`ollama-cloud`、`opencode-zen`），所以 API 管的探測次數約為原來的兩倍（平均約每 15 分鐘一次）；API 管每次都是新的探測，各寫一份新快照（無害）。同一份探測結果被重複提交時由 `stale_seq` 擋下（主要是 CLI 列的同一份交接檔；API 管每次都是新探測，實務上不會觸發），日誌上會看到 INFO `checker_commit_failed … reason=stale_seq`，屬預期。預期對已在執行中的 unit 再 `start` 會等同一個 job；實機未驗，升級後以 journal 的 `checker_handoff_read` 次數判斷。
-- **登入目錄只讀**：codex 目錄、agy token 與 onboarding 檔一律以 `:ro` 掛入；claude 不掛登入目錄，只用 `--env-file /etc/llmgateway/probe-cli-keys.env`（值不進命令列）。程式不呼叫任何登入或登出類子命令。
+- **登入目錄掛載**：codex 目錄以 `:rw` 掛入（#506），其餘一律唯讀——agy 的 token 與 onboarding 檔以 `:ro` 掛入；claude 不掛登入目錄，只用 `--env-file /etc/llmgateway/probe-cli-keys.env`（值不進命令列）。wrapper 本身仍不寫登入目錄、不呼叫任何登入或登出類子命令；`:rw` 是給容器內的 codex 自己刷新 token 用的，但掛的是**整個目錄**，容器內任何程序都能寫、覆寫或刪除該目錄內的檔（不限於 refresh 寫回），寫入面比先前的 `:ro` 大；映像與 codex 行為由本機信任，這是接受的風險（回退見下）。
+  - **為什麼 codex 是 `:rw`（#504／#506）**：chatgpt-personal 這一管原本在 journal 一直是 `skip unknown … class=refresh`（#505 的類別行）：容器裡的 codex 發現 token 要刷新時會寫回登入目錄，`:ro` 掛載下寫不進去，探測就失敗——不是額度或認證問題。該目錄是 Gateway 主機專用的（12-05 登入），同一台主機上 FD worker 的容器也以 `:rw` 掛同一個目錄（這兩點是 PMO 在主機唯讀查證的結果，本 repo 內沒有依據；journal 的 `class=refresh` 也是主機 journal 原文）。
+  - **競爭風險**：探測容器與同主機的 FD worker 可能同時刷新同一份 codex 登入。codex 應是靠登入目錄內的 `auth.lock` 協調（推測，不是本 repo 能查證的行為），兩邊掛的是同一個目錄，所以鎖指向同一個檔；**這個協調未實測**（兩邊真的同時刷新時 token 會不會互相覆蓋，沒有在實機驗過）。
+  - **回退**：把 `ops-scripts/lgw-probe-cli` 的 codex 掛載那行從 `:rw` 改回 `:ro`（回到 #506 之前的行為，chatgpt-personal 會回到 `skip unknown`／`class=refresh`），或先用 `Environment=LGW_PROBE_SKIP=chatgpt-personal` 暫停這一管（#507，做法見上）。改掛載時要連 `tests/test_probe_cli_419.py` 一起改：那裡把 codex 的 `:rw` 與其餘的 `:ro` 都釘死了。
 - **判定**：exit 0 且 stdout 含 `OK` → `yes ok`；非 0 且 stderr 經 `lgw.signals.classify` 判為額度用盡 → `no rate_limit`，判為認證失敗 → `no auth`；其餘（含逾時、docker 不存在、容器起不來）**不寫該列**，checker 視為探測本身失敗、不提交，既有快照由冷卻推算接手。判不出原因的容器另外在 journal 多印一行 `<管> skip unknown exit=<n> stdout_empty=<true|false> class=<類別>`（#505）：類別是寫死的少數關鍵字（`refresh`、`reused`、`sign in`、`expired`、`login`、`timeout`）在 stdout＋stderr 合併文字（不分大小寫）裡第一個命中的固定名，沒命中是 `other`；只印類別名、exit 與布林，不含容器輸出原文、token、路徑或位址。
 - **交接檔**：全部跑完後，有有效列才以同目錄暫存檔 → fsync → `chown` 群組 `llmgw-checker` → `chmod 0640` → rename 原子發布；無有效列不寫檔。log 只印固定碼，不含容器輸出。
 - **自動設定（#442；一行升級，建議方式）**：`sudo llmgwctl upgrade --tag <版本>` 在既有升級流程成功之後，若該版本內有 `llmgateway-probe-cli.{service,timer}`，會自己完成下面整段：
@@ -1974,6 +1977,7 @@ CLI 管的額度狀態不由 checker 直接探測，而是由 provider 使用者
   SupplementaryGroups=docker <provider 使用者的群組>
   Environment=LLMGW_PROBE_CLI_GROUP=<provider 群組名>
   Environment=LGW_PROBE_IMAGE=<worker 映像名>
+  # <uid> 要是 codex 登入目錄的擁有者（#506：該目錄現為 :rw，uid 不符就寫不進去，journal 會是 skip unknown，類別通常是 other）
   Environment=LGW_PROBE_USER=<uid>:<gid>
   Environment=LGW_PROBE_CODEX_DIR=<codex 登入目錄的主機路徑>
   Environment=LGW_PROBE_AGY_TOKEN_FILE=<agy token 單檔的主機路徑>

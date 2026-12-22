@@ -5,7 +5,8 @@
 各跑一個拋棄式 ``docker run --rm``，依序執行、各自有硬性逾時；結果寫進
 ``/run/llmgateway-probe/cli.tsv``（六欄，交給 lgwd/checker/handoff.py 讀取）。
 
-無狀態：不寫登入目錄、不記狀態、不呼叫任何登入或登出相關子命令；登入目錄與 token 一律以 ``:ro`` 掛入。
+無狀態：不寫登入目錄、不記狀態、不呼叫任何登入或登出相關子命令；codex 目錄以 ``:rw`` 掛入
+（容器內的 codex 自己刷新 token 時要寫回，#504／#506），其餘登入目錄與 token 檔一律 ``:ro``。
 stdout 不輸出結果內容；stderr 只印固定碼，不印容器輸出。
 
 ``LGW_PROBE_SKIP``（#507）是逗號分隔的訂閱名，命中的管不起容器、不寫列，只印固定碼
@@ -157,7 +158,8 @@ def build_jobs(cfg):
         'chatgpt-personal', 'codex',
         lambda name: _base(cfg, name) + [
             '-e', f'CODEX_HOME={CODEX_HOME}',
-            '-v', f'{cfg.codex_dir}:{CODEX_MOUNT}:ro',
+            # #506：codex 在容器內會刷新 token 並寫回登入目錄，所以 codex 目錄是 :rw（其餘仍 :ro）。
+            '-v', f'{cfg.codex_dir}:{CODEX_MOUNT}:rw',
             '--entrypoint', ENTRYPOINT['codex'], cfg.image,
             'exec', '--skip-git-repo-check', '-m', CODEX_MODEL, PROMPT,
         ],
