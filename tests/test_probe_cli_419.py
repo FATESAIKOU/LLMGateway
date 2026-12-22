@@ -202,20 +202,32 @@ def test_two_agy_containers_share_one_lock_key(tmp_path, monkeypatch):
     assert env.run_for('agy') == []
 
 
-def test_every_login_mount_is_read_only_and_claude_has_no_login_dir(tmp_path, monkeypatch):
+def test_codex_mount_is_read_write_agy_read_only_and_claude_has_no_login_dir(tmp_path, monkeypatch):
     env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
     env.rows()
     codex_argv = env.run_for('codex')[0]
     mounts = [codex_argv[i + 1] for i, a in enumerate(codex_argv) if a == '-v']
-    assert mounts and all(m.endswith(':ro') for m in mounts)
-    assert any(m.startswith(str(env.codex) + ':') for m in mounts)
+    # #506：容器內的 codex 會刷新 token 並寫回，所以 codex 目錄是 :rw（改回 :ro 這裡就紅）。
+    assert mounts == [f'{env.codex}:{cli.CODEX_MOUNT}:rw']
     for argv in env.run_for('agy'):
         mounts = [argv[i + 1] for i, a in enumerate(argv) if a == '-v']
         assert len(mounts) == 1 + len(cli.AGY_ONBOARD_REL)
+        assert f'{env.token}:{cli.GEMINI_HOME}/{cli.AGY_TOKEN_REL}:ro' in mounts
         assert all(m.endswith(':ro') for m in mounts)
     claude_argv = env.run_for('claude')[0]
     assert '-v' not in claude_argv
     assert not any(str(cli.GEMINI_HOME) in a or str(cli.CODEX_HOME) in a for a in claude_argv)
+
+
+def test_only_codex_mount_is_read_write(tmp_path, monkeypatch):
+    """#506：codex 掛載被改回 `:ro`、或任何 agy 掛載被改成 `:rw`，這支都要轉紅。"""
+    env = Env(tmp_path, monkeypatch, _plan(codex=OK, agy=OK, claude=OK))
+    env.rows()
+    specs = [argv[i + 1] for argv in env.runs() for i, a in enumerate(argv) if a == '-v']
+    assert specs and all(s.endswith((':ro', ':rw')) for s in specs)
+    readable = [s for s in specs if s.endswith(':rw')]
+    assert readable == [f'{env.codex}:{cli.CODEX_MOUNT}:rw']
+    assert len([s for s in specs if s.endswith(':ro')]) == len(specs) - 1
 
 
 def test_claude_token_value_never_in_argv(tmp_path, monkeypatch):
