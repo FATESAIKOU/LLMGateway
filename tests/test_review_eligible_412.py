@@ -85,9 +85,12 @@ EXPECTED_ELIGIBLE_SNAPSHOT = frozenset({
 PERMANENT_EXCEPTIONS = frozenset({
     ('opencode-zen', 'deepseek-v4.1-flash-free', 'high'),
 })
-# 暫時例外：目前沒有（neon-low 已隨 MyPMO#674 加進 merge_rules）。
-# 日後有「待 MyPMO 補進名單」的格再放這裡，補進後連同名單常數與快照一起拿掉。
-TEMPORARY_EXCEPTIONS = frozenset()
+# 暫時例外：#511 把 claude-code 的 Sonnet 格換成 5.6，等 MyPMO#832 把 5.6 加進 merge_rules 的名單。
+# 補進後連同名單常數與快照一起拿掉；有「待 MyPMO 補進名單」的格再放這裡。
+TEMPORARY_EXCEPTIONS = frozenset({
+    ('claude-personal', 'claude-sonnet-5-6', 'medium'),
+    ('claude-company', 'claude-sonnet-5-6', 'medium'),
+})
 
 ROOT =Path(__file__).resolve().parents[1]
 POLICY = load_policy(str(ROOT / 'policy/default.json'))
@@ -125,7 +128,7 @@ def test_rev_ineligible_slots_are_known_exceptions():
         'rev 鏈的不合格集合與已知例外不同（兩類處理方式不同，請對照下列）：\n'
         '  永久例外（PERMANENT_EXCEPTIONS）：merge_check 對私有 repo 拒絕免費模型審查，'
         'PMO 裁定不加進 merge_rules；不要加進名單，除非該規矩改變。\n'
-        '  暫時例外（TEMPORARY_EXCEPTIONS）：等 MyPMO#674 加進 merge_rules 後，'
+        '  暫時例外（TEMPORARY_EXCEPTIONS）：等 MyPMO 補進 merge_rules 名單（目前是 #832）後，'
         '從這裡與名單常數、快照一起拿掉（PMO 會通知）。\n'
         f'實際不合格集合：{sorted(ineligible, key=str)}\n'
         f'預期例外集合：{sorted(expected, key=str)}\n'

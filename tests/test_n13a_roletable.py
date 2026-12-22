@@ -92,8 +92,8 @@ def test_469_整張表parse通過且muse_ember被zen的allow涵蓋():
 
 # 線上對齊閘門（#428）：repo 預設表是無同步表時的 fallback，內容須與線上 keys 庫的 role-rotation.json 一致。
 # 下面釘 roles 的正規化 sha256（含 effort、順序、flags）；改表時必須與線上一起改、並同步更新這個值。
-# 與線上 keys 庫同步改；PMO 以本檔 roles 內容更新線上（#464：追加 claude-company 格；#469：impl 第 4 格 flint-40b-free 換 muse-ember-1.1-free；#493：helium 取代 hydrogen）。
-ONLINE_ROLES_SHA256 = '8c40a2fc4ec86cfd639558eeedba0ef469316aabb6afac186e511337aca9c128'
+# 與線上 keys 庫同步改；PMO 以本檔 roles 內容更新線上（#464：追加 claude-company 格；#469：impl 第 4 格 flint-40b-free 換 muse-ember-1.1-free；#493：helium 取代 hydrogen；#511：claude-code 的 Sonnet 格 5.5→5.6，線上等 MLP 確認 worker 支援後由 PMO 換）。
+ONLINE_ROLES_SHA256 = 'bfc1a3ffc48ce0eb807c0949b2db0ad355b675eccf23204fb584fb0dd01c6f27'
 
 
 def test_428_repo預設表roles與線上對齊快照一致():
@@ -300,3 +300,12 @@ def test_464_company格不改動任何既有格的相對順序():
                if x['subscription'] != 'claude-company']
         assert kept == old, role
 
+
+
+def test_511_claude_code的sonnet格是5_6且effort明寫():
+    """#511：Sonnet 5.6 預設 effort 是 medium（5.5 是 high），所以 effort 不能靠預設，要在表裡明寫。"""
+    table = parse(RAW, POLICY)
+    for role, effort in (('rev', 'medium'), ('arch', 'high')):
+        slots = [s for s in table.roles[role] if s.agent == 'claude-code' and 'sonnet' in s.model]
+        assert len(slots) == 2, role
+        assert all(s.model == 'claude-sonnet-5-6' and s.effort == effort for s in slots), role
