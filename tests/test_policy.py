@@ -84,26 +84,26 @@ class LoadDefaultPolicyTests(unittest.TestCase):
                           "antigravity-claude-oss", "chatgpt-personal",
                           "claude-personal", "claude-company"])
         self.assertEqual(policy.subscriptions["claude-personal"].models_default,
-                         "claude-sonnet-5-5")
+                         "claude-sonnet-5-6")
         company = policy.subscriptions["claude-company"]
         self.assertEqual(company.priority, 41)
         self.assertEqual(company.agents, ("claude-code",))
         self.assertEqual(company.privacy, "real")
-        self.assertEqual(company.models_default, "claude-sonnet-5-5")
+        self.assertEqual(company.models_default, "claude-sonnet-5-6")
         self.assertFalse(company.availability_enabled)
         self.assertTrue(policy.subscriptions["claude-personal"].availability_enabled)
         self.assertTrue(policy.usage["claude-company"].enabled)
 
     def test_出廠六筆訂閱的models_default(self):
         # 出廠政策檔逐筆釘住：各筆各自有 default（#50 起 claude-personal 預設
-        # claude-sonnet-5-5；#464 加回 claude-company（預設同 personal）；#88 加 groq、#128 移除；
+        # claude-sonnet-5-5、#513 起兩把 Claude 訂閱改預設 claude-sonnet-5-6；#464 加回 claude-company（預設同 personal）；#88 加 groq、#128 移除；
         # #107 加 antigravity；#187 P4 加 chatgpt-personal；#347 §5.1 antigravity
         # 拆兩管；#443 移除 opencode-go、openrouter）。非 null 的 default 必須被同一筆的 allow 樣式涵蓋
         # （allow 是 fnmatch 樣式；lgwd 沒有現成的比對函式，測試內用 fnmatchcase 檢查）。
         policy = load_policy(str(REPO_ROOT / "policy" / "default.json"))
         expected = {
-            "claude-personal": "claude-sonnet-5-5",
-            "claude-company": "claude-sonnet-5-5",
+            "claude-personal": "claude-sonnet-5-6",
+            "claude-company": "claude-sonnet-5-6",
             "opencode-zen": "mimo-v2.6-flash-free",
             "ollama-cloud": "deepseek-v4.1-flash",
             "antigravity-gemini": "gemini-helium-low",

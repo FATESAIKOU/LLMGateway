@@ -731,10 +731,10 @@ class ResolveHttpTest(ServerCase):
         self.assertEqual(status, 200)
         data = self.json_of(payload)
         self.assertEqual(data["meta"]["subscription"], "claude-personal")
-        self.assertEqual(data["meta"]["model"], "claude-sonnet-5-5")
+        self.assertEqual(data["meta"]["model"], "claude-sonnet-5-6")
         self.assertEqual(data["env"]["CLAUDE_CODE_OAUTH_TOKEN"], "fake-personal")
-        self.assertEqual(data["env"]["ANTHROPIC_MODEL"], "claude-sonnet-5-5")
-        self.assertEqual(data["env"]["ANTHROPIC_SMALL_FAST_MODEL"], "claude-sonnet-5-5")
+        self.assertEqual(data["env"]["ANTHROPIC_MODEL"], "claude-sonnet-5-6")
+        self.assertEqual(data["env"]["ANTHROPIC_SMALL_FAST_MODEL"], "claude-sonnet-5-6")
         # #464：釘住出廠的公司那一把（金鑰已部署）→ 200，選的就是它
         status, payload = self.call(
             "GET", "/v1/resolve?agent=claude-code&provider=anthropic&subscription=claude-company")

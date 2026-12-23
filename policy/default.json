@@ -5,13 +5,13 @@
       "priority": 40,
       "privacy": "real",
       "agents": ["claude-code"],
-      "models": {"allow": ["*"], "default": "claude-sonnet-5-5"}
+      "models": {"allow": ["*"], "default": "claude-sonnet-5-6"}
     },
     "claude-company": {
       "priority": 41,
       "privacy": "real",
       "agents": ["claude-code"],
-      "models": {"allow": ["*"], "default": "claude-sonnet-5-5"},
+      "models": {"allow": ["*"], "default": "claude-sonnet-5-6"},
       "availability_enabled": false
     },
     "opencode-zen": {
