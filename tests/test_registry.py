@@ -204,10 +204,10 @@ class JsonSchemaTest(RegistryCase):
 
     def test_list照出廠值帶出models_default(self):
         # list 的回覆逐筆帶出出廠的 models.default（#50 起 claude-personal
-        # 預設 claude-sonnet-5-5）。
+        # 預設 claude-sonnet-5-6）。
         expected = {
-            "claude-personal": "claude-sonnet-5-5",
-            "claude-company": "claude-sonnet-5-5",  # #464
+            "claude-personal": "claude-sonnet-5-6",
+            "claude-company": "claude-sonnet-5-6",  # #464
             "opencode-zen": "mimo-v2.6-flash-free",
             "ollama-cloud": "deepseek-v4.1-flash",
             "antigravity-gemini": "gemini-helium-low",
@@ -244,9 +244,9 @@ class ModelsDefaultSemanticsTest(RegistryCase):
         # （原本是 null＝用 Claude Code 自己的預設）。
         item = self.item("claude-personal")
         self.assertEqual(item["kind"], "claude-subscription")
-        self.assertEqual(item["models"]["default"], "claude-sonnet-5-5")
+        self.assertEqual(item["models"]["default"], "claude-sonnet-5-6")
         listed = _by_id(self.list_items())["claude-personal"]
-        self.assertEqual(listed["models"]["default"], "claude-sonnet-5-5")
+        self.assertEqual(listed["models"]["default"], "claude-sonnet-5-6")
 
     def test_Claude訂閱default為null時照回null(self):
         # 假政策檔（claude-personal 的 default 改成 null），不動出廠政策檔。
@@ -2231,13 +2231,13 @@ class ResolveTest(RegistryCase):
     # --- env 的組成的 Scenario ---
 
     def test_claude訂閱帶預設模型變數(self):
-        # #50：claude-personal 有 default（claude-sonnet-5-5），env 多模型變數
+        # #50：claude-personal 有 default（#513 起為 claude-sonnet-5-6），env 多模型變數
         payload = self.resolve("claude-code", "anthropic", subscription="claude-personal")
         self.assertEqual(sorted(payload["env"]),
                          ["ANTHROPIC_MODEL", "ANTHROPIC_SMALL_FAST_MODEL",
                           "CLAUDE_CODE_OAUTH_TOKEN"])
-        self.assertEqual(payload["env"]["ANTHROPIC_MODEL"], "claude-sonnet-5-5")
-        self.assertEqual(payload["env"]["ANTHROPIC_SMALL_FAST_MODEL"], "claude-sonnet-5-5")
+        self.assertEqual(payload["env"]["ANTHROPIC_MODEL"], "claude-sonnet-5-6")
+        self.assertEqual(payload["env"]["ANTHROPIC_SMALL_FAST_MODEL"], "claude-sonnet-5-6")
         self.assertEqual(payload["env"]["CLAUDE_CODE_OAUTH_TOKEN"], CANARY["claude-personal"])
 
     def test_opencode的兩個模型_片段(self):
@@ -2277,8 +2277,27 @@ class ResolveTest(RegistryCase):
 
     def test_claude_subscription的預設(self):
         payload = self.resolve("claude-code", "anthropic", subscription="claude-personal")
-        self.assertEqual(payload["meta"]["model"], "claude-sonnet-5-5")  # #50 的政策預設
-        self.assertEqual(payload["env"]["ANTHROPIC_MODEL"], "claude-sonnet-5-5")
+        self.assertEqual(payload["meta"]["model"], "claude-sonnet-5-6")  # #50 的政策預設
+        self.assertEqual(payload["env"]["ANTHROPIC_MODEL"], "claude-sonnet-5-6")
+
+    def test_claude兩訂閱未指定模型預設sonnet_5_6(self):
+        # 出廠政策的兩把 Claude 訂閱（personal、company）未指定 model 時，resolve 回 claude-sonnet-5-6。
+        for sub in ("claude-personal", "claude-company"):
+            with self.subTest(subscription=sub):
+                payload = self.resolve("claude-code", "anthropic", subscription=sub)
+                self.assertEqual(payload["meta"]["model"], "claude-sonnet-5-6")
+                self.assertEqual(payload["env"]["ANTHROPIC_MODEL"], "claude-sonnet-5-6")
+                self.assertEqual(payload["env"]["ANTHROPIC_SMALL_FAST_MODEL"], "claude-sonnet-5-6")
+
+    def test_claude兩訂閱明指sonnet_5_5仍可用(self):
+        # 預設改成 5.6 後，明指 5.5 的呼叫不受影響：meta 與 env 都照指定的 5.5。
+        for sub in ("claude-personal", "claude-company"):
+            with self.subTest(subscription=sub):
+                payload = self.resolve("claude-code", "anthropic",
+                                       model="claude-sonnet-5-5", subscription=sub)
+                self.assertEqual(payload["meta"]["model"], "claude-sonnet-5-5")
+                self.assertEqual(payload["env"]["ANTHROPIC_MODEL"], "claude-sonnet-5-5")
+                self.assertEqual(payload["env"]["ANTHROPIC_SMALL_FAST_MODEL"], "claude-sonnet-5-5")
 
     def test_claude_subscription的預設為null(self):
         # 假政策（default null）：agent 自己的預設，不帶 ANTHROPIC_MODEL
@@ -3086,12 +3105,12 @@ _PRE_PR1_SNAPSHOT = {'list': [{'agents': ['opencode'],
            'id': 'claude-personal',
            'kind': 'claude-subscription',
            'model_cooldowns': {},
-           'models': {'allow': ['*'], 'default': 'claude-sonnet-5-5'},
+           'models': {'allow': ['*'], 'default': 'claude-sonnet-5-6'},
            'priority': 40,
            'provider': 'anthropic',
            'schema': 1}],
- 'resolve': {'claude': {'env': {'ANTHROPIC_MODEL': 'claude-sonnet-5-5',
-                                'ANTHROPIC_SMALL_FAST_MODEL': 'claude-sonnet-5-5',
+ 'resolve': {'claude': {'env': {'ANTHROPIC_MODEL': 'claude-sonnet-5-6',
+                                'ANTHROPIC_SMALL_FAST_MODEL': 'claude-sonnet-5-6',
                                 'CLAUDE_CODE_OAUTH_TOKEN': 'canary-registry-personal-0001'},
                         'env_schema': 1,
                         'meta': {'agent': 'claude-code',
@@ -3099,9 +3118,9 @@ _PRE_PR1_SNAPSHOT = {'list': [{'agents': ['opencode'],
                                  'data': None,
                                  'endpoint': None,
                                  'kind': 'claude-subscription',
-                                 'model': 'claude-sonnet-5-5',
+                                 'model': 'claude-sonnet-5-6',
                                  'model_cooldowns': {},
-                                 'models': {'allow': ['*'], 'default': 'claude-sonnet-5-5'},
+                                 'models': {'allow': ['*'], 'default': 'claude-sonnet-5-6'},
                                  'priority': 40,
                                  'provider': 'anthropic',
                                  'subscription': 'claude-personal'},
