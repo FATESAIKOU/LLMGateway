@@ -16,8 +16,19 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from lgwd.usage import ProcessGuard
+from lgwd.clock import FakeClock
+from lgwd.policy import UsageSetting
+from lgwd.usage import ProcessGuard, UsageService, failure
 from lgwd.usage_claude import (
+    STEP_CWD_MISSING,
+    STEP_COMMAND_NOT_FOUND,
+    STEP_EXIT_NONZERO,
+    STEP_GATE_AFTER_SEND,
+    STEP_GATE_AT_EXIT,
+    STEP_GATE_BEFORE_SEND,
+    STEP_SPAWN,
+    STEP_WORK_DIR,
+    STEP_WRITE_INPUT,
     WORK_PREFIX,
     ClaudeUsageFetcher,
     parse_rate_limits,
@@ -25,6 +36,7 @@ from lgwd.usage_claude import (
     statusline_command,
 )
 from tests.proc_util import alive   # 殭屍算死（#136）
+from tests.usage_fakes import BASE
 
 FAKE = str(Path(__file__).resolve().parent / "fakes" / "fake_claude.py")
 TOKEN = "canary-claude-token-0001"
@@ -365,6 +377,89 @@ class FetchTest(ClaudeCase):
         elapsed = time.monotonic() - started
         thread.join(15)
         self.assertLess(elapsed, 10)
+
+
+class StepCodeTest(ClaudeCase):
+    """每條 upstream_error 路徑帶一個步驟碼（進 log 的 step=）；關卡帶 _GATE_WORDS 序號，非 0 結束帶結束碼。
+    _GATE_WORDS 序號：1＝"do you trust"、3＝"text style"、6＝"run /login"。"""
+
+    def assertStep(self, got, step, detail=None):
+        self.assertEqual((got.ok, got.reason, got.step, got.detail), (False, "upstream_error", step, detail))
+
+    def test_cwd_missing(self):
+        got = self.fetcher(cwd=str(self.root / "nope")).fetch(TOKEN, self.guard)
+        self.assertStep(got, STEP_CWD_MISSING)
+
+    def test_command_not_found(self):
+        got = self.fetcher(command=str(self.root / "no-such-claude")).fetch(TOKEN, self.guard)
+        self.assertStep(got, STEP_COMMAND_NOT_FOUND)
+
+    def test_work_dir(self):
+        self.work.write_text("不是目錄")          # makedirs 撞到一般檔案
+        got = self.fetcher().fetch(TOKEN, self.guard)
+        self.assertStep(got, STEP_WORK_DIR)
+
+    def test_spawn(self):
+        with mock.patch.object(ProcessGuard, "spawn", side_effect=OSError("boom")):
+            got = self.fetcher().fetch(TOKEN, self.guard)
+        self.assertStep(got, STEP_SPAWN)
+
+    def test_write_input(self):
+        with mock.patch("lgwd.usage_claude.os.write", side_effect=OSError("boom")):
+            got = self.fetcher(timeout=30.0).fetch(TOKEN, self.guard)
+        self.assertStep(got, STEP_WRITE_INPUT)
+        self.assertEqual(self.guard.procs, set())
+
+    def test_gate_before_send(self):
+        got = self.fetcher(mode="trust", timeout=30.0).fetch(TOKEN, self.guard)
+        self.assertStep(got, STEP_GATE_BEFORE_SEND, detail=1)
+        self.assertFalse(Path(str(self.dump) + ".input").exists())
+
+    def test_gate_at_exit(self):
+        fetcher = self.fetcher(mode="trustexit", timeout=30.0)
+        fetcher._ready_quiet = fetcher._ready_max = 30.0   # 不讓「靜默就送」搶在行程結束之前
+        got = fetcher.fetch(TOKEN, self.guard)
+        self.assertStep(got, STEP_GATE_AT_EXIT, detail=1)
+
+    def test_gate_after_send(self):
+        got = self.fetcher(mode="loginerr", timeout=30.0).fetch(TOKEN, self.guard)
+        self.assertStep(got, STEP_GATE_AFTER_SEND, detail=6)
+
+    def test_exit_nonzero_帶結束碼(self):
+        got = self.fetcher(mode="fail").fetch(TOKEN, self.guard)
+        self.assertStep(got, STEP_EXIT_NONZERO, detail=3)
+
+    def test_log只帶步驟碼與整數_回應不變(self):
+        # 畫面（noise）、路徑、token 都不得進 log；對外的 reason 仍是 upstream_error、回應不多鍵
+        fetcher = self.fetcher(mode="fail", noise="canary-screen-0042")
+        service = UsageService(FakeClock(BASE), fetchers={"sub": fetcher},
+                               settings={"sub": UsageSetting(enabled=True)},
+                               key_of=lambda s: TOKEN, deployed=lambda s: True)
+        with self.assertLogs("lgwd.usage", level="INFO") as logs:
+            service.usage_for("sub")
+            self.assertTrue(service.wait_idle(30))
+        got = service.usage_for("sub")
+        text = "\n".join(logs.output)
+        line = next(rec for rec in logs.output if "usage fetch failed" in rec)
+        self.assertTrue(line.endswith("reason=upstream_error step=exit_nonzero detail=3"), line)
+        for secret in ("canary-screen-0042", TOKEN, str(self.root)):
+            self.assertNotIn(secret, text)
+        self.assertEqual(got["reason"], "upstream_error")
+        self.assertNotIn("step", json.dumps(got))
+        self.assertNotIn("detail", json.dumps(got))
+
+    def test_沒帶步驟碼的失敗_log行照舊(self):
+        fetcher = self.fetcher()
+        fetcher.fetch = lambda key, guard: failure("upstream_error")
+
+        service = UsageService(FakeClock(BASE), fetchers={"sub": fetcher},
+                               settings={"sub": UsageSetting(enabled=True)},
+                               key_of=lambda s: TOKEN, deployed=lambda s: True)
+        with self.assertLogs("lgwd.usage", level="INFO") as logs:
+            service.usage_for("sub")
+            self.assertTrue(service.wait_idle(30))
+        line = next(rec for rec in logs.output if "usage fetch failed" in rec)
+        self.assertTrue(line.endswith("for sub reason=upstream_error"), line)
 
 
 class SweepTest(ClaudeCase):

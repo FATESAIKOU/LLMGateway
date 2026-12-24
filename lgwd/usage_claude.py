@@ -75,6 +75,16 @@ RATE_FILE = "rate.json"
 CALLS_SUFFIX = ".calls"
 _FIELDS = {"five_hour": "session", "seven_day": "weekly"}
 _MAX_FILE = 65536
+# upstream_error 的步驟碼（只進 log 的 step=，固定字串；關卡另帶 detail=_GATE_WORDS 的序號，非 0 結束帶結束碼）
+STEP_CWD_MISSING = "cwd_missing"              # 固定目錄沒設定或不存在
+STEP_COMMAND_NOT_FOUND = "command_not_found"  # 服務 PATH 上找不到 claude
+STEP_WORK_DIR = "work_dir"                    # 暫存目錄建不起來
+STEP_SPAWN = "spawn"                          # 起子行程失敗
+STEP_GATE_BEFORE_SEND = "gate_before_send"    # 送輸入前畫面就有關卡字樣
+STEP_WRITE_INPUT = "write_input"              # 寫入 pty 失敗
+STEP_GATE_AFTER_SEND = "gate_after_send"      # 送出後才出現關卡字樣
+STEP_GATE_AT_EXIT = "gate_at_exit"            # 行程結束時畫面有關卡字樣
+STEP_EXIT_NONZERO = "exit_nonzero"            # 行程自己結束、沒有 rate 檔、結束碼非 0（detail＝結束碼）
 
 
 def default_work_dir() -> str:
@@ -158,9 +168,18 @@ def _calls(rate_path: str) -> int:
         return 0
 
 
-def _at_gate(screen: bytes) -> bool:
+def _gate_hit(screen: bytes) -> int | None:
+    """畫面命中的關卡字樣在 _GATE_WORDS 的序號；沒命中回 None。"""
     text = _ANSI.sub(b"", screen).decode("utf-8", "replace").lower()
-    return any(word in text for word in _GATE_WORDS)
+    for index, word in enumerate(_GATE_WORDS):
+        if word in text:
+            return index
+    return None
+
+
+def _gate_failure(step: str, screen: bytes) -> FetchResult | None:
+    index = _gate_hit(screen)
+    return None if index is None else failure(UPSTREAM_ERROR, step=step, detail=index)
 
 
 class ClaudeUsageFetcher:
@@ -192,16 +211,16 @@ class ClaudeUsageFetcher:
 
     def fetch(self, key: str, guard) -> FetchResult:
         if not self._cwd or not os.path.isdir(self._cwd):
-            return failure(UPSTREAM_ERROR)       # 固定目錄沒設定或不存在：不自動建立
+            return failure(UPSTREAM_ERROR, step=STEP_CWD_MISSING)       # 固定目錄沒設定或不存在：不自動建立
         env = self._env(key)
         exe = shutil.which(self._command, path=env.get("PATH"))
         if exe is None:
-            return failure(UPSTREAM_ERROR)
+            return failure(UPSTREAM_ERROR, step=STEP_COMMAND_NOT_FOUND)
         try:
             os.makedirs(self._work_dir, mode=0o700, exist_ok=True)
             run_dir = tempfile.mkdtemp(prefix=WORK_PREFIX, dir=self._work_dir)
         except OSError:
-            return failure(UPSTREAM_ERROR)
+            return failure(UPSTREAM_ERROR, step=STEP_WORK_DIR)
         try:
             return self._run(exe, env, run_dir, guard)
         finally:
@@ -218,7 +237,7 @@ class ClaudeUsageFetcher:
                 _set_winsize(master)
                 proc = guard.spawn(argv, env, self._cwd, tty=slave)
             except (OSError, subprocess.SubprocessError):
-                return failure(UPSTREAM_ERROR)
+                return failure(UPSTREAM_ERROR, step=STEP_SPAWN)
             finally:
                 os.close(slave)
             if proc is None:
@@ -273,8 +292,9 @@ class ClaudeUsageFetcher:
                 self._close_claude(proc, master)
                 return self._read_rate(rate_path, 0)
             if exited or proc.poll() is not None:
-                if _at_gate(screen + after):
-                    return failure(UPSTREAM_ERROR)
+                gate = _gate_failure(STEP_GATE_AT_EXIT, screen + after)
+                if gate is not None:
+                    return gate
                 try:
                     code = proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
@@ -284,17 +304,19 @@ class ClaudeUsageFetcher:
             if not sent:
                 quiet = last_output is not None and now - last_output >= self._ready_quiet
                 if quiet or now - start >= self._ready_max:
-                    if _at_gate(screen):
-                        return failure(UPSTREAM_ERROR)
+                    gate = _gate_failure(STEP_GATE_BEFORE_SEND, screen)
+                    if gate is not None:
+                        return gate
                     try:
                         os.write(master, PROMPT.encode() + b"\r")
                     except OSError:
-                        return failure(UPSTREAM_ERROR)
+                        return failure(UPSTREAM_ERROR, step=STEP_WRITE_INPUT)
                     sent = True
                     last_calls = _calls(rate_path)
                 continue
-            if _at_gate(after):
-                return failure(UPSTREAM_ERROR)    # 送出後才出現的登入／錯誤畫面
+            gate = _gate_failure(STEP_GATE_AFTER_SEND, after)
+            if gate is not None:
+                return gate                       # 送出後才出現的登入／錯誤畫面
             calls = _calls(rate_path)
             if calls > last_calls:
                 last_calls, last_call_at = calls, now
@@ -327,7 +349,9 @@ class ClaudeUsageFetcher:
                 text = fh.read(_MAX_FILE)
         except FileNotFoundError:
             # 沒有任何帶 rate_limits 的 statusline 呼叫：結束碼非 0 算上游錯，否則沒有窗口
-            return failure(UPSTREAM_ERROR if returncode else NO_WINDOWS)
+            if returncode:
+                return failure(UPSTREAM_ERROR, step=STEP_EXIT_NONZERO, detail=returncode)
+            return failure(NO_WINDOWS)
         except (OSError, ValueError):
             return failure(PARSE_ERROR)
         return parse_rate_limits(text)
