@@ -496,7 +496,7 @@ list 的每一筆多 `usage` 與 `available_again_at`，resolve 的 `meta` 多�
 
 **② 需要什麼。**
 
-- **環境變數 `LGW_USAGE_CLAUDE_CWD`**（或 CLI `--usage-claude-cwd`）：指向一個**事先建立、事先 trust 過**的固定目錄（`lgwd/main.py` 的設定讀取處）。寫在 `/etc/llmgateway/llmgateway.env`（權限 `root:llmgw` 0640，`docs/deploy.md` 1.2 節的檔案表；服務以 `EnvironmentFile` 讀進來，見 `deploy/units/llmgateway.service`）。目錄**不會自動建立**（`ClaudeUsageFetcher.fetch` 的前置檢查，`lgwd/usage_claude.py:195`），沒設或不存在就是 `upstream_error`。
+- **環境變數 `LGW_USAGE_CLAUDE_CWD`**（或 CLI `--usage-claude-cwd`）：指向一個**事先建立、事先 trust 過**的固定目錄（`lgwd/main.py` 的設定讀取處）。寫在 `/etc/llmgateway/llmgateway.env`（權限 `root:llmgw` 0640，`docs/deploy.md` 1.2 節的檔案表；服務以 `EnvironmentFile` 讀進來，見 `deploy/units/llmgateway.service`）。目錄**不會自動建立**（`ClaudeUsageFetcher.fetch` 的前置檢查，`lgwd/usage_claude.py:214`），沒設或不存在就是 `upstream_error`。
 - **原版 `claude` 可執行檔在服務行程的 PATH 上**：子行程的環境只保留白名單 `PATH`、`HOME`、`LANG`、`LC_ALL`、`TMPDIR`（常數 `ENV_WHITELIST`，`_env` 只是把它們從**lgwd 服務行程本身的環境**轉給子行程）。所以 `PATH` 的來源是服務行程的環境，不是 `llmgw` 登入 shell 的 PATH：`deploy/units/llmgateway.service` 沒有設 `Environment=PATH=`，服務拿到的是 systemd 給服務的預設 PATH，除非 `llmgateway.env` 有 `PATH=` 覆寫（`EnvironmentFile`）。`fetch` 用 `shutil.which` 在這個 PATH 找 `claude`，找不到就是 `upstream_error`。安裝方式照官方文件以服務帳號安裝、不修改（`openspec/changes/archive/2026-10-26-usage-in-responses/tasks.md` 10.1 的記錄）；要讓服務的 PATH 找得到 `claude` 的具體做法**待確認**（本文件沒有寫成步驟）。
 - **trust**：原版 Claude Code 在工作目錄沒接受 workspace trust 時 statusline 是空的（`openspec/changes/archive/2026-10-26-usage-in-responses/design.md` 決定 6 與 `tasks.md` 10.2）。design 決定 6 記的官方做法是在 `~/.claude.json` 把 `projects["<固定目錄>"].hasTrustDialogAccepted` 設成 `true`；**本文件不提供自動化步驟**，每台新機器照做後以下面的 `reason` 驗證。
 - **兩把共用同一個目錄**：`claude-personal` 與 `claude-company` 都是 `AnthropicProvider`，各自由 `make_usage_fetcher` 建一個 `ClaudeUsageFetcher`，拿到的是同一個 `claude_cwd`（`lgwd/providers.py` 的 `make_usage_fetcher`；`lgwd/main.py` 建立 `UsageDeps(claude_cwd=…)` 的那一行）。
@@ -506,16 +506,32 @@ list 的每一筆多 `usage` 與 `available_again_at`，resolve 的 `meta` 多�
 
 | `reason` | 在 Claude 上代表 |
 |---|---|
-| `upstream_error` | 下列任一：`fetch` 前置檢查——`LGW_USAGE_CLAUDE_CWD` 沒設或目錄不存在（`:195`），或服務 PATH 上找不到 `claude`（`shutil.which`，`:199`）；暫存目錄建不起來（`:204`）；`_run` 起子行程失敗（`:221`）；`_drive` 碰到關卡字樣（trust、主題、登入、錯誤；常數 `_GATE_WORDS`，`:277`、`:288`、`:297`）；送輸入時寫 pty 失敗（`:292`）；行程自己結束、沒有 rate 檔、且結束碼非 0（`_read_rate`，`:330`；例如 claude 崩潰） |
-| `no_key` | 這把 key 還沒部署（`usage_for`，`usage.py:309`）；背景取時讀不到 key（`UsageService._run`，`usage.py:383`） |
-| `no_windows` | claude 有回應，但 statusline 沒有可用的窗口：`rate_limits` 欄位缺（非 Pro／Max，或第一個 API 回應之前，`parse_rate_limits`，`:110`）；`rate_limits` 裡兩個窗口都沒有（`:130`）；送出後有 API 回應卻沒寫出 rate 檔（`_drive`，`:305`）；行程結束碼是 0 或無法取得、且沒有 rate 檔（`_read_rate`，`:330`） |
-| `parse_error` | statusline 寫下的內容型別或範圍不對：JSON 壞或頂層不是物件（`parse_rate_limits`，`:105`、`:107`）；`rate_limits` 或窗口不是物件（`:112`、`:119`）；數值不是數字、或 `used` 超出 0–100（`:123`）；`resets_at` 無法轉成時間（`:127`）；rate 檔讀取失敗（`_read_rate`，`:332`） |
-| `timeout` | 整次取用量超過時限（`TIMEOUT_SECONDS`，預設 60 秒，`:55`；`_drive` 的 deadline，`:256`） |
-| `disabled` | 政策 `usage` 段關閉（`usage_for`、`cached_usage` 內的檢查，`usage.py:307`、`:336`） |
+| `upstream_error` | 下列任一：`fetch` 前置檢查——`LGW_USAGE_CLAUDE_CWD` 沒設或目錄不存在（`:214`），或服務 PATH 上找不到 `claude`（`shutil.which`，`:218`）；暫存目錄建不起來（`:223`）；`_run` 起子行程失敗（`:240`）；`_drive` 碰到關卡字樣（trust、主題、登入、錯誤；常數 `_GATE_WORDS`，`:297`、`:309`、`:319`）；送輸入時寫 pty 失敗（`:313`）；行程自己結束、沒有 rate 檔、且結束碼非 0（`_read_rate`，`:353`；例如 claude 崩潰） |
+| `no_key` | 這把 key 還沒部署（`usage_for`，`usage.py:312`）；背景取時讀不到 key（`UsageService._run`，`usage.py:386`） |
+| `no_windows` | claude 有回應，但 statusline 沒有可用的窗口：`rate_limits` 欄位缺（非 Pro／Max，或第一個 API 回應之前，`parse_rate_limits`，`:120`）；`rate_limits` 裡兩個窗口都沒有（`:140`）；送出後有 API 回應卻沒寫出 rate 檔（`_drive`，`:327`）；行程結束碼是 0 或無法取得、且沒有 rate 檔（`_read_rate`，`:354`） |
+| `parse_error` | statusline 寫下的內容型別或範圍不對：JSON 壞或頂層不是物件（`parse_rate_limits`，`:115`、`:117`）；`rate_limits` 或窗口不是物件（`:122`、`:129`）；數值不是數字、或 `used` 超出 0–100（`:133`）；`resets_at` 無法轉成時間（`:137`）；rate 檔讀取失敗（`_read_rate`，`:356`） |
+| `timeout` | 整次取用量超過時限（`TIMEOUT_SECONDS`，預設 60 秒，`:55`；`_drive` 的 deadline，`:275`） |
+| `disabled` | 政策 `usage` 段關閉（`usage_for`、`cached_usage` 內的檢查，`usage.py:310`、`:339`） |
+
+**③b 步驟碼對照（log 查因用）。** `usage fetch failed for <subscription> reason=<reason>` 那一行，`reason` 是 `upstream_error` 時多帶 `step=<碼>`；`exit_nonzero` 與關卡另帶 `detail=<整數>`（只有這兩類有）。log 只含這些固定碼與整數，不含畫面、路徑、環境變數或 token。步驟碼是 `lgwd/usage_claude.py` 的 `STEP_*` 常數；行號以程式為準。
+
+| `step` | `detail` | 位置（`lgwd/usage_claude.py`） | 代表 |
+|---|---|---|---|
+| `cwd_missing` | — | `fetch`，`:214` | `LGW_USAGE_CLAUDE_CWD` 沒設或目錄不存在 |
+| `command_not_found` | — | `fetch`，`:218` | 服務 PATH 上找不到 `claude` |
+| `work_dir` | — | `fetch`，`:223` | 暫存目錄建不起來 |
+| `spawn` | — | `_run`，`:240` | 起子行程失敗（`OSError`／`SubprocessError`） |
+| `gate_before_send` | `_GATE_WORDS` 序號 | `_drive`，`:309` | 送輸入前畫面已有關卡字樣（trust、主題） |
+| `write_input` | — | `_drive`，`:313` | 寫入 pty 失敗 |
+| `gate_after_send` | `_GATE_WORDS` 序號 | `_drive`，`:319` | 送出後才出現關卡字樣（登入、錯誤） |
+| `gate_at_exit` | `_GATE_WORDS` 序號 | `_drive`，`:297` | 行程結束時畫面有關卡字樣 |
+| `exit_nonzero` | 結束碼（整數） | `_read_rate`，`:353` | 行程自己結束、沒有 rate 檔、結束碼非 0 |
+
+`_GATE_WORDS` 序號從 0 起算，順序是：0 `trust this folder`、1 `do you trust`、2 `trust the files`、3 `text style`、4 `select login method`、5 `paste code`、6 `run /login`。
 
 `reason` 是最近一次失敗的碼：有舊值但 `stale: true` 時也會帶著（`build_usage`）。
 
-**④ 用量未知不影響 resolve、輪換。** `usage` 只是附加資訊。取用量的例外在背景執行緒裡捕捉（`UsageService._run`），轉成 `unknown`，不丟給請求（`usage_for` 也有一層 except）。角色路徑（resolve 選把）取用量時，`usage` 不是 `ok` 就回 None，整把放行（fail-open，`exhausted_until`，`usage.py:221-226`；`lgwd/registry.py:579-580`）；組裝失敗也回 `unknown`／`internal`，不拖累回應（`lgwd/registry.py:730-736`）。所以取不到 Claude 用量時，選把與輪換照常，只是少了「用完就避開」的資訊。
+**④ 用量未知不影響 resolve、輪換。** `usage` 只是附加資訊。取用量的例外在背景執行緒裡捕捉（`UsageService._run`），轉成 `unknown`，不丟給請求（`usage_for` 也有一層 except）。角色路徑（resolve 選把）取用量時，`usage` 不是 `ok` 就回 None，整把放行（fail-open，`exhausted_until`，`usage.py:224-229`；`lgwd/registry.py:579-580`）；組裝失敗也回 `unknown`／`internal`，不拖累回應（`lgwd/registry.py:730-736`）。所以取不到 Claude 用量時，選把與輪換照常，只是少了「用完就避開」的資訊。
 
 **⑤ 待確認。** 以下沒有程式或文件依據，未驗：
 

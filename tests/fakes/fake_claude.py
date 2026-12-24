@@ -13,6 +13,7 @@ FAKE_CLAUDE_MODE：
   noisy     畫面與 stderr 印 FAKE_CLAUDE_NOISE 後照 ok 行為
   trust     停在 trust 對話框（不讀輸入、不結束）
   theme     停在主題選擇畫面（不讀輸入、不結束）
+  trustexit 印 trust 對話框後立刻結束（不讀輸入、不呼叫 statusline）
   loginerr  讀完輸入後印要求 /login 的錯誤畫面，不呼叫 statusline、不結束
 FAKE_CLAUDE_EXIT（特例，預設 cmd）：
   cmd       收到 "/exit" 才結束
@@ -60,6 +61,9 @@ if mode == "trust":
 if mode == "theme":
     say("Welcome. Choose the text style that looks best with your terminal")
     time.sleep(60)
+    sys.exit(0)
+if mode == "trustexit":
+    say("Do you trust the files in this folder?")
     sys.exit(0)
 
 args = sys.argv[1:]

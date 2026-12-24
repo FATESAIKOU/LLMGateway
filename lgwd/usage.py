@@ -89,14 +89,17 @@ class FetchResult:
     windows: dict | None = None
     reason: str | None = None
     retry_after: float | None = None
+    step: str | None = None      # 選填：失敗在哪一步的固定碼（只進 log，不進回應）
+    detail: int | None = None    # 選填：整數細節（結束碼、命中的關卡字樣序號）
 
     @property
     def ok(self) -> bool:
         return self.windows is not None
 
 
-def failure(reason: str, retry_after: float | None = None) -> FetchResult:
-    return FetchResult(windows=None, reason=reason, retry_after=retry_after)
+def failure(reason: str, retry_after: float | None = None, step: str | None = None,
+            detail: int | None = None) -> FetchResult:
+    return FetchResult(windows=None, reason=reason, retry_after=retry_after, step=step, detail=detail)
 
 
 class ProcessGuard:
@@ -407,7 +410,10 @@ class UsageService:
             if result.retry_after is not None:
                 wait = max(wait, float(result.retry_after))
             entry.next_allowed = now + _dt.timedelta(seconds=wait)
-        _LOG.info("usage fetch failed for %s reason=%s", subscription, result.reason)
+        # step／detail 只有 fetcher 明帶時才加（固定碼與整數，不含畫面、路徑、token）
+        extra = "" if result.step is None else f" step={result.step}" + \
+            ("" if result.detail is None else f" detail={result.detail}")
+        _LOG.info("usage fetch failed for %s reason=%s%s", subscription, result.reason, extra)
 
     def wait_idle(self, timeout: float = 5.0) -> bool:
         """測試用：等目前所有取用量執行緒結束；回 True 表示都結束了。"""
