@@ -41,11 +41,11 @@ v5.1 尺（本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 A
 
 表頭說明：現行輪換鏈逐格表的「舊界／A／B」欄是拿 **v5.1 新值**去比三組區間，不是拿舊值比舊界（下表只列 B）。**出界不等於違反政策、是否換鏈由本人另排。**
 
-2026-12-22（#511）起 rev／arch 兩鏈的 claude-code 格（`claude-personal`、`claude-company`）改用 `claude-sonnet-5-6`（本人決定，經 PMO）；**5.6 的分數待 AA 榜單／官方數字，量到再補**，下表這四格的「v5.1 新值」與「B 區間內／出界」因此標「查不到」與「未判」。
+2026-12-22（#511）起 rev／arch 兩鏈的 claude-code 格（`claude-personal`、`claude-company`）改用 `claude-sonnet-5-6`（本人決定，經 PMO）；5.6 的分數 2026-12-25 已由 AA 榜單讀到（medium 49、high 54），下表四格已補。
 
 | 角色 | 訂閱／模型／effort | v5.1 新值 | B 區間內／出界 |
 |---|---|---|---|
-| impl | `opencode-zen` / `deepseek-v4.1-flash-free` / high | 查不到 | 查不到 |
+| impl | `opencode-zen` / `deepseek-v4.1-flash-free` / high | 37（推估） | 出界 |
 | impl | `opencode-zen` / `mimo-v2.6-flash-free` / 未指定 | 查不到 | 查不到 |
 | impl | `opencode-zen` / `hy4-flash-free` / 未指定 | 查不到 | 查不到 |
 | impl | `opencode-zen` / `muse-ember-1.1-free` / 未指定 | 查不到 | 查不到 |
@@ -57,14 +57,14 @@ v5.1 尺（本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 A
 | impl | `ollama-cloud` / `deepseek-v4.1-flash` / high | 查不到 | 查不到 |
 | impl | `claude-personal` / `claude-haiku-5-5` / medium | 22 | 區間內 |
 | impl | `claude-company` / `claude-haiku-5-5` / medium | 22 | 區間內 |
-| qa | `opencode-zen` / `deepseek-v4.1-flash-free` / high | 查不到 | 查不到 |
+| qa | `opencode-zen` / `deepseek-v4.1-flash-free` / high | 37（推估） | 出界 |
 | qa | `chatgpt-personal` / `gpt-6.1-terra` / medium | 34 | 區間內 |
 | qa | `antigravity-gemini` / `gemini-helium-low` / 未指定 | 25 | 區間內 |
 | qa | `antigravity-claude-oss` / `claude-sonnet-5-5-low` / 未指定 | 23 | 區間內 |
 | qa | `ollama-cloud` / `deepseek-v4.1-flash` / high | 查不到 | 查不到 |
 | qa | `claude-personal` / `claude-haiku-5-5` / medium | 22 | 區間內 |
 | qa | `claude-company` / `claude-haiku-5-5` / medium | 22 | 區間內 |
-| rev | `opencode-zen` / `deepseek-v4.1-flash-free` / high | 查不到 | 查不到 |
+| rev | `opencode-zen` / `deepseek-v4.1-flash-free` / high | 37（推估） | 區間內 |
 | rev | `chatgpt-personal` / `gpt-6.1-terra` / medium | 34 | 區間內 |
 | rev | `antigravity-gemini` / `gemini-helium-low` / 未指定 | 25 | 出界 |
 | rev | `antigravity-gemini` / `gemini-4-neon-low` / 未指定 | 39 | 區間內 |
@@ -72,16 +72,16 @@ v5.1 尺（本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 A
 | rev | `ollama-cloud` / `deepseek-v4.1-flash` / high | 查不到 | 查不到 |
 | rev | `claude-personal` / `claude-haiku-5-5` / medium | 22 | 出界 |
 | rev | `claude-company` / `claude-haiku-5-5` / medium | 22 | 出界 |
-| rev | `claude-personal` / `claude-sonnet-5-6` / medium | 查不到（5.6 未量） | 未判 |
-| rev | `claude-company` / `claude-sonnet-5-6` / medium | 查不到（5.6 未量） | 未判 |
+| rev | `claude-personal` / `claude-sonnet-5-6` / medium | 49 | 出界 |
+| rev | `claude-company` / `claude-sonnet-5-6` / medium | 49 | 出界 |
 | arch | `chatgpt-personal` / `gpt-6.1-terra` / high | 38 | 區間內 |
 | arch | `antigravity-gemini` / `gemini-helium-medium` / 未指定 | 40 | 區間內 |
 | arch | `antigravity-claude-oss` / `claude-sonnet-5-5-high` / 未指定 | 38 | 區間內 |
 | arch | `ollama-cloud` / `deepseek-v4.1-flash` / max | 查不到 | 查不到 |
-| arch | `claude-personal` / `claude-sonnet-5-6` / high | 查不到（5.6 未量） | 未判 |
-| arch | `claude-company` / `claude-sonnet-5-6` / high | 查不到（5.6 未量） | 未判 |
+| arch | `claude-personal` / `claude-sonnet-5-6` / high | 54 | 出界 |
+| arch | `claude-company` / `claude-sonnet-5-6` / high | 54 | 出界 |
 
-**5.6 分數在量到之前，上表這四格不能宣稱合規**：區間（arch 38–47 等）要拿實測分數才判得出來，本表不代填、不沿用 5.5 的 28／38。
+**5.6 的四格目前都高於區間上界**（rev 29–42 對 medium 49；arch 38–47 對 high 54）；是否換格或調 effort 由本人另排。`opencode-zen` 的 `deepseek-v4.1-flash-free` 依推估值在 impl／qa 出界、rev 區間內。
 
 ## 第二個 Claude 訂閱：claude-company（#464）
 
@@ -111,67 +111,68 @@ v5.1 尺（本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 A
 
 ## 表
 
-標「主觀」的是 AI 判斷，非實測。綜合／抽象欄為 AA v5.0.x 尺（2026-12-18 讀取），未換算 v5.1；v5.1 重讀見 §②。terminal、coding 兩欄：AA 的 Terminal-Bench／Coding Index 公開頁面本輪抓不到（對應 evaluations 頁 404 或只列 3 筆），一律「查不到」。「官方數字」的 Intelligence Index 取自 AA 榜單（頁面被截斷，榜上未見的標「主觀」）。排除：Zen 的 `jev-1.13`、`jev-1.14`（輸入收費）不列；Zen 價格表列 Free 但 id 未出現在 `/inference/v1/models` 的 `tidepool-alpha-free` 不列。本輪（2026-12-18）：Zen 的 `seaglass-alpha-free` 已不在價格表與 `/inference/v1/models`，移除；Ollama 新增 `deepseek-v4.1-flash:1214`（AA 同名 DeepSeek V4.1 Flash 1214 Max 41，列入）與 `clef-2:35b-a3b`（AA 榜單未見，榜上沒有的綜合分須 AI 判斷，本輪不代判，未列）；ChatGPT 新增 `gpt-6.3-astra`（官方推薦，AA Max 64，列入）；`gpt-6.2-astra` 與 Ollama 的 `deepseek-v4.1-flash`、`deepseek-v4.1-flash:1017`、Zen 的 `deepseek-v4.1-flash-free` 本輪 AA 榜單未見，沿用上輪值並改標主觀、待確認；`tidepool-alpha-free` 仍不列（價格表 Free，但未出現在 `/inference/v1/models`）。上一輪（2026-12-12）Ollama 的 `minimax-m2.7`、`mistral-large-3:675b` 已不在 `/api/tags`，移除；Zen 的 `flint-40b-free` 已不在清單，改列 `flint-v1.1-free`，並新增 `muse-ember-1.1-free`、`subq-savant-1.4-free`。ChatGPT／codex 的 `gpt-6.1-sol`、`gpt-6-astra` 本輪 AA 榜單未見，分數沿用上輪 AA 模型頁並標「主觀」，待 PMO 確認；`gpt-6-sol`（官方頁只列為替換建議、不在推薦列）、`gpt-5.5`（已退役）不列。
+標「主觀」的是 AI 判斷，非實測。**本輪（2026-12-25）綜合／抽象欄改讀目前的 AA Intelligence Index（v5.1／v5.1.1）**，與 v5.1 角色區間同一把尺；上一版（v5.0.x）的數字不可直接比。AA 目前沒有分數的模型標「主觀」：舊值 ≥15 減 3（本表 22 個同模型新舊值差的中位數，非 AA 官方換算），<15 沿用。terminal 欄為 AA Terminal-Bench 4.1（榜單內嵌資料，原值 0–1 乘 100；0 是 AA 的原值）。coding 欄一律「查不到」（榜單資料沒有 Coding Index）。排除：Zen 的 `jev-1.13`、`jev-1.14`、`jev-1.16`（輸入收費）不列；價格表列 Free 但 id 未出現在 `/inference/v1/models` 的 `tidepool-alpha-free` 不列。本輪變更：Zen 的 `subq-savant-1.4-free` 已不在價格表與 id 清單，移除；Ollama 新增 `nemotron-3.5-super`，並補列上輪未列的 `clef-2:35b-a3b`（兩者 AA 無同名分數，主觀）。Claude、ChatGPT／codex、agy 的模型集合沒有變化。
 
 | 模型名 | 比例 | terminal | coding | 抽象架構設計 | 綜合 | 提供商 | 可用的 agent | 計入週用量節流 | 來源與讀取日期 |
 |---|---|---|---|---|---|---|---|---|---|
-| `claude-fable-5-2` | 依訂閱 | 查不到 | 查不到 | 65（官方數字） | 65（官方數字） | Claude | claude-code | 是（週） | 清單 https://platform.claude.com/docs/en/models/overview；分數 https://artificialanalysis.ai/leaderboards/models（取該模型最高 effort 檔）；2026-12-18 |
-| `gpt-6.3-astra` | 依訂閱 | 查不到 | 查不到 | 64（官方數字），max | 64（官方數字），max | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models（官方推薦；註：依方案、工作區與 rollout 才出現在選單）；比例／節流 https://learn.chatgpt.com/docs/pricing；抽象／綜合 https://artificialanalysis.ai/leaderboards/models（Max）；terminal／coding 查不到（本輪未取）；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json（政策 allow 未列此 id，以 policy/default.json 的 agents 為準）；2026-12-18 |
-| `gpt-6.2-astra` | 依訂閱 | 查不到 | 查不到 | 62（主觀），max | 62（主觀），max | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；抽象／綜合 本輪 AA 榜單未見（沿用上輪 AA 值 max=62，待確認）；terminal／coding 查不到（本輪未取）；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json（以 policy/default.json 的 agents 為準；全格讀取日期 2026-12-18） |
-| `claude-opus-5-5` | 依訂閱 | 查不到 | 查不到 | 59（官方數字） | 59（官方數字） | Claude | claude-code | 是（週） | 清單 https://platform.claude.com/docs/en/models/overview；分數 https://artificialanalysis.ai/leaderboards/models（取該模型最高 effort 檔）；2026-12-18 |
-| `gpt-6.2-sol` | 依訂閱 | 查不到 | 查不到 | 57（官方數字），max | 57（官方數字），max | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；抽象／綜合 https://artificialanalysis.ai/leaderboards/models；terminal／coding 查不到（本輪未取）；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json（以 policy/default.json 的 agents 為準；全格讀取日期 2026-12-18） |
-| `gpt-6-astra` | 依訂閱 | 查不到 | 查不到 | 57（主觀） | 57（主觀） | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；抽象／綜合 https://artificialanalysis.ai/leaderboards/models（本輪榜單未見；沿用上輪 AA 模型頁 max=57，待確認）；terminal／coding 查不到（本輪未取）；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json（以 policy/default.json 的 agents 為準；全格讀取日期 2026-12-18） |
-| `claude-sonnet-5-5` | 依訂閱 | 查不到 | 查不到 | 55（官方數字） | 55（官方數字） | Claude | claude-code | 是（週） | 清單 https://platform.claude.com/docs/en/models/overview；分數 https://artificialanalysis.ai/leaderboards/models（取該模型最高 effort 檔）；2026-12-18 |
-| `claude-opus-5-6` | 依訂閱 | 查不到 | 查不到 | 查不到 | 查不到 | Claude | claude-code | 是（週） | 單價與 `claude-opus-5-5` 相同（本人 2026-12-22 決定，經 PMO）；分數一律查不到（5.6 未量，AA 榜單／官方數字量到再補）；清單 https://platform.claude.com/docs/en/models/overview；2026-12-22（本列不參與排序：綜合分未量） |
-| `claude-sonnet-5-6` | 依訂閱 | 查不到 | 查不到 | 查不到 | 查不到 | Claude | claude-code | 是（週） | 單價與 `claude-sonnet-5-5` 相同（本人 2026-12-22 決定，經 PMO）；分數一律查不到（5.6 未量，AA 榜單／官方數字量到再補）；清單 https://platform.claude.com/docs/en/models/overview；2026-12-22（本列不參與排序：綜合分未量） |
-| `gpt-6.1-sol` | 依訂閱 | 查不到 | 查不到 | 55（主觀） | 55（主觀） | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；抽象／綜合 https://artificialanalysis.ai/leaderboards/models（本輪榜單未見；沿用上輪 AA 模型頁 max=55，待確認）；terminal／coding 查不到（本輪未取）；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json（以 policy/default.json 的 agents 為準；全格讀取日期 2026-12-18） |
-| `gpt-6.1-terra` | 依訂閱 | 查不到 | 查不到 | 51（官方數字），max | 51（官方數字），max | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；抽象／綜合 https://artificialanalysis.ai/leaderboards/models；terminal／coding 查不到（本輪未取）；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json（以 policy/default.json 的 agents 為準；全格讀取日期 2026-12-18） |
-| `kimi-k3.1-pro` | 依訂閱 | 查不到 | 查不到 | 47（官方數字） | 47（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `glm-5.4` | 依訂閱 | 查不到 | 查不到 | 42（官方數字） | 42（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `kimi-k3` | 依訂閱 | 查不到 | 查不到 | 42（主觀） | 42（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 榜單前段未見，AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `muse-ember-1.1-free` | 查不到 | 查不到 | 查不到 | 41（推估） | 41（推估） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 AA 同名 Muse Ember 1.1（Max 41）https://artificialanalysis.ai/leaderboards/models，名稱對應、上游版本未驗；2026-12-18 |
-| `deepseek-v4.1-flash:1214` | 依訂閱 | 查不到 | 查不到 | 41（官方數字），max | 41（官方數字），max | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models（AA 名稱 DeepSeek V4.1 Flash 1214 Max；與 `:1017` 不同版本，不互用）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `ergo` | 依訂閱 | 查不到 | 查不到 | 38（官方數字） | 38（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `claude-haiku-5-5` | 依訂閱 | 查不到 | 查不到 | 37（官方數字） | 37（官方數字） | Claude | claude-code | 是（週） | 清單 https://platform.claude.com/docs/en/models/overview；分數 https://artificialanalysis.ai/leaderboards/models（取該模型最高 effort 檔）；2026-12-18 |
-| `hy4` | 依訂閱 | 查不到 | 查不到 | 35（官方數字） | 35（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `kimi-k2.7-code` | 依訂閱 | 查不到 | 查不到 | 35（主觀） | 35（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 榜單前段未見，AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `deepseek-v4.1-flash` | 依訂閱 | 查不到 | 查不到 | 32（主觀） | 32（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 本輪 AA 榜單未見（上輪 32 為官方數字，沿用並標主觀，待確認；榜上 1214 版非同一 id）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `deepseek-v4.1-flash:1017` | 依訂閱 | 查不到 | 查不到 | 32（主觀） | 32（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 本輪 AA 榜單未見（上輪 32 為官方數字，沿用並標主觀，待確認）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `glm-5.3` | 依訂閱 | 查不到 | 查不到 | 32（主觀） | 32（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 本輪 AA 榜單未見（上輪 32 為官方數字，沿用並標主觀，待確認）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `deepseek-v4.1-flash-free` | 查不到 | 查不到 | 查不到 | 32（主觀） | 32（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 本輪 AA 榜單未見（上輪 32 為官方數字，沿用並標主觀，待確認）；2026-12-18 |
-| `inkling-2-small` | 依訂閱 | 查不到 | 查不到 | 31（官方數字） | 31（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `kimi-k2.6` | 依訂閱 | 查不到 | 查不到 | 30（主觀） | 30（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 榜單前段未見，AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `mimo-v2.6-pro` | 依訂閱 | 查不到 | 查不到 | 30（官方數字） | 30（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `minimax-m3.1-flash` | 依訂閱 | 查不到 | 查不到 | 29（官方數字） | 29（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `gpt-6-luna` | 依訂閱 | 查不到 | 查不到 | 28（官方數字），max | 28（官方數字），max | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；抽象／綜合 https://artificialanalysis.ai/leaderboards/models；terminal／coding 查不到（本輪未取）；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json（以 policy/default.json 的 agents 為準；全格讀取日期 2026-12-18） |
-| `glm-5.3-flash` | 依訂閱 | 查不到 | 查不到 | 28（官方數字） | 28（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `big-pickle` | 查不到 | 查不到 | 查不到 | 28（主觀） | 28（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 榜單前段未見，AI 判斷；2026-12-18 |
-| `mimo-v2.6-flash` | 依訂閱 | 查不到 | 查不到 | 27（官方數字） | 27（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `mimo-v2.6-flash-free` | 查不到 | 查不到 | 查不到 | 27（官方數字） | 27（官方數字） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-18 |
-| `mistral-large-4` | 依訂閱 | 查不到 | 查不到 | 26（官方數字） | 26（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `glm-5.2` | 依訂閱 | 查不到 | 查不到 | 25（主觀） | 25（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 榜單前段未見，AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `muse-spark-open` | 依訂閱 | 查不到 | 查不到 | 25（官方數字） | 25（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `hy4-flash-free` | 查不到 | 查不到 | 查不到 | 24（官方數字） | 24（官方數字） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-18 |
-| `deepseek-v4-pro:0813` | 依訂閱 | 查不到 | 查不到 | 23（官方數字） | 23（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `minimax-m3` | 依訂閱 | 查不到 | 查不到 | 19（主觀） | 19（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 本輪 AA 榜單未見（上輪 19 為官方數字，沿用並標主觀，待確認）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `beam` | 依訂閱 | 查不到 | 查不到 | 18（官方數字） | 18（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `clef:27b` | 依訂閱 | 查不到 | 查不到 | 15（主觀） | 15（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 榜單前段未見，AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `gpt-oss:20b` | 依訂閱 | 查不到 | 查不到 | 15（主觀） | 15（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 榜單前段未見，AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `nemotron-3-super` | 依訂閱 | 查不到 | 查不到 | 14（主觀） | 14（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 榜單前段未見，AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `nemotron-3.5-super-vl-free` | 查不到 | 查不到 | 查不到 | 14（官方數字） | 14（官方數字） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-18 |
-| `nemotron-3-ultra` | 依訂閱 | 查不到 | 查不到 | 12（官方數字） | 12（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `flint-v1.1-free` | 查不到 | 查不到 | 查不到 | 12（主觀） | 12（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 榜單查不到，沿用 #392 的 12（主觀）；2026-12-18 |
-| `iceman-free` | 查不到 | 查不到 | 查不到 | 10（主觀） | 10（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 榜單前段未見，AI 判斷；2026-12-18 |
-| `jev-1.13-free` | 查不到 | 查不到 | 查不到 | 10（主觀） | 10（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 榜單前段未見，AI 判斷；2026-12-18 |
-| `subq-savant-1.4-free` | 查不到 | 查不到 | 查不到 | 10（主觀） | 10（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 榜單查不到，AI 判斷（同類未上榜免費模型沿用 10）；2026-12-18 |
-| `nemotron-3.5-lightning-free` | 查不到 | 查不到 | 查不到 | 6（官方數字） | 6（官方數字） | Zen | opencode | 否 | 價格表 https://opencode.ai/v2/docs/console/models/（/docs/zen/ 已 302 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 https://artificialanalysis.ai/leaderboards/models；2026-12-18 |
-| `gpt-oss:120b` | 依訂閱 | 查不到 | 查不到 | 4（官方數字） | 4（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
-| `gemma4:31b` | 依訂閱 | 查不到 | 查不到 | 4（官方數字） | 4（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-18 |
+| `claude-opus-5-6` | 依訂閱 | 74（官方數字） | 查不到 | 65（官方數字） | 65（官方數字） | Claude | claude-code | 是（週） | 清單 https://platform.claude.com/docs/en/models/overview；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；單價與 `claude-opus-5-5` 相同（本人 2026-12-22 決定，經 PMO）；2026-12-25 |
+| `claude-fable-5-2` | 依訂閱 | 62（官方數字） | 查不到 | 62（官方數字） | 62（官方數字） | Claude | claude-code | 是（週） | 清單 https://platform.claude.com/docs/en/models/overview；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；2026-12-25 |
+| `gpt-6.3-astra` | 依訂閱 | 66（官方數字） | 查不到 | 61（官方數字） | 61（官方數字） | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json（政策 allow 未列此 id）；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；2026-12-25 |
+| `gpt-6.2-astra` | 依訂閱 | 查不到 | 查不到 | 59（主觀） | 59（主觀） | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json（政策 allow 未列此 id）；分數 目前 AA 沒有 Intelligence Index；舊值 62（v5.0.x）減 3 的 AI 判斷；2026-12-25 |
+| `claude-sonnet-5-6` | 依訂閱 | 63（官方數字） | 查不到 | 59（官方數字） | 59（官方數字） | Claude | claude-code | 是（週） | 清單 https://platform.claude.com/docs/en/models/overview；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；單價與 `claude-sonnet-5-5` 相同（本人 2026-12-22 決定，經 PMO）；2026-12-25 |
+| `claude-opus-5-5` | 依訂閱 | 查不到 | 查不到 | 55（官方數字） | 55（官方數字） | Claude | claude-code | 是（週） | 清單 https://platform.claude.com/docs/en/models/overview；分數 https://artificialanalysis.ai/models/claude-opus-5-5（Max）；2026-12-25 |
+| `gpt-6.2-sol` | 依訂閱 | 60（官方數字） | 查不到 | 54（官方數字） | 54（官方數字） | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；2026-12-25 |
+| `gpt-6-astra` | 依訂閱 | 查不到 | 查不到 | 54（主觀） | 54（主觀） | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json；分數 目前 AA 沒有 Intelligence Index；舊值 57（v5.0.x）減 3 的 AI 判斷；2026-12-25 |
+| `claude-sonnet-5-5` | 依訂閱 | 查不到 | 查不到 | 52（官方數字） | 52（官方數字） | Claude | claude-code | 是（週） | 清單 https://platform.claude.com/docs/en/models/overview；分數 https://artificialanalysis.ai/models/claude-sonnet-5-5（Max）；2026-12-25 |
+| `gpt-6.1-sol` | 依訂閱 | 查不到 | 查不到 | 52（主觀） | 52（主觀） | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json；分數 目前 AA 沒有 Intelligence Index；舊值 55（v5.0.x）減 3 的 AI 判斷；2026-12-25 |
+| `gpt-6.1-terra` | 依訂閱 | 57（官方數字） | 查不到 | 47（官方數字） | 47（官方數字） | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；2026-12-25 |
+| `kimi-k3.1-pro` | 依訂閱 | 69（官方數字） | 查不到 | 43（官方數字） | 43（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `deepseek-v4.1-flash:1214` | 依訂閱 | 56（官方數字） | 查不到 | 40（官方數字） | 40（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `deepseek-v4.1-flash-free` | 查不到 | 56（推估） | 查不到 | 40（推估） | 40（推估） | Zen | opencode | 否 | 價格表 https://opencode.ai/docs/console/models/（/docs/zen/ 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 https://artificialanalysis.ai/leaderboards/models；價格表顯示名為「DeepSeek V4.1 Flash 1214 Free」，取 AA DeepSeek V4.1 Flash 1214 Max，上游版本未驗；2026-12-25 |
+| `kimi-k3` | 依訂閱 | 查不到 | 查不到 | 39（主觀） | 39（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；舊值 42（v5.0.x）減 3 的 AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `glm-5.4` | 依訂閱 | 46（官方數字） | 查不到 | 37（官方數字） | 37（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `muse-ember-1.1-free` | 查不到 | 54（推估） | 查不到 | 37（推估） | 37（推估） | Zen | opencode | 否 | 價格表 https://opencode.ai/docs/console/models/（/docs/zen/ 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 https://artificialanalysis.ai/leaderboards/models；AA 同名 Muse Ember 1.1（Max），上游版本未驗；2026-12-25 |
+| `ergo` | 依訂閱 | 50（官方數字） | 查不到 | 35（官方數字） | 35（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `claude-haiku-5-5` | 依訂閱 | 34（官方數字） | 查不到 | 34（官方數字） | 34（官方數字） | Claude | claude-code | 是（週） | 清單 https://platform.claude.com/docs/en/models/overview；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；2026-12-25 |
+| `hy4` | 依訂閱 | 38（官方數字） | 查不到 | 32（官方數字） | 32（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `kimi-k2.7-code` | 依訂閱 | 1（官方數字） | 查不到 | 32（主觀） | 32（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；舊值 35（v5.0.x）減 3 的 AI 判斷；terminal https://artificialanalysis.ai/leaderboards/models（Terminal-Bench 4.1）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `deepseek-v4.1-flash:1017` | 依訂閱 | 查不到 | 查不到 | 31（官方數字） | 31（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/models/deepseek-v4-1-flash-1017（Max）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `deepseek-v4.1-flash` | 依訂閱 | 查不到 | 查不到 | 29（主觀） | 29（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；舊值 32（v5.0.x）減 3 的 AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `glm-5.3` | 依訂閱 | 查不到 | 查不到 | 29（主觀） | 29（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；舊值 32（v5.0.x）減 3 的 AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `inkling-2-small` | 依訂閱 | 14（官方數字） | 查不到 | 28（官方數字） | 28（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `kimi-k2.6` | 依訂閱 | 查不到 | 查不到 | 27（主觀） | 27（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；舊值 30（v5.0.x）減 3 的 AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `mimo-v2.6-pro` | 依訂閱 | 36（官方數字） | 查不到 | 27（官方數字） | 27（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `minimax-m3.1-flash` | 依訂閱 | 26（官方數字） | 查不到 | 26（主觀） | 26（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；舊值 29（v5.0.x）減 3 的 AI 判斷；terminal https://artificialanalysis.ai/leaderboards/models（Terminal-Bench 4.1）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `glm-5.3-flash` | 依訂閱 | 33（官方數字） | 查不到 | 26（官方數字） | 26（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `big-pickle` | 查不到 | 查不到 | 查不到 | 25（主觀） | 25（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/docs/console/models/（/docs/zen/ 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 目前 AA 沒有 Intelligence Index；舊值 28（v5.0.x）減 3 的 AI 判斷；2026-12-25 |
+| `gpt-6-luna` | 依訂閱 | 13（官方數字） | 查不到 | 24（官方數字） | 24（官方數字） | ChatGPT／openai | codex | 是（週，推估） | 模型／提供商 https://learn.chatgpt.com/docs/models；比例／節流 https://learn.chatgpt.com/docs/pricing；agent https://github.com/FATESAIKOU/LLMGateway/blob/main/policy/default.json；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；2026-12-25 |
+| `mimo-v2.6-flash` | 依訂閱 | 24（官方數字） | 查不到 | 24（主觀） | 24（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；舊值 27（v5.0.x）減 3 的 AI 判斷；terminal https://artificialanalysis.ai/leaderboards/models（Terminal-Bench 4.1）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `mimo-v2.6-flash-free` | 查不到 | 24（官方數字） | 查不到 | 24（主觀） | 24（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/docs/console/models/（/docs/zen/ 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 目前 AA 沒有 Intelligence Index；舊值 27（v5.0.x）換算的 AI 判斷；terminal https://artificialanalysis.ai/leaderboards/models（Terminal-Bench 4.1）；2026-12-25 |
+| `mistral-large-4` | 依訂閱 | 25（官方數字） | 查不到 | 24（官方數字） | 24（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `glm-5.2` | 依訂閱 | 查不到 | 查不到 | 22（主觀） | 22（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；舊值 25（v5.0.x）減 3 的 AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `muse-spark-open` | 依訂閱 | 8（官方數字） | 查不到 | 22（主觀） | 22（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；舊值 25（v5.0.x）減 3 的 AI 判斷；terminal https://artificialanalysis.ai/leaderboards/models（Terminal-Bench 4.1）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `hy4-flash-free` | 查不到 | 17（推估） | 查不到 | 22（主觀） | 22（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/docs/console/models/（/docs/zen/ 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 價格表顯示名為「Hy4.1 flash Free」，AA 只有 Tencent Hy4 Flash（版本不同，僅作參考）；綜合 AI 判斷；terminal https://artificialanalysis.ai/leaderboards/models（Terminal-Bench 4.1）；2026-12-25 |
+| `deepseek-v4-pro:0813` | 依訂閱 | 14（官方數字） | 查不到 | 20（主觀） | 20（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；舊值 23（v5.0.x）減 3 的 AI 判斷；terminal https://artificialanalysis.ai/leaderboards/models（Terminal-Bench 4.1）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `minimax-m3` | 依訂閱 | 查不到 | 查不到 | 16（主觀） | 16（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；舊值 19（v5.0.x）減 3 的 AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `beam` | 依訂閱 | 3（官方數字） | 查不到 | 15（官方數字） | 15（官方數字） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 https://artificialanalysis.ai/leaderboards/models（取最高 effort 檔）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `clef-2:35b-a3b` | 依訂閱 | 查不到 | 查不到 | 15（主觀） | 15（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 AA 榜單沒有同名模型，AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `nemotron-3-super` | 依訂閱 | 查不到 | 查不到 | 14（主觀） | 14（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；沿用舊值 14（低分段不換算）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `nemotron-3.5-super-vl-free` | 查不到 | 0（推估） | 查不到 | 13（推估） | 13（推估） | Zen | opencode | 否 | 價格表 https://opencode.ai/docs/console/models/（/docs/zen/ 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 https://artificialanalysis.ai/leaderboards/models；AA 同名 Nemotron 3.5 Super VL，上游版本未驗；2026-12-25 |
+| `nemotron-3.5-super` | 依訂閱 | 查不到 | 查不到 | 13（主觀） | 13（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 AA 榜單沒有同名模型，AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `clef:27b` | 依訂閱 | 查不到 | 查不到 | 12（主觀） | 12（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；舊值 15（v5.0.x）減 3 的 AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `gpt-oss:20b` | 依訂閱 | 查不到 | 查不到 | 12（主觀） | 12（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；舊值 15（v5.0.x）減 3 的 AI 判斷；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `nemotron-3-ultra` | 依訂閱 | 1（官方數字） | 查不到 | 12（主觀） | 12（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；沿用舊值 12（低分段不換算）；terminal https://artificialanalysis.ai/leaderboards/models（Terminal-Bench 4.1）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `flint-v1.1-free` | 查不到 | 查不到 | 查不到 | 12（主觀） | 12（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/docs/console/models/（/docs/zen/ 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 目前 AA 沒有 Intelligence Index；沿用舊值 12（低分段不換算）；2026-12-25 |
+| `iceman-free` | 查不到 | 查不到 | 查不到 | 10（主觀） | 10（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/docs/console/models/（/docs/zen/ 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 目前 AA 沒有 Intelligence Index；沿用舊值 10（低分段不換算）；2026-12-25 |
+| `jev-1.13-free` | 查不到 | 查不到 | 查不到 | 10（主觀） | 10（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/docs/console/models/（/docs/zen/ 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 目前 AA 沒有 Intelligence Index；沿用舊值 10（低分段不換算）；2026-12-25 |
+| `nemotron-3.5-lightning-free` | 查不到 | 1（官方數字） | 查不到 | 6（主觀） | 6（主觀） | Zen | opencode | 否 | 價格表 https://opencode.ai/docs/console/models/（/docs/zen/ 轉到此）；id 核對 https://opencode.ai/inference/v1/models；分數 目前 AA 沒有 Intelligence Index；沿用舊值 6（低分段不換算）；terminal https://artificialanalysis.ai/leaderboards/models（Terminal-Bench 4.1）；2026-12-25 |
+| `gpt-oss:120b` | 依訂閱 | 查不到 | 查不到 | 4（主觀） | 4（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；沿用舊值 4（低分段不換算）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
+| `gemma4:31b` | 依訂閱 | 0（官方數字） | 查不到 | 4（主觀） | 4（主觀） | Ollama Cloud | claude-code, opencode | 否（每月用量額度，官方數字） | 清單 https://ollama.com/api/tags；分數 目前 AA 沒有 Intelligence Index；沿用舊值 4（低分段不換算）；terminal https://artificialanalysis.ai/leaderboards/models（Terminal-Bench 4.1）；節流 https://ollama.com/pricing、https://docs.ollama.com/api/balance；2026-12-25 |
 
 ## AA Intelligence Index 分數對照（v5.0.1，讀取日期 2026-11-14；§② 的 gemini-4-neon 四列為 2026-11-20，另於 2026-12-04 以 v5.0.2 重讀）
 
 - (a) 這些分數是 AA Intelligence Index **v5.0.1**（2026-11-14 讀取），與外部文件 上層計畫 handbook/model-rotation.md（v4.3.2 尺度，不在本 repo）不是同一把尺，兩邊數字不可直接比；
-- (b) 本節是 2026-11-14 的補充對照（gemini-4-neon 在 11-18 才上榜，那四列是 2026-11-20 讀取）；與上表同一模型的分數不同時，以本節為準，上表各列不改。
+- (b) 本節是 2026-11-14 的補充對照（gemini-4-neon 在 11-18 才上榜，那四列是 2026-11-20 讀取）；（2026-12-25 起上表改讀 v5.1／v5.1.1，與本節不同時以上表為準；本節留作歷史。）
 - (c) 28／33／27（glm／deepseek／mimo）在 v5.0.1 是對的，deepseek 的 33 是 1017 Max 的值，無日期版 `deepseek-v4.1-flash` 在 AA 為 deprecated／null，只能當推估。
 
 ### ① codex（chatgpt-personal allow；可用性依 learn.chatgpt.com/docs/models）
@@ -322,6 +323,20 @@ AA 已將 Intelligence Index 由 v5.0.1／v5.0.2 升級為 **v5.1**（納入 9 �
 | `gemini-4-neon` | medium | 51（50.51） | 查不到 | https://artificialanalysis.ai/models/gemini-4-neon；2026-12-20 | v5.0.1 原為 55 |
 | `gemini-4-neon` | high | 57（56.83） | 查不到 | https://artificialanalysis.ai/models/gemini-4-neon；2026-12-20 | v5.0.1 原為 60 |
 | `gemini-4-neon` | xhigh | 59（59.10） | 查不到 | https://artificialanalysis.ai/models/gemini-4-neon；2026-12-20 | v5.0.1 原為 61／v5.0.2 原為 62 |
+
+#### AA v5.1.x 補讀（2026-12-25）
+
+本機 `agy models`（agy 1.6.1，2026-12-25）與 2026-12-20 清單相同（23 個 id）。下表只列與上表不同或先前未列的分數；其餘 v5.1 分數不變。
+
+| 模型 | effort | AA 分數（原值） | 12-20 值 | 來源＋日期 |
+|---|---|---|---|---|
+| `gemini-4-neon` | xhigh | 59（59.39） | 59（59.10） | https://artificialanalysis.ai/leaderboards/models；2026-12-25 |
+| `gemini-4-hydrogen` | medium | 36（36.39） | 36（35.98） | https://artificialanalysis.ai/leaderboards/models；2026-12-25 |
+| `gemini-4-hydrogen` | high | 47（47.27） | 47（46.77） | https://artificialanalysis.ai/leaderboards/models；2026-12-25 |
+| `gemini-4-hydrogen` | xhigh | 51（50.89） | 50（49.93） | https://artificialanalysis.ai/leaderboards/models；2026-12-25 |
+| `gemini-4-carbon` | low | 50（50.29） | 未列 | https://artificialanalysis.ai/leaderboards/models；2026-12-25 |
+| `gemini-4-carbon` | medium | 53（53.47） | 未列 | https://artificialanalysis.ai/leaderboards/models；2026-12-25 |
+| `gemini-4-carbon` | high | 55（55.32） | 未列 | https://artificialanalysis.ai/leaderboards/models；2026-12-25 |
 
 #### 已採行（本人 2026-12-20 裁定：Google 發表 helium 就是來取代 Hydrogen）
 
