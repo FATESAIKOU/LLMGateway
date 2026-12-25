@@ -25,9 +25,9 @@ jobs:
       fail-fast: false
       matrix:
         target: [lgwd, lgwctl, lgw]
-    uses: FATESAIKOU/MyCodeQuality/.github/workflows/code-quality-report.yml@a0b4762e05110fb5a0f5fc915b63fffc5c7f0b44
+    uses: FATESAIKOU/MyCodeQuality/.github/workflows/code-quality-report.yml@000766267d7fe91094b1fb69a9b4b3e95ec3d889
     with:
-      qmetrics-ref: a0b4762e05110fb5a0f5fc915b63fffc5c7f0b44
+      qmetrics-ref: 000766267d7fe91094b1fb69a9b4b3e95ec3d889
       rev: ${{ inputs.rev }}
       src: ${{ matrix.target }}
       tests: tests
@@ -44,8 +44,8 @@ jobs:
       issues: read
       pull-requests: read
       actions: read
-    uses: FATESAIKOU/MyCodeQuality/.github/workflows/task-quality-report.yml@f2a40dced2146bdd8d722a072d0b93c75250b87c
+    uses: FATESAIKOU/MyCodeQuality/.github/workflows/task-quality-report.yml@000766267d7fe91094b1fb69a9b4b3e95ec3d889
     with:
-      qmetrics-ref: f2a40dced2146bdd8d722a072d0b93c75250b87c
+      qmetrics-ref: 000766267d7fe91094b1fb69a9b4b3e95ec3d889
       tickets: ${{ inputs.tickets }}
       config: .github/taskquality.json
