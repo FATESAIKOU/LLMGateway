@@ -38,8 +38,12 @@ REVIEW_ELIGIBLE_MODELS = (
     'google/gemini-helium',
     'google/gemini-helium-low',
     'google/gemini-helium-medium',
+    # #522：1214 格（rev 鏈 Ollama 格）加入；舊的無日期 1017 行保留、舊審查行仍可驗。
+    # MyPMO pmo/merge_rules.json 的 review_eligible_models 已同步加這兩個 :1214 id（MyPMO#920）。
     'ollama-cloud/deepseek-v4.1-flash',
     'ollama-cloud/deepseek-v4.1-flash-high',
+    'ollama-cloud/deepseek-v4.1-flash:1214',
+    'ollama-cloud/deepseek-v4.1-flash:1214-high',
     'openai/gpt-6.1-sol',
     'openai/gpt-6.1-terra',
 )
@@ -73,8 +77,12 @@ EXPECTED_ELIGIBLE_SNAPSHOT = frozenset({
     'google/gemini-helium',
     'google/gemini-helium-low',
     'google/gemini-helium-medium',
+    # #522：1214 格（rev 鏈 Ollama 格）加入；舊的無日期 1017 行保留、舊審查行仍可驗。
+    # MyPMO pmo/merge_rules.json 的 review_eligible_models 已同步加這兩個 :1214 id（MyPMO#920）。
     'ollama-cloud/deepseek-v4.1-flash',
     'ollama-cloud/deepseek-v4.1-flash-high',
+    'ollama-cloud/deepseek-v4.1-flash:1214',
+    'ollama-cloud/deepseek-v4.1-flash:1214-high',
     'openai/gpt-6.1-sol',
     'openai/gpt-6.1-terra',
 })
@@ -159,7 +167,7 @@ def test_review_eligible_models_are_unique_and_well_formed():
 
 def test_review_eligible_models_match_snapshot():
     assert (frozenset(REVIEW_ELIGIBLE_MODELS) == EXPECTED_ELIGIBLE_SNAPSHOT
-            and len(REVIEW_ELIGIBLE_MODELS) == 30), (
+            and len(REVIEW_ELIGIBLE_MODELS) == 32), (
         '名單與 MyPMO merge_rules.json 的 review_eligible_models 不同步？'
         '請對照 PMO 的現值並同步兩邊（改了名單也要改快照；開單給 PMO）')
 

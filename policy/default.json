@@ -24,7 +24,7 @@
       "priority": 30,
       "privacy": "real",
       "agents": ["claude-code", "opencode"],
-      "models": {"allow": ["*"], "default": "deepseek-v4.1-flash"}
+      "models": {"allow": ["*"], "default": "deepseek-v4.1-flash:1214"}
     },
     "antigravity-gemini": {
       "priority": 35,
