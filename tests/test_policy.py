@@ -105,7 +105,7 @@ class LoadDefaultPolicyTests(unittest.TestCase):
             "claude-personal": "claude-sonnet-5-6",
             "claude-company": "claude-sonnet-5-6",
             "opencode-zen": "mimo-v2.6-flash-free",
-            "ollama-cloud": "deepseek-v4.1-flash",
+            "ollama-cloud": "deepseek-v4.1-flash:1214",
             "antigravity-gemini": "gemini-helium-low",
             "antigravity-claude-oss": "claude-sonnet-5-5-medium",
             # #187 P4：default 為官方推薦、非退役的 gpt-6.1-sol

@@ -54,14 +54,14 @@ v5.1 尺（本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 A
 | impl | `chatgpt-personal` / `gpt-6.1-terra` / medium | 34 | 區間內 |
 | impl | `antigravity-gemini` / `gemini-helium-low` / 未指定 | 25 | 區間內 |
 | impl | `antigravity-claude-oss` / `claude-sonnet-5-5-low` / 未指定 | 23 | 區間內 |
-| impl | `ollama-cloud` / `deepseek-v4.1-flash` / high | 查不到 | 查不到 |
+| impl | `ollama-cloud` / `deepseek-v4.1-flash:1214` / high | 37 | 出界（高於上界 36） |
 | impl | `claude-personal` / `claude-haiku-5-5` / medium | 22 | 區間內 |
 | impl | `claude-company` / `claude-haiku-5-5` / medium | 22 | 區間內 |
 | qa | `opencode-zen` / `deepseek-v4.1-flash-free` / high | 37（推估） | 出界 |
 | qa | `chatgpt-personal` / `gpt-6.1-terra` / medium | 34 | 區間內 |
 | qa | `antigravity-gemini` / `gemini-helium-low` / 未指定 | 25 | 區間內 |
 | qa | `antigravity-claude-oss` / `claude-sonnet-5-5-low` / 未指定 | 23 | 區間內 |
-| qa | `ollama-cloud` / `deepseek-v4.1-flash` / high | 查不到 | 查不到 |
+| qa | `ollama-cloud` / `deepseek-v4.1-flash:1214` / high | 37 | 出界（高於上界 36） |
 | qa | `claude-personal` / `claude-haiku-5-5` / medium | 22 | 區間內 |
 | qa | `claude-company` / `claude-haiku-5-5` / medium | 22 | 區間內 |
 | rev | `opencode-zen` / `deepseek-v4.1-flash-free` / high | 37（推估） | 區間內 |
@@ -69,7 +69,7 @@ v5.1 尺（本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 A
 | rev | `antigravity-gemini` / `gemini-helium-low` / 未指定 | 25 | 出界 |
 | rev | `antigravity-gemini` / `gemini-4-neon-low` / 未指定 | 39 | 區間內 |
 | rev | `antigravity-claude-oss` / `claude-sonnet-5-5-low` / 未指定 | 23 | 出界 |
-| rev | `ollama-cloud` / `deepseek-v4.1-flash` / high | 查不到 | 查不到 |
+| rev | `ollama-cloud` / `deepseek-v4.1-flash:1214` / high | 37 | 區間內 |
 | rev | `claude-personal` / `claude-haiku-5-5` / medium | 22 | 出界 |
 | rev | `claude-company` / `claude-haiku-5-5` / medium | 22 | 出界 |
 | rev | `claude-personal` / `claude-sonnet-5-6` / medium | 49 | 出界 |
@@ -77,11 +77,13 @@ v5.1 尺（本人 2026-12-20 裁定方案 B：一律減 4；錨點 7 點、非 A
 | arch | `chatgpt-personal` / `gpt-6.1-terra` / high | 38 | 區間內 |
 | arch | `antigravity-gemini` / `gemini-helium-medium` / 未指定 | 40 | 區間內 |
 | arch | `antigravity-claude-oss` / `claude-sonnet-5-5-high` / 未指定 | 38 | 區間內 |
-| arch | `ollama-cloud` / `deepseek-v4.1-flash` / max | 查不到 | 查不到 |
+| arch | `ollama-cloud` / `deepseek-v4.1-flash:1214` / high | 37 | 出界（低於下界 38） |
 | arch | `claude-personal` / `claude-sonnet-5-6` / high | 54 | 出界 |
 | arch | `claude-company` / `claude-sonnet-5-6` / high | 54 | 出界 |
 
 **5.6 的四格目前都高於區間上界**（rev 29–42 對 medium 49；arch 38–47 對 high 54）；是否換格或調 effort 由本人另排。`opencode-zen` 的 `deepseek-v4.1-flash-free` 依推估值在 impl／qa 出界、rev 區間內；`nemotron-3.5-super-vl-free`（13，推估）在 impl 出界。
+
+**2026-12-29 現況（#522）**：鏈上 4 個 Ollama 格（impl／qa／rev／arch）都是 `deepseek-v4.1-flash:1214`／high（37）。不用 max（40）：worker 上的 opencode 拒收 `:1214` 的 max（2026-12-29 小試兩次，見 LLMGateway#522）。無日期版 `deepseek-v4.1-flash` 與 `:1017` 不在鏈上，只留著驗舊審查行。1214 high（37）在 PMO 現行區間（IMPL 25–40、REV 25–46、ARCH 31–51；2026-12-29 讀取）內，換格依這組區間決定；上表是 2026-12-20 的 B 區間，對它則 impl／qa 高於上界 36、arch 低於下界 38，只有 rev 在內。
 
 ## 第二個 Claude 訂閱：claude-company（#464）
 
@@ -368,14 +370,17 @@ agy 可見但不放行（#217，2026-11-20）：下列在 agy 的模型清單裡
 | `deepseek-v4.1-flash-free` | Max | 33 | https://artificialanalysis.ai/models/deepseek-v4-1-flash-1017 ＋ https://artificialanalysis.ai/leaderboards/models；2026-11-14 | 官方數字（對應 1017；Zen 實際版本與 effort 查不到） |
 | `mimo-v2.6-flash-free` | 未命名 reasoning | 27 | https://artificialanalysis.ai/models/mimo-v2-6-flash ＋ https://artificialanalysis.ai/leaderboards/models；2026-11-14 | 官方數字 |
 
-2026-12-25 起價格表標明上游是 1214、端點可讀，見大表。
-
 註：GLM-5.3-Flash 與 MiMo-V2.6-Flash 在 AA 頁面皆為 reasoning 模型（`isReasoning:true`），未命名 effort。Zen 的 `deepseek-v4.1-flash-free` 實際上線版本及 effort 查不到（Zen 公開端點回傳 403）。2026-12-25 起價格表標明上游是 1214、端點可讀，見大表。
 
 ### ④ Ollama Cloud 與 Claude
 
 | 模型 | effort | AA 分數 | 來源 URL＋日期 | 官方／推估 |
 |---|---|---|---|---|
+| `deepseek-v4.1-flash:1214` | Non-reasoning | 25 | https://artificialanalysis.ai/leaderboards/models；2026-12-29 | 官方數字 |
+| `deepseek-v4.1-flash:1214` | Low | 35 | https://artificialanalysis.ai/leaderboards/models；2026-12-29 | 官方數字 |
+| `deepseek-v4.1-flash:1214` | Medium | 查不到 | https://artificialanalysis.ai/leaderboards/models；2026-12-29 | 查不到（榜上沒有這一檔） |
+| `deepseek-v4.1-flash:1214` | High | 37 | https://artificialanalysis.ai/leaderboards/models；2026-12-29 | 官方數字（鏈上現用） |
+| `deepseek-v4.1-flash:1214` | Max | 40 | https://artificialanalysis.ai/leaderboards/models；2026-12-29 | 官方數字（不用：worker 的 opencode 拒收 `:1214` 的 max） |
 | `deepseek-v4.1-flash`（ollama-cloud 無日期舊版） | Max | 查不到 | https://artificialanalysis.ai/models/deepseek-v4-1-flash；2026-11-14 | 查不到（AA 頁面 null，AA 已 deprecated；上表寫 33（官方數字），AA v5.0.1 該版本為 null，故本節標「查不到」，33 僅 1017 Max 的值可作推估） |
 | `deepseek-v4.1-flash:1017` | Max | 33 | https://artificialanalysis.ai/models/deepseek-v4-1-flash-1017；2026-11-14 | 官方數字 |
 | `deepseek-v4.1-flash`（無日期） | Max | 33 | https://artificialanalysis.ai/models/deepseek-v4-1-flash-1017；2026-11-14 | 推估（依據 1017 Max，非官方） |
@@ -389,12 +394,14 @@ agy 可見但不放行（#217，2026-11-20）：下列在 agy 的模型清單裡
 
 註：既有表的 Haiku 36 在 v5.0.1 對應 Max 檔。
 
+註（#522）：本表 `deepseek-v4.1-flash:1017` 與無日期版的列是 v5.0.1 舊尺（2026-11-14），**不可直接和 `:1214` 的列比**；1214 的 5 列為 2026-12-29 讀取的 AA Intelligence Index v5.1 官方數字。
+
 ### 沒查到／不確定
 
 照 AA-TABLE.md 與查證報告：
 - `recursive/flint-v1.1:free`：#392 分數確定結果為 AA 查不到，維持 12（主觀）、`unscored`／`short_only`；AA 新增條目時重新查證。
 - 外部文件 上層計畫 handbook/model-rotation.md（v4.3.2 尺度，不在本 repo）數字的歷史出處（42／38／≈36·39）：查不到，不能當現行官方值。
-- Zen 免費版的實際上游版本／effort：查不到（Zen 公開端點 403）。2026-12-25 起價格表標明上游是 1214、端點可讀，見大表。
+- Zen 免費版的實際上游版本／effort：查不到（Zen 公開端點 403）。2026-12-25 起價格表標明上游是 1214、端點可讀，見大表。2026-12-29 官方頁 https://opencode.ai/docs/console/models/ 仍標為「DeepSeek V4.1 Flash 1214 Free」（文件標示；實際回應的版本未驗）。
 - GLM／MiMo 的「未命名 reasoning」對應哪個 effort：查不到。
 - `gemini-4-argon-low`：查不到（AA 官方僅測 Medium 與 High）。
 - `gpt-5.5` 在 AA v5.0.1 之分數：查不到（所有 effort 皆為 null）。
